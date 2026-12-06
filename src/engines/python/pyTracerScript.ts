@@ -1,0 +1,1162 @@
+export const PYTHON_TRACER_SOURCE = String.raw`
+import ast
+import collections
+import heapq
+import io
+import json
+import sys
+import time
+import traceback
+
+KEYFRAME_INTERVAL = 32
+MAX_CONTAINER_ITEMS = 128
+MAX_DEPTH = 4
+
+
+class _StepLimitExceeded(Exception):
+    pass
+
+
+class _TrackingStdin:
+    def __init__(self, text: str):
+        self._buf = io.StringIO(text)
+        self.consumed = 0
+
+    def read(self, size=-1):
+        out = self._buf.read(size)
+        self.consumed = self._buf.tell()
+        return out
+
+    def readline(self, size=-1):
+        out = self._buf.readline(size)
+        self.consumed = self._buf.tell()
+        return out
+
+    def readlines(self, hint=-1):
+        out = self._buf.readlines(hint)
+        self.consumed = self._buf.tell()
+        return out
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = self.readline()
+        if line == "":
+            raise StopIteration
+        return line
+
+    def isatty(self):
+        return False
+
+    def append_text(self, s: str):
+        pos = self._buf.tell()
+        self._buf.seek(0, io.SEEK_END)
+        self._buf.write(s)
+        self._buf.seek(pos)
+
+
+class _TrackingStdout:
+    def __init__(self):
+        self._chunks = []
+        self._full = ""
+        self.unflushed = False
+
+    def write(self, s):
+        text = str(s)
+        if text:
+            self.unflushed = True
+        self._chunks.append(text)
+        self._full += text
+        return len(text)
+
+    def flush(self):
+        self.unflushed = False
+
+    def pop_delta(self):
+        if not self._chunks:
+            return ""
+        delta = "".join(self._chunks)
+        self._chunks.clear()
+        return delta
+
+    @property
+    def full(self):
+        return self._full
+
+
+def _infer_role(name: str) -> str:
+    if name in ("i", "j", "k", "idx", "step"):
+        return "loop_counter"
+    if name in ("l", "r", "lo", "hi", "low", "high", "mid", "left", "right", "ptr"):
+        return "pointer_index"
+    if any(name.startswith(p) for p in ("sum", "ans", "best", "res", "total", "cnt", "count", "max", "min")):
+        return "accumulator"
+    if any(name.startswith(p) for p in ("ok", "flag", "found", "vis", "is_")):
+        return "flag"
+    return "general"
+
+
+class _PyValuePool:
+    def __init__(self, heapq_obj_ids, heapq_var_names, stack_var_names):
+        self.pool = []
+        self._intern = {}
+        self._heapq_obj_ids = heapq_obj_ids
+        self._heapq_var_names = heapq_var_names
+        self._stack_var_names = stack_var_names
+
+    def _intern_node(self, key, node):
+        existing = self._intern.get(key)
+        if existing is not None:
+            return existing
+        vid = len(self.pool)
+        self.pool.append(node)
+        self._intern[key] = vid
+        return vid
+
+    def alloc_primitive(self, value, type_name: str, role: str = "general") -> int:
+        can_intern = (
+            isinstance(value, (bool, int, float))
+            or value is None
+            or (isinstance(value, str) and len(value) <= 32)
+        )
+        if can_intern:
+            key = ("primitive", type_name, role, type(value).__name__, value)
+            return self._intern_node(
+                key,
+                {"kind": "primitive", "typeName": type_name, "value": value, "role": role},
+            )
+        vid = len(self.pool)
+        self.pool.append({"kind": "primitive", "typeName": type_name, "value": value, "role": role})
+        return vid
+
+    def serialize(self, val, var_name: str = "", depth: int = 0, seen_ids=None) -> int:
+        if seen_ids is None:
+            seen_ids = set()
+
+        role = _infer_role(var_name) if var_name else "general"
+
+        if val is None:
+            return self.alloc_primitive("None", "NoneType", role)
+        if isinstance(val, bool):
+            return self.alloc_primitive(val, "bool", role)
+        if isinstance(val, int):
+            return self.alloc_primitive(val, "int", role)
+        if isinstance(val, float):
+            if val != val:
+                return self.alloc_primitive("nan", "float", role)
+            if val == float("inf"):
+                return self.alloc_primitive("inf", "float", role)
+            if val == float("-inf"):
+                return self.alloc_primitive("-inf", "float", role)
+            return self.alloc_primitive(val, "float", role)
+        if isinstance(val, str):
+            return self.alloc_primitive(val, "str", role)
+
+        obj_id = id(val)
+        if depth >= MAX_DEPTH or obj_id in seen_ids:
+            return self.alloc_primitive(repr(val)[:48], type(val).__name__, role)
+
+        next_seen = seen_ids | {obj_id}
+
+        if isinstance(val, list):
+            if obj_id in self._heapq_obj_ids or (depth == 0 and var_name in self._heapq_var_names):
+                node_vids = tuple(
+                    self.serialize(x, "", depth + 1, next_seen)
+                    for x in val[:MAX_CONTAINER_ITEMS]
+                )
+                return self._intern_node(
+                    ("stl_heap", "heapq", node_vids),
+                    {
+                        "kind": "stl_heap",
+                        "container": "heapq",
+                        "typeName": "heapq",
+                        "isMinHeap": True,
+                        "heapNodeVids": list(node_vids),
+                    },
+                )
+            if depth == 0 and var_name in self._stack_var_names:
+                elem_vids = tuple(
+                    self.serialize(x, "", depth + 1, next_seen)
+                    for x in val[:MAX_CONTAINER_ITEMS]
+                )
+                return self._intern_node(
+                    ("stl_linear", "stack", elem_vids),
+                    {
+                        "kind": "stl_linear",
+                        "container": "stack",
+                        "typeName": "list (stack)",
+                        "elementVids": list(elem_vids),
+                    },
+                )
+            elem_vids = tuple(
+                self.serialize(x, "", depth + 1, next_seen)
+                for x in val[:MAX_CONTAINER_ITEMS]
+            )
+            is_2d = bool(val and isinstance(val[0], list))
+            return self._intern_node(
+                ("array", "list", is_2d, elem_vids),
+                {
+                    "kind": "array",
+                    "typeName": "list",
+                    "elementVids": list(elem_vids),
+                    "capacity": len(val),
+                    "is2D": is_2d,
+                },
+            )
+
+        if isinstance(val, collections.deque):
+            elem_vids = tuple(
+                self.serialize(x, "", depth + 1, next_seen)
+                for x in list(val)[:MAX_CONTAINER_ITEMS]
+            )
+            return self._intern_node(
+                ("stl_linear", "deque", elem_vids),
+                {
+                    "kind": "stl_linear",
+                    "container": "deque",
+                    "typeName": "deque",
+                    "elementVids": list(elem_vids),
+                },
+            )
+
+        if isinstance(val, dict):
+            entries = []
+            entry_keys = []
+            for idx, (k, v) in enumerate(val.items()):
+                if idx >= MAX_CONTAINER_ITEMS:
+                    break
+                k_vid = self.serialize(k, "", depth + 1, next_seen)
+                v_vid = self.serialize(v, "", depth + 1, next_seen)
+                entries.append({"keyVid": k_vid, "valueVid": v_vid})
+                entry_keys.append((k_vid, v_vid))
+            tname = type(val).__name__
+            return self._intern_node(
+                ("stl_associative", "dict", tname, tuple(entry_keys)),
+                {
+                    "kind": "stl_associative",
+                    "container": "dict",
+                    "typeName": tname,
+                    "entries": entries,
+                },
+            )
+
+        if isinstance(val, (set, frozenset)):
+            try:
+                sorted_items = sorted(val, key=lambda x: (str(type(x)), repr(x)))
+            except Exception:
+                sorted_items = list(val)
+            entries = []
+            entry_keys = []
+            for idx, item in enumerate(sorted_items):
+                if idx >= MAX_CONTAINER_ITEMS:
+                    break
+                k_vid = self.serialize(item, "", depth + 1, next_seen)
+                entries.append({"keyVid": k_vid})
+                entry_keys.append(k_vid)
+            tname = type(val).__name__
+            return self._intern_node(
+                ("stl_associative", "set", tname, tuple(entry_keys)),
+                {
+                    "kind": "stl_associative",
+                    "container": "set",
+                    "typeName": tname,
+                    "entries": entries,
+                },
+            )
+
+        if isinstance(val, tuple):
+            if len(val) == 2:
+                v0 = self.serialize(val[0], "", depth + 1, next_seen)
+                v1 = self.serialize(val[1], "", depth + 1, next_seen)
+                return self._intern_node(
+                    ("pair", "tuple", v0, v1),
+                    {"kind": "pair", "typeName": "tuple", "firstVid": v0, "secondVid": v1},
+                )
+            elem_vids = tuple(
+                self.serialize(x, "", depth + 1, next_seen)
+                for x in val[:MAX_CONTAINER_ITEMS]
+            )
+            return self._intern_node(
+                ("array", "tuple", elem_vids),
+                {
+                    "kind": "array",
+                    "typeName": "tuple",
+                    "elementVids": list(elem_vids),
+                    "capacity": len(val),
+                    "is2D": False,
+                },
+            )
+
+        if hasattr(val, "__dict__"):
+            fields = {}
+            field_keys = []
+            for k, v in list(vars(val).items())[:MAX_CONTAINER_ITEMS]:
+                if str(k).startswith("_") or callable(v):
+                    continue
+                f_vid = self.serialize(v, str(k), depth + 1, next_seen)
+                fields[str(k)] = f_vid
+                field_keys.append((str(k), f_vid))
+            tname = type(val).__name__
+            return self._intern_node(
+                ("struct", tname, tuple(field_keys)),
+                {"kind": "struct", "typeName": tname, "fields": fields},
+            )
+
+        return self.alloc_primitive(repr(val)[:48], type(val).__name__, role)
+
+    def format_short(self, vid: int, depth: int = 0) -> str:
+        if vid is None or vid < 0 or vid >= len(self.pool):
+            return "None"
+        node = self.pool[vid]
+        kind = node["kind"]
+        if kind == "primitive":
+            v = node["value"]
+            if node["typeName"] == "str":
+                return f'"{v}"'
+            if node["typeName"] == "bool":
+                return "True" if v else "False"
+            return str(v)
+        if kind == "array":
+            limit = 4 if depth > 0 else 5
+            items = [self.format_short(i, depth + 1) for i in node["elementVids"][:limit]]
+            suffix = ", …" if len(node["elementVids"]) > limit else ""
+            return f"[{', '.join(items)}{suffix}]"
+        if kind == "stl_linear":
+            items = [self.format_short(i, depth + 1) for i in node["elementVids"][:5]]
+            suffix = ", …" if len(node["elementVids"]) > 5 else ""
+            return f"{node['container']}({len(node['elementVids'])}) [{', '.join(items)}{suffix}]"
+        if kind == "stl_heap":
+            top_s = self.format_short(node["heapNodeVids"][0], depth + 1) if node["heapNodeVids"] else "empty"
+            return f"heap({len(node['heapNodeVids'])}, top={top_s})"
+        if kind == "stl_associative":
+            parts = []
+            for e in node["entries"][:4]:
+                ks = self.format_short(e["keyVid"], depth + 1)
+                if "valueVid" in e and e["valueVid"] is not None:
+                    vs = self.format_short(e["valueVid"], depth + 1)
+                    parts.append(f"{ks}:{vs}")
+                else:
+                    parts.append(ks)
+            suffix = ", …" if len(node["entries"]) > 4 else ""
+            return "{" + ", ".join(parts) + suffix + "}"
+        if kind == "pair":
+            return f"({self.format_short(node['firstVid'], depth + 1)}, {self.format_short(node['secondVid'], depth + 1)})"
+        if kind == "struct":
+            parts = [f"{k}:{self.format_short(v, depth + 1)}" for k, v in list(node["fields"].items())[:4]]
+            suffix = ", …" if len(node["fields"]) > 4 else ""
+            return "{" + ", ".join(parts) + suffix + "}"
+        return str(node)
+
+
+def _should_keep_var(name: str, val) -> bool:
+    if name.startswith("__") or name.startswith("_visualmania"):
+        return False
+    if isinstance(val, type) or callable(val):
+        return False
+    if type(val).__name__ == "module":
+        return False
+    return True
+
+
+def _compute_diff(prev_globals, prev_stack, next_globals, next_stack):
+    diff = {}
+    g_updates = {k: v for k, v in next_globals.items() if prev_globals.get(k) != v}
+    if g_updates:
+        diff["globalUpdates"] = g_updates
+
+    common_len = 0
+    while (
+        common_len < len(prev_stack)
+        and common_len < len(next_stack)
+        and prev_stack[common_len]["frameId"] == next_stack[common_len]["frameId"]
+    ):
+        common_len += 1
+
+    pop_count = len(prev_stack) - common_len
+    if pop_count > 0:
+        diff["stackPopCount"] = pop_count
+
+    if len(next_stack) > common_len:
+        diff["stackPushedFrames"] = [
+            {
+                "frameId": f["frameId"],
+                "functionName": f["functionName"],
+                "callSiteLine": f["callSiteLine"],
+                "args": dict(f["args"]),
+                "locals": dict(f["locals"]),
+                **({"returnValueVid": f["returnValueVid"]} if "returnValueVid" in f else {}),
+            }
+            for f in next_stack[common_len:]
+        ]
+
+    if next_stack and len(next_stack) == common_len:
+        pt = prev_stack[common_len - 1]
+        nt = next_stack[common_len - 1]
+        arg_upd = {k: v for k, v in nt["args"].items() if pt["args"].get(k) != v}
+        if arg_upd:
+            diff["topFrameArgUpdates"] = arg_upd
+        loc_upd = {k: v for k, v in nt["locals"].items() if pt["locals"].get(k) != v}
+        if loc_upd:
+            diff["topFrameLocalUpdates"] = loc_upd
+        if nt.get("returnValueVid") is not None and pt.get("returnValueVid") != nt.get("returnValueVid"):
+            diff["topFrameReturnVid"] = nt["returnValueVid"]
+
+    return diff
+
+
+def _compute_mutations(pool: _PyValuePool, prev_vars: dict, curr_vars: dict):
+    muts = []
+    for name, curr_vid in curr_vars.items():
+        if name not in prev_vars:
+            muts.append(
+                {
+                    "path": name,
+                    "variableName": name,
+                    "indices": [],
+                    "action": "init",
+                    "newSummary": pool.format_short(curr_vid),
+                }
+            )
+            continue
+        prev_vid = prev_vars[name]
+        if prev_vid == curr_vid:
+            continue
+
+        pv = pool.pool[prev_vid]
+        cv = pool.pool[curr_vid]
+
+        if pv["kind"] == "array" and cv["kind"] == "array":
+            pe = pv["elementVids"]
+            ce = cv["elementVids"]
+            if len(ce) > len(pe):
+                muts.append(
+                    {
+                        "path": name,
+                        "variableName": name,
+                        "indices": [len(ce) - 1],
+                        "action": "push",
+                        "newSummary": pool.format_short(curr_vid),
+                    }
+                )
+            elif len(ce) < len(pe):
+                muts.append(
+                    {
+                        "path": name,
+                        "variableName": name,
+                        "indices": [],
+                        "action": "pop",
+                        "oldSummary": pool.format_short(prev_vid),
+                        "newSummary": f"size={len(ce)}",
+                    }
+                )
+            else:
+                changed = [i for i in range(len(ce)) if pe[i] != ce[i]]
+                # Also detect 2D index changes
+                if len(changed) == 1:
+                    r_idx = changed[0]
+                    p_child = pool.pool[pe[r_idx]]
+                    c_child = pool.pool[ce[r_idx]]
+                    if p_child["kind"] == "array" and c_child["kind"] == "array" and len(p_child["elementVids"]) == len(c_child["elementVids"]):
+                        sub_changed = [j for j in range(len(c_child["elementVids"])) if p_child["elementVids"][j] != c_child["elementVids"][j]]
+                        if len(sub_changed) == 1:
+                            c_idx = sub_changed[0]
+                            muts.append(
+                                {
+                                    "path": f"{name}[{r_idx}][{c_idx}]",
+                                    "variableName": name,
+                                    "indices": [r_idx, c_idx],
+                                    "action": "update",
+                                    "oldSummary": pool.format_short(p_child["elementVids"][c_idx]),
+                                    "newSummary": pool.format_short(c_child["elementVids"][c_idx]),
+                                }
+                            )
+                            continue
+                if len(changed) == 1:
+                    idx0 = changed[0]
+                    muts.append(
+                        {
+                            "path": f"{name}[{idx0}]",
+                            "variableName": name,
+                            "indices": [idx0],
+                            "action": "update",
+                            "oldSummary": pool.format_short(pe[idx0]),
+                            "newSummary": pool.format_short(ce[idx0]),
+                        }
+                    )
+                else:
+                    muts.append(
+                        {
+                            "path": name,
+                            "variableName": name,
+                            "indices": changed[:8],
+                            "action": "update",
+                            "oldSummary": pool.format_short(prev_vid),
+                            "newSummary": pool.format_short(curr_vid),
+                        }
+                    )
+            continue
+
+        muts.append(
+            {
+                "path": name,
+                "variableName": name,
+                "indices": [],
+                "action": "update",
+                "oldSummary": pool.format_short(prev_vid),
+                "newSummary": pool.format_short(curr_vid),
+            }
+        )
+    return muts
+
+
+def _analyze_ast(tree):
+    function_ranges = {}
+    heapq_var_names = set()
+    memo_return_lines = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            end_ln = getattr(node, "end_lineno", node.lineno) or node.lineno
+            function_ranges[node.name] = {"startLine": node.lineno, "endLine": end_ln}
+        elif isinstance(node, ast.Call):
+            fn_name = None
+            if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                if node.func.value.id == "heapq":
+                    fn_name = node.func.attr
+            elif isinstance(node.func, ast.Name):
+                fn_name = node.func.id
+            if fn_name in ("heappush", "heappop", "heapify", "heappushpop", "heapreplace"):
+                if node.args and isinstance(node.args[0], ast.Name):
+                    heapq_var_names.add(node.args[0].id)
+        elif isinstance(node, ast.Return) and node.value is not None:
+            val = node.value
+            if isinstance(val, ast.Subscript) and isinstance(val.value, ast.Name):
+                lname = val.value.id.lower()
+                if any(k in lname for k in ("memo", "dp", "cache")):
+                    memo_return_lines.add(node.lineno)
+            elif isinstance(val, ast.Call) and isinstance(val.func, ast.Attribute) and val.func.attr == "get":
+                if isinstance(val.func.value, ast.Name):
+                    lname = val.func.value.id.lower()
+                    if any(k in lname for k in ("memo", "dp", "cache")):
+                        memo_return_lines.add(node.lineno)
+
+    return function_ranges, heapq_var_names, memo_return_lines
+
+
+def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, directives_json: str) -> str:
+    start_ms = time.perf_counter()
+    directives = json.loads(directives_json) if directives_json else []
+    source_lines = source_code.splitlines()
+
+    try:
+        tree = ast.parse(source_code, filename="<visualmania>")
+        code_obj = compile(tree, "<visualmania>", "exec")
+    except SyntaxError as exc:
+        return json.dumps(
+            {
+                "schemaVersion": "2.0.0",
+                "language": "python",
+                "status": "compile_error",
+                "sourceCode": source_code,
+                "stdin": stdin_text,
+                "fullStdout": "",
+                "compileErrors": [
+                    {
+                        "line": exc.lineno or 1,
+                        "column": exc.offset or 1,
+                        "severity": "error",
+                        "message": exc.msg or str(exc),
+                    }
+                ],
+                "metadata": {
+                    "totalSteps": 0,
+                    "truncated": False,
+                    "executionTimeMs": 0,
+                    "interactiveMode": False,
+                },
+                "directives": directives,
+                "detectedViews": [],
+                "callGraphNodes": {},
+                "functionRanges": {},
+                "keyframeInterval": KEYFRAME_INTERVAL,
+                "valuePool": [],
+                "keyframes": {},
+                "steps": [],
+            }
+        )
+
+    function_ranges, heapq_var_names, memo_return_lines = _analyze_ast(tree)
+    stack_var_names = set()
+    for d in directives:
+        opts = d.get("options") or {}
+        if d.get("type") == "stl_container" and opts.get("container") == "stack":
+            stack_var_names.add(d.get("targetVar"))
+
+    heapq_obj_ids = set()
+    pool = _PyValuePool(heapq_obj_ids, heapq_var_names, stack_var_names)
+
+    tracking_in = _TrackingStdin(stdin_text)
+    tracking_out = _TrackingStdout()
+    orig_stdin, orig_stdout = sys.stdin, sys.stdout
+    orig_heappush = heapq.heappush
+    orig_heappop = heapq.heappop
+    orig_heapify = heapq.heapify
+    orig_heappushpop = heapq.heappushpop
+    orig_heapreplace = heapq.heapreplace
+
+    def wrapped_heappush(heap, item):
+        heapq_obj_ids.add(id(heap))
+        return orig_heappush(heap, item)
+
+    def wrapped_heappop(heap):
+        heapq_obj_ids.add(id(heap))
+        return orig_heappop(heap)
+
+    def wrapped_heapify(x):
+        heapq_obj_ids.add(id(x))
+        return orig_heapify(x)
+
+    def wrapped_heappushpop(heap, item):
+        heapq_obj_ids.add(id(heap))
+        return orig_heappushpop(heap, item)
+
+    def wrapped_heapreplace(heap, item):
+        heapq_obj_ids.add(id(heap))
+        return orig_heapreplace(heap, item)
+
+    user_globals = {"__name__": "__main__"}
+    active_frames = []
+    frame_meta_by_py_id = {}
+    pending_line_by_py_id = {}
+    call_graph_nodes = {}
+    steps = []
+    keyframes = {}
+    seen_var_vids = {}
+
+    state_ref = {
+        "prev_globals": {},
+        "prev_stack": [],
+        "prev_active_vars": {},
+        "prev_stdin_consumed": 0,
+        "frame_counter": 0,
+        "truncated": False,
+        "inter_buf": "",
+        "inter_queries": 0,
+    }
+
+    interactive_dir = next((d for d in directives if d.get("type") == "interactive"), None)
+    interactive_mode = interactive_dir is not None
+    interactive_secret = int((interactive_dir.get("options") or {}).get("secret", 42)) if interactive_dir else 42
+    interactive_max_q = int((interactive_dir.get("options") or {}).get("max_queries", 10)) if interactive_dir else 10
+    interactive_log = []
+
+    def snapshot_vars():
+        g_vids = {}
+        for k, v in user_globals.items():
+            if _should_keep_var(k, v):
+                vid = pool.serialize(v, k)
+                g_vids[k] = vid
+                node = pool.pool[vid]
+                if node["kind"] != "primitive" or k.lower() in ("mask", "bitmask"):
+                    prev_v = seen_var_vids.get(k)
+                    if prev_v is None or node["kind"] != "array" or len(node["elementVids"]) >= len(pool.pool[prev_v].get("elementVids", [])):
+                        seen_var_vids[k] = vid
+
+        c_stack = []
+        for entry in active_frames:
+            py_frame = entry["pyFrame"]
+            arg_names = entry["argNames"]
+            args_vids = {}
+            locals_vids = {}
+            for k, v in py_frame.f_locals.items():
+                if not _should_keep_var(k, v):
+                    continue
+                vid = pool.serialize(v, k)
+                if k in arg_names:
+                    args_vids[k] = vid
+                else:
+                    locals_vids[k] = vid
+                node = pool.pool[vid]
+                if node["kind"] != "primitive":
+                    seen_var_vids[k] = vid
+
+            cf = {
+                "frameId": entry["frameId"],
+                "functionName": entry["functionName"],
+                "callSiteLine": entry["callSiteLine"],
+                "args": args_vids,
+                "locals": locals_vids,
+            }
+            if entry.get("returnValueVid") is not None:
+                cf["returnValueVid"] = entry["returnValueVid"]
+            c_stack.append(cf)
+
+        active_vars = dict(g_vids)
+        if c_stack:
+            active_vars.update(c_stack[-1]["args"])
+            active_vars.update(c_stack[-1]["locals"])
+        return g_vids, c_stack, active_vars
+
+    def emit_step(line_no: int, event_type: str, narration: dict, milestone=None, stdout_delta: str = "", precomputed=None):
+        if len(steps) >= max_steps:
+            state_ref["truncated"] = True
+            raise _StepLimitExceeded()
+
+        if precomputed is not None:
+            g_vids, c_stack, active_vars, muts = precomputed
+        else:
+            g_vids, c_stack, active_vars = snapshot_vars()
+            muts = _compute_mutations(pool, state_ref["prev_active_vars"], active_vars)
+        diff = _compute_diff(state_ref["prev_globals"], state_ref["prev_stack"], g_vids, c_stack)
+
+        step_index = len(steps)
+        if step_index > 0:
+            steps[step_index - 1]["nextLine"] = line_no
+
+        if step_index % KEYFRAME_INTERVAL == 0:
+            keyframes[str(step_index)] = {
+                "stepIndex": step_index,
+                "globals": dict(g_vids),
+                "callStack": [
+                    {
+                        "frameId": f["frameId"],
+                        "functionName": f["functionName"],
+                        "callSiteLine": f["callSiteLine"],
+                        "args": dict(f["args"]),
+                        "locals": dict(f["locals"]),
+                        **({"returnValueVid": f["returnValueVid"]} if "returnValueVid" in f else {}),
+                    }
+                    for f in c_stack
+                ],
+            }
+
+        steps.append(
+            {
+                "stepIndex": step_index,
+                "line": line_no,
+                "nextLine": None,
+                "eventType": event_type,
+                "diff": diff,
+                "mutations": muts,
+                "io": {
+                    "stdinCharsConsumed": tracking_in.consumed,
+                    "stdoutLen": len(tracking_out.full),
+                    "stdoutDelta": stdout_delta,
+                },
+                "narration": narration,
+                **({"milestone": milestone} if milestone else {}),
+            }
+        )
+
+        state_ref["prev_globals"] = g_vids
+        state_ref["prev_stack"] = c_stack
+        state_ref["prev_active_vars"] = active_vars
+        state_ref["prev_stdin_consumed"] = tracking_in.consumed
+
+    def emit_post_line(line_no: int):
+        stdout_delta = tracking_out.pop_delta()
+        stdin_delta = tracking_in.consumed - state_ref["prev_stdin_consumed"]
+        g_vids, c_stack, active_vars = snapshot_vars()
+        muts = _compute_mutations(pool, state_ref["prev_active_vars"], active_vars)
+        precomp = (g_vids, c_stack, active_vars, muts)
+
+        if stdout_delta:
+            emit_step(
+                line_no,
+                "io_write",
+                {"key": "narr.cout", "params": {"text": json.dumps(stdout_delta)}},
+                milestone="output",
+                stdout_delta=stdout_delta,
+                precomputed=precomp,
+            )
+            if interactive_mode:
+                step_idx = len(steps) - 1
+                state_ref["inter_buf"] += stdout_delta
+                lines = state_ref["inter_buf"].split("\n")
+                state_ref["inter_buf"] = lines.pop()
+                missing_flush = tracking_out.unflushed
+                for raw_ln in lines:
+                    ln = raw_ln.strip()
+                    if not ln:
+                        continue
+                    if ln.startswith("?"):
+                        parts = ln[1:].strip().split()
+                        if parts:
+                            try:
+                                guess = int(parts[0])
+                            except ValueError:
+                                continue
+                            state_ref["inter_queries"] += 1
+                            q_idx = state_ref["inter_queries"]
+                            interactive_log.append(
+                                {
+                                    "stepIndex": step_idx,
+                                    "direction": "program",
+                                    "text": ln,
+                                    "queryIndex": q_idx,
+                                    "missingFlush": missing_flush,
+                                }
+                            )
+                            if q_idx > interactive_max_q:
+                                resp = "QLE"
+                                verdict = "QLE"
+                            elif guess < interactive_secret:
+                                resp = ">"
+                                verdict = None
+                            elif guess > interactive_secret:
+                                resp = "<"
+                                verdict = None
+                            else:
+                                resp = "="
+                                verdict = None
+                            tracking_in.append_text(resp + "\n")
+                            j_entry = {
+                                "stepIndex": step_idx,
+                                "direction": "judge",
+                                "text": resp,
+                                "queryIndex": q_idx,
+                            }
+                            if verdict:
+                                j_entry["verdict"] = verdict
+                            interactive_log.append(j_entry)
+                    elif ln.startswith("!"):
+                        parts = ln[1:].strip().split()
+                        if parts:
+                            try:
+                                ans_guess = int(parts[0])
+                            except ValueError:
+                                continue
+                            q_idx = state_ref["inter_queries"]
+                            interactive_log.append(
+                                {
+                                    "stepIndex": step_idx,
+                                    "direction": "program",
+                                    "text": ln,
+                                    "queryIndex": q_idx,
+                                    "missingFlush": missing_flush,
+                                }
+                            )
+                            if q_idx > interactive_max_q:
+                                verdict = "QLE"
+                                j_txt = "Query Limit Exceeded"
+                            elif ans_guess == interactive_secret:
+                                verdict = "AC"
+                                j_txt = "Accepted"
+                            else:
+                                verdict = "WA"
+                                j_txt = "Wrong Answer"
+                            interactive_log.append(
+                                {
+                                    "stepIndex": step_idx,
+                                    "direction": "judge",
+                                    "text": j_txt,
+                                    "queryIndex": q_idx,
+                                    "verdict": verdict,
+                                }
+                            )
+            return
+        if stdin_delta > 0:
+            summary = ", ".join(f"{m['path']} = {m['newSummary']}" for m in muts) or "stdin"
+            emit_step(
+                line_no,
+                "io_read",
+                {"key": "narr.cinRead", "params": {"summary": summary}},
+                precomputed=precomp,
+            )
+            return
+        if muts:
+            if all(m["action"] == "init" for m in muts):
+                summary = ", ".join(f"{m['variableName']} = {m['newSummary']}" for m in muts)
+                emit_step(line_no, "line", {"key": "narr.init", "params": {"summary": summary}}, precomputed=precomp)
+            else:
+                summary = ", ".join(
+                    f"{m['path']}: {m['oldSummary']} -> {m['newSummary']}" if m.get("oldSummary") else f"{m['path']}: {m['newSummary']}"
+                    for m in muts
+                )
+                emit_step(line_no, "line", {"key": "narr.expr", "params": {"summary": summary}}, precomputed=precomp)
+            return
+
+        code_txt = source_lines[line_no - 1].strip() if 1 <= line_no <= len(source_lines) else ""
+        emit_step(line_no, "line", {"key": "narr.pyExec", "params": {"code": code_txt}}, precomputed=precomp)
+
+    def trace_fn(frame, event, arg):
+        if frame.f_code.co_filename != "<visualmania>":
+            return None
+        fn_name = frame.f_code.co_name
+        if fn_name in ("<listcomp>", "<dictcomp>", "<setcomp>", "<genexpr>", "<lambda>"):
+            return None
+
+        py_id = id(frame)
+
+        if event == "call":
+            pending_line_by_py_id[py_id] = None
+            if fn_name == "<module>":
+                return trace_fn
+
+            state_ref["frame_counter"] += 1
+            frame_id = f"f_{state_ref['frame_counter']}"
+            parent_frame_id = None
+            back = frame.f_back
+            while back is not None:
+                b_meta = frame_meta_by_py_id.get(id(back))
+                if b_meta is not None:
+                    parent_frame_id = b_meta["frameId"]
+                    break
+                back = back.f_back
+
+            arg_count = frame.f_code.co_argcount + frame.f_code.co_kwonlyargcount
+            arg_names = set(frame.f_code.co_varnames[:arg_count])
+            ordered_args = list(frame.f_code.co_varnames[:arg_count])
+            args_summary_parts = []
+            for a_name in ordered_args:
+                if a_name in frame.f_locals:
+                    a_vid = pool.serialize(frame.f_locals[a_name], a_name)
+                    args_summary_parts.append(f"{a_name}={pool.format_short(a_vid)}")
+            args_summary = ", ".join(args_summary_parts)
+
+            call_site_line = frame.f_back.f_lineno if (frame.f_back and frame.f_back.f_code.co_filename == "<visualmania>") else None
+
+            call_graph_nodes[frame_id] = {
+                "frameId": frame_id,
+                "parentFrameId": parent_frame_id,
+                "functionName": fn_name,
+                "argsSummary": args_summary,
+                "createdAtStep": len(steps),
+                "returnedAtStep": None,
+                "outcome": "normal",
+            }
+
+            meta = {
+                "frameId": frame_id,
+                "functionName": fn_name,
+                "callSiteLine": call_site_line,
+                "pyFrame": frame,
+                "argNames": arg_names,
+            }
+            frame_meta_by_py_id[py_id] = meta
+            active_frames.append(meta)
+
+            emit_step(
+                frame.f_lineno,
+                "call",
+                {"key": "narr.call", "params": {"fn": fn_name, "args": args_summary}},
+                milestone="call",
+            )
+            return trace_fn
+
+        if event == "line":
+            prev_ln = pending_line_by_py_id.get(py_id)
+            if prev_ln is not None:
+                emit_post_line(prev_ln)
+            pending_line_by_py_id[py_id] = frame.f_lineno
+            return trace_fn
+
+        if event == "return":
+            prev_ln = pending_line_by_py_id.pop(py_id, None)
+            if fn_name == "<module>":
+                if prev_ln is not None:
+                    emit_post_line(prev_ln)
+                return None
+
+            meta = frame_meta_by_py_id.pop(py_id, None)
+            if meta is not None:
+                ret_line = prev_ln or frame.f_lineno
+                ret_vid = pool.serialize(arg, "")
+                ret_short = pool.format_short(ret_vid)
+                meta["returnValueVid"] = ret_vid
+                cg = call_graph_nodes.get(meta["frameId"])
+                if cg is not None:
+                    cg["returnedAtStep"] = len(steps)
+                    cg["returnValueSummary"] = "void" if arg is None else ret_short
+                    has_children = any(n.get("parentFrameId") == meta["frameId"] for n in call_graph_nodes.values())
+                    if not has_children:
+                        cg["outcome"] = "memo_hit" if ret_line in memo_return_lines else "base_case"
+
+                if arg is None:
+                    narr = {"key": "narr.returnVoid", "params": {"fn": fn_name}}
+                else:
+                    narr = {"key": "narr.returnVal", "params": {"fn": fn_name, "val": ret_short}}
+
+                emit_step(ret_line, "return", narr, milestone="return")
+                if active_frames and active_frames[-1]["frameId"] == meta["frameId"]:
+                    active_frames.pop()
+                else:
+                    active_frames[:] = [f for f in active_frames if f["frameId"] != meta["frameId"]]
+            return None
+
+        return trace_fn
+
+    runtime_error = None
+    try:
+        sys.stdin = tracking_in
+        sys.stdout = tracking_out
+        heapq.heappush = wrapped_heappush
+        heapq.heappop = wrapped_heappop
+        heapq.heapify = wrapped_heapify
+        heapq.heappushpop = wrapped_heappushpop
+        heapq.heapreplace = wrapped_heapreplace
+        sys.settrace(trace_fn)
+        exec(code_obj, user_globals, user_globals)
+    except _StepLimitExceeded:
+        state_ref["truncated"] = True
+    except Exception as exc:
+        err_line = 1
+        tb_entries = traceback.extract_tb(exc.__traceback__)
+        for entry in reversed(tb_entries):
+            if entry.filename == "<visualmania>":
+                err_line = entry.lineno or 1
+                break
+        runtime_error = {
+            "stepIndex": len(steps),
+            "line": err_line,
+            "signal": type(exc).__name__,
+            "message": f"{type(exc).__name__}: {exc}",
+        }
+    finally:
+        sys.settrace(None)
+        sys.stdin = orig_stdin
+        sys.stdout = orig_stdout
+        heapq.heappush = orig_heappush
+        heapq.heappop = orig_heappop
+        heapq.heapify = orig_heapify
+        heapq.heappushpop = orig_heappushpop
+        heapq.heapreplace = orig_heapreplace
+
+    detected_views = []
+    used_targets = set()
+    aux_keys = ("dist", "visited", "lazy", "rank", "size", "mst", "indeg", "rows", "cols")
+    for d in directives:
+        tvar = d.get("targetVar")
+        if not tvar:
+            continue
+        opts = d.get("options") or {}
+        detected_views.append(
+            {
+                "id": d["id"],
+                "type": d["type"],
+                "confidence": 1.0,
+                "primaryVars": [tvar],
+                "options": opts,
+                "title": tvar,
+            }
+        )
+        used_targets.add(tvar)
+        for ak in aux_keys:
+            ov = opts.get(ak)
+            if isinstance(ov, str):
+                used_targets.add(ov)
+
+    has_hero_directive = any(
+        d.get("type") in ("graph", "dp_table", "segment_tree", "ufds") for d in directives
+    )
+    if not has_hero_directive:
+        recursive_fns = set()
+        for cg in call_graph_nodes.values():
+            p_id = cg.get("parentFrameId")
+            if p_id and call_graph_nodes.get(p_id, {}).get("functionName") == cg["functionName"]:
+                recursive_fns.add(cg["functionName"])
+        for fn_name in sorted(recursive_fns):
+            if fn_name not in used_targets:
+                detected_views.append(
+                    {
+                        "id": f"auto_rec_{fn_name}",
+                        "type": "recursion_tree",
+                        "confidence": 0.98,
+                        "primaryVars": [fn_name],
+                        "options": {},
+                        "title": f"{fn_name}()",
+                    }
+                )
+                used_targets.add(fn_name)
+
+    for var_name, vid in seen_var_vids.items():
+        if var_name in used_targets:
+            continue
+        node = pool.pool[vid]
+        if node["kind"] == "array":
+            lname = var_name.lower()
+            is_2d = bool(node.get("is2D"))
+            if is_2d and lname in ("dp", "lcs", "grid"):
+                vtype, vopts = "dp_table", {}
+            elif is_2d and lname in ("adj", "graph", "g"):
+                vtype, vopts = "graph", {}
+            elif not is_2d and lname in ("parent", "par", "dsu"):
+                vtype, vopts = "ufds", {}
+            elif not is_2d and lname in ("bit", "fenwick"):
+                vtype, vopts = "segment_tree", {"mode": "fenwick"}
+            elif not is_2d and lname in ("is_prime", "sieve", "prime", "primes"):
+                vtype, vopts = "math_sieve", {"mode": "sieve"}
+            else:
+                vtype, vopts = "array_pointers", {}
+            detected_views.append(
+                {
+                    "id": f"auto_arr_{var_name}",
+                    "type": vtype,
+                    "confidence": 0.85,
+                    "primaryVars": [var_name],
+                    "options": vopts,
+                    "title": var_name,
+                }
+            )
+            used_targets.add(var_name)
+        elif node["kind"] == "primitive" and var_name.lower() in ("mask", "bitmask"):
+            detected_views.append(
+                {
+                    "id": f"auto_mask_{var_name}",
+                    "type": "bitmask",
+                    "confidence": 0.88,
+                    "primaryVars": [var_name],
+                    "options": {},
+                    "title": var_name,
+                }
+            )
+            used_targets.add(var_name)
+        elif node["kind"] in ("stl_linear", "stl_heap", "stl_associative"):
+            detected_views.append(
+                {
+                    "id": f"auto_stl_{var_name}",
+                    "type": "stl_container",
+                    "confidence": 0.9,
+                    "primaryVars": [var_name],
+                    "options": {},
+                    "title": var_name,
+                }
+            )
+            used_targets.add(var_name)
+
+    status = (
+        "runtime_error"
+        if runtime_error is not None
+        else "step_limit_exceeded"
+        if state_ref["truncated"]
+        else "ok"
+    )
+
+    return json.dumps(
+        {
+            "schemaVersion": "2.0.0",
+            "language": "python",
+            "status": status,
+            "sourceCode": source_code,
+            "stdin": stdin_text,
+            "fullStdout": tracking_out.full,
+            "runtimeError": runtime_error,
+            "metadata": {
+                "totalSteps": len(steps),
+                "truncated": state_ref["truncated"],
+                "executionTimeMs": int(round((time.perf_counter() - start_ms) * 1000)),
+                "interactiveMode": interactive_mode,
+            },
+            "directives": directives,
+            "detectedViews": detected_views,
+            "callGraphNodes": call_graph_nodes,
+            "functionRanges": function_ranges,
+            "keyframeInterval": KEYFRAME_INTERVAL,
+            "valuePool": pool.pool,
+            "keyframes": keyframes,
+            "steps": steps,
+            **({"interactiveLog": interactive_log} if interactive_mode else {}),
+        }
+    )
+`;

@@ -1,0 +1,274 @@
+import React, { useMemo } from 'react';
+import { PanelHeader } from '../components/PanelHeader';
+import { t } from '../i18n';
+import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import type {
+  BitsetValue,
+  StlAssociativeValue,
+  StlHeapValue,
+  StlLinearValue,
+  TraceValue,
+} from '../types/trace';
+import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
+
+const HeapTreeView = React.memo(function HeapTreeView({
+  val,
+  valuePool,
+  emptyLabel,
+}: {
+  val: StlHeapValue;
+  valuePool: readonly TraceValue[];
+  emptyLabel: string;
+}) {
+  const nodes = val.heapNodeVids;
+  if (nodes.length === 0) {
+    return <div className="text-xs text-muted py-4 text-center">{emptyLabel}</div>;
+  }
+
+  const depth = Math.floor(Math.log2(nodes.length)) + 1;
+  const svgW = Math.max(280, Math.pow(2, depth - 1) * 70);
+  const svgH = depth * 58 + 20;
+
+  const coords = nodes.map((_, idx) => {
+    const level = Math.floor(Math.log2(idx + 1));
+    const posInLevel = idx - (Math.pow(2, level) - 1);
+    const slots = Math.pow(2, level);
+    return {
+      x: ((posInLevel + 0.5) / slots) * svgW,
+      y: level * 56 + 26,
+    };
+  });
+
+  return (
+    <svg width={svgW} height={svgH} className="mx-auto block select-none">
+      {nodes.map((_, idx) => {
+        if (idx === 0) return null;
+        const p = Math.floor((idx - 1) / 2);
+        return (
+          <line
+            key={`e_${idx}`}
+            x1={coords[p].x}
+            y1={coords[p].y}
+            x2={coords[idx].x}
+            y2={coords[idx].y}
+            stroke="var(--border-active)"
+            strokeWidth="1.5"
+          />
+        );
+      })}
+      {nodes.map((vid, idx) => (
+        <g key={`n_${idx}`} transform={`translate(${coords[idx].x}, ${coords[idx].y})`}>
+          <circle
+            r={18}
+            fill={idx === 0 ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-panel)'}
+            stroke={idx === 0 ? '#3B82F6' : 'var(--border-subtle)'}
+            strokeWidth={idx === 0 ? 2 : 1.5}
+          />
+          <text
+            textAnchor="middle"
+            dy="4"
+            fontSize="11"
+            fontFamily="JetBrains Mono, monospace"
+            fontWeight="600"
+            fill="var(--text-primary)"
+          >
+            {formatTraceValueShort(valuePool, vid)}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+});
+
+const LinearContainerView = React.memo(function LinearContainerView({
+  val,
+  valuePool,
+  emptyLabel,
+}: {
+  val: StlLinearValue;
+  valuePool: readonly TraceValue[];
+  emptyLabel: string;
+}) {
+  const elems = val.elementVids;
+  if (elems.length === 0) {
+    return <div className="text-xs text-muted py-4 text-center">{emptyLabel}</div>;
+  }
+
+  if (val.container === 'stack') {
+    return (
+      <div className="flex flex-col-reverse items-center gap-1 py-1">
+        {elems.map((vid, idx) => {
+          const isTop = idx === elems.length - 1;
+          return (
+            <div
+              key={idx}
+              className="w-28 h-7 px-2.5 rounded border font-mono text-xs font-semibold tabular-nums flex items-center justify-between"
+              style={{
+                backgroundColor: isTop ? 'rgba(59, 130, 246, 0.12)' : 'var(--bg-panel)',
+                borderColor: isTop ? '#3B82F6' : 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <span>{formatTraceValueShort(valuePool, vid)}</span>
+              {isTop && (
+                <span className="text-[9px] uppercase" style={{ color: '#3B82F6' }}>
+                  TOP
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1.5 overflow-x-auto py-1">
+      <span className="text-[10px] font-mono shrink-0" style={{ color: '#22C55E' }}>
+        FRONT →
+      </span>
+      {elems.map((vid, idx) => (
+        <div
+          key={idx}
+          className="px-2.5 h-8 rounded border font-mono text-xs font-semibold tabular-nums flex items-center shrink-0"
+          style={{
+            backgroundColor: idx === 0 ? 'rgba(34, 197, 94, 0.1)' : 'var(--bg-panel)',
+            borderColor: idx === 0 ? '#22C55E' : 'var(--border-subtle)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          {formatTraceValueShort(valuePool, vid)}
+        </div>
+      ))}
+      <span className="text-[10px] font-mono text-muted shrink-0">← BACK</span>
+    </div>
+  );
+});
+
+const AssociativeContainerView = React.memo(function AssociativeContainerView({
+  val,
+  valuePool,
+  emptyLabel,
+}: {
+  val: StlAssociativeValue;
+  valuePool: readonly TraceValue[];
+  emptyLabel: string;
+}) {
+  if (val.entries.length === 0) {
+    return <div className="text-xs text-muted py-4 text-center">{emptyLabel}</div>;
+  }
+
+  return (
+    <div className="flex flex-wrap gap-1.5 py-1">
+      {val.entries.map((entry, idx) => (
+        <div
+          key={idx}
+          className="rounded border border-subtle bg-panel overflow-hidden flex items-center font-mono text-xs tabular-nums"
+        >
+          <span className="px-2 py-1 font-semibold" style={{ color: '#3B82F6' }}>
+            {formatTraceValueShort(valuePool, entry.keyVid)}
+          </span>
+          {entry.valueVid !== undefined && (
+            <>
+              <span className="text-muted px-0.5">→</span>
+              <span className="px-2 py-1 font-semibold text-primary">
+                {formatTraceValueShort(valuePool, entry.valueVid)}
+              </span>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+});
+
+const BitsetView = React.memo(function BitsetView({ val }: { val: BitsetValue }) {
+  const chars = val.bits.split('');
+  return (
+    <div className="flex flex-wrap gap-1 py-1">
+      {chars.map((bit, idx) => {
+        const bitIdx = val.width - 1 - idx;
+        const isOne = bit === '1';
+        return (
+          <div key={bitIdx} className="flex flex-col items-center gap-0.5">
+            <span className="text-[9px] font-mono text-muted tabular-nums">{bitIdx}</span>
+            <div
+              className="w-6 h-7 rounded border font-mono text-xs font-bold tabular-nums flex items-center justify-center"
+              style={{
+                backgroundColor: isOne ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-panel)',
+                borderColor: isOne ? '#3B82F6' : 'var(--border-subtle)',
+                color: isOne ? '#3B82F6' : 'var(--text-secondary)',
+              }}
+            >
+              {bit}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+export interface StlContainerVisualizerProps {
+  viewId: string;
+  varName: string;
+  isMaximized?: boolean;
+}
+
+export default React.memo(function StlContainerVisualizer({
+  viewId,
+  varName,
+  isMaximized = false,
+}: StlContainerVisualizerProps) {
+  const locale = useWorkbenchStore((s) => s.locale);
+  const trace = useWorkbenchStore((s) => s.trace);
+  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+
+  const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
+  const vid = resolved?.activeVarVids[varName];
+  const val = vid !== undefined && trace ? trace.valuePool[vid] : undefined;
+
+  if (!trace || !resolved || !val) return null;
+
+  const isMutated = resolved.step.mutations.some((m) => m.variableName === varName);
+  const containerName = 'container' in val ? val.container : val.typeName;
+  const emptyLabel = t(locale, 'viz.emptyContainer', { container: containerName });
+  const headerTitle =
+    trace.language === 'python'
+      ? `${t(locale, 'viz.pyContainerTitle', { container: containerName })} · ${varName}`
+      : `${t(locale, 'viz.stlTitle', { container: containerName })} · ${varName}`;
+  const heapMeta =
+    val.kind === 'stl_heap' ? (val.isMinHeap ? 'min-heap' : 'max-heap') : undefined;
+
+  return (
+    <div
+      className="h-full min-h-0 flex flex-col bg-panel overflow-hidden"
+      style={isMutated ? { boxShadow: 'inset 0 0 0 1px #F67070' } : undefined}
+    >
+      <PanelHeader
+        title={headerTitle}
+        meta={heapMeta}
+        isMaximized={isMaximized}
+        onToggleMaximize={() => toggleMaximize(viewId)}
+      />
+
+      <div className="viz-dot-grid flex-1 min-h-0 p-2.5 overflow-auto">
+        {val.kind === 'stl_heap' && (
+          <HeapTreeView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
+        )}
+        {val.kind === 'stl_linear' && (
+          <LinearContainerView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
+        )}
+        {val.kind === 'stl_associative' && (
+          <AssociativeContainerView
+            val={val}
+            valuePool={trace.valuePool}
+            emptyLabel={emptyLabel}
+          />
+        )}
+        {val.kind === 'bitset' && <BitsetView val={val} />}
+      </div>
+    </div>
+  );
+});

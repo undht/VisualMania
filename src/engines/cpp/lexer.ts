@@ -1,0 +1,228 @@
+export type TokenType =
+  | 'STRING'
+  | 'CHAR'
+  | 'NUMBER'
+  | 'KEYWORD'
+  | 'IDENT'
+  | 'OP'
+  | 'PUNC'
+  | 'EOF';
+
+export interface CppToken {
+  type: TokenType;
+  value: string | number;
+  isFloat?: boolean;
+  line: number;
+  col: number;
+}
+
+export const CPP_KEYWORDS = new Set([
+  'int', 'long', 'short', 'double', 'float', 'bool', 'char', 'string', 'void', 'auto',
+  'const', 'unsigned', 'signed', 'typedef', 'struct', 'if', 'else', 'for', 'while', 'do',
+  'return', 'break', 'continue', 'true', 'false', 'using', 'namespace', 'vector', 'stack',
+  'queue', 'deque', 'priority_queue', 'set', 'multiset', 'map', 'unordered_map',
+  'unordered_set', 'pair', 'bitset', 'greater',
+]);
+
+export const BASE_TYPE_TOKENS = new Set([
+  'int', 'long', 'short', 'double', 'float', 'bool', 'char', 'string', 'void', 'auto',
+  'const', 'unsigned', 'signed', 'vector', 'stack', 'queue', 'deque', 'priority_queue',
+  'set', 'multiset', 'map', 'unordered_map', 'unordered_set', 'pair', 'bitset',
+]);
+
+export function tokenizeCpp(code: string): CppToken[] {
+  const tokens: CppToken[] = [];
+  let i = 0;
+  let line = 1;
+  let col = 1;
+
+  const advance = (): string => {
+    const ch = code[i++];
+    if (ch === '\n') {
+      line++;
+      col = 1;
+    } else {
+      col++;
+    }
+    return ch;
+  };
+
+  while (i < code.length) {
+    const ch = code[i];
+
+    if (/\s/.test(ch)) {
+      advance();
+      continue;
+    }
+
+    // Handle preprocessor directives safely even if pasted on one line
+    if (ch === '#') {
+      advance();
+      while (i < code.length && (code[i] === ' ' || code[i] === '\t')) advance();
+      let dirWord = '';
+      while (i < code.length && /[a-zA-Z_]/.test(code[i])) dirWord += advance();
+      if (dirWord === 'include') {
+        while (i < code.length && (code[i] === ' ' || code[i] === '\t')) advance();
+        if (code[i] === '<') {
+          while (i < code.length && code[i] !== '>' && code[i] !== '\n') advance();
+          if (code[i] === '>') advance();
+        } else if (code[i] === '"') {
+          advance();
+          while (i < code.length && code[i] !== '"' && code[i] !== '\n') advance();
+          if (code[i] === '"') advance();
+        }
+      } else {
+        while (i < code.length && code[i] !== '\n') advance();
+      }
+      continue;
+    }
+
+    // Single-line comment
+    if (ch === '/' && code[i + 1] === '/') {
+      while (i < code.length && code[i] !== '\n') advance();
+      continue;
+    }
+
+    // Multi-line comment
+    if (ch === '/' && code[i + 1] === '*') {
+      advance();
+      advance();
+      while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) advance();
+      if (i < code.length) {
+        advance();
+        advance();
+      }
+      continue;
+    }
+
+    const startLine = line;
+    const startCol = col;
+
+    // String literal
+    if (ch === '"') {
+      advance();
+      let str = '';
+      while (i < code.length && code[i] !== '"') {
+        if (code[i] === '\\' && i + 1 < code.length) {
+          advance();
+          const esc = advance();
+          if (esc === 'n') str += '\n';
+          else if (esc === 't') str += '\t';
+          else str += esc;
+        } else {
+          str += advance();
+        }
+      }
+      if (code[i] === '"') advance();
+      tokens.push({ type: 'STRING', value: str, line: startLine, col: startCol });
+      continue;
+    }
+
+    // Char literal
+    if (ch === "'") {
+      advance();
+      let c = '';
+      if (code[i] === '\\' && i + 1 < code.length) {
+        advance();
+        const esc = advance();
+        c = esc === 'n' ? '\n' : esc === 't' ? '\t' : esc;
+      } else if (i < code.length) {
+        c = advance();
+      }
+      if (code[i] === "'") advance();
+      tokens.push({ type: 'CHAR', value: c, line: startLine, col: startCol });
+      continue;
+    }
+
+    // Numeric literal (decimal, hex 0x, binary 0b, float)
+    if (/\d/.test(ch)) {
+      if (ch === '0' && (code[i + 1] === 'x' || code[i + 1] === 'X')) {
+        let hex = advance() + advance();
+        while (i < code.length && /[0-9a-fA-F]/.test(code[i])) hex += advance();
+        while (i < code.length && /[lLuU]/.test(code[i])) advance();
+        tokens.push({ type: 'NUMBER', value: parseInt(hex, 16), isFloat: false, line: startLine, col: startCol });
+        continue;
+      }
+      if (ch === '0' && (code[i + 1] === 'b' || code[i + 1] === 'B')) {
+        advance();
+        advance();
+        let bin = '';
+        while (i < code.length && (code[i] === '0' || code[i] === '1')) bin += advance();
+        while (i < code.length && /[lLuU]/.test(code[i])) advance();
+        tokens.push({ type: 'NUMBER', value: parseInt(bin || '0', 2), isFloat: false, line: startLine, col: startCol });
+        continue;
+      }
+
+      let numStr = '';
+      let isFloat = false;
+      while (i < code.length && (/\d/.test(code[i]) || (code[i] === '.' && !isFloat))) {
+        if (code[i] === '.') isFloat = true;
+        numStr += advance();
+      }
+      while (i < code.length && /[lLuUfF]/.test(code[i])) advance();
+      tokens.push({
+        type: 'NUMBER',
+        value: Number(numStr),
+        isFloat,
+        line: startLine,
+        col: startCol,
+      });
+      continue;
+    }
+
+    // Identifier / Keyword
+    if (/[a-zA-Z_]/.test(ch)) {
+      let ident = '';
+      while (i < code.length && /[a-zA-Z0-9_]/.test(code[i])) {
+        ident += advance();
+      }
+      if (ident === 'std' && code[i] === ':' && code[i + 1] === ':') {
+        advance();
+        advance();
+        continue;
+      }
+      tokens.push({
+        type: CPP_KEYWORDS.has(ident) ? 'KEYWORD' : 'IDENT',
+        value: ident,
+        line: startLine,
+        col: startCol,
+      });
+      continue;
+    }
+
+    // Three-character operators
+    const three = code.slice(i, i + 3);
+    if (three === '<<=' || three === '>>=') {
+      advance();
+      advance();
+      advance();
+      tokens.push({ type: 'OP', value: three, line: startLine, col: startCol });
+      continue;
+    }
+
+    // Two-character operators
+    const two = code.slice(i, i + 2);
+    if (
+      [
+        '<<', '>>', '<=', '>=', '==', '!=', '&&', '||',
+        '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
+        '++', '--', '::', '->',
+      ].includes(two)
+    ) {
+      advance();
+      advance();
+      tokens.push({ type: 'OP', value: two, line: startLine, col: startCol });
+      continue;
+    }
+
+    const single = advance();
+    if ('(){}[];:,.'.includes(single)) {
+      tokens.push({ type: 'PUNC', value: single, line: startLine, col: startCol });
+    } else {
+      tokens.push({ type: 'OP', value: single, line: startLine, col: startCol });
+    }
+  }
+
+  tokens.push({ type: 'EOF', value: '', line, col });
+  return tokens;
+}

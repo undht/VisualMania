@@ -1,0 +1,146 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #0B0C0E;
+  --bg-panel: #111215;
+  --bg-elevated: #16181D;
+  --border-subtle: #23262E;
+  --border-active: #343946;
+  --text-primary: #EDEDEF;
+  --text-secondary: #8B909E;
+  --text-muted: #525766;
+  --accent-primary: #3B82F6;
+  --accent-danger: #F67070;
+  --accent-success: #22C55E;
+  --accent-warn: #EAB308;
+  --dot-grid-color: #1F222A;
+}
+
+[data-theme='light'] {
+  --bg-canvas: #F6F7F9;
+  --bg-panel: #FFFFFF;
+  --bg-elevated: #F1F2F5;
+  --border-subtle: #E2E4E9;
+  --border-active: #C4C9D4;
+  --text-primary: #14151A;
+  --text-secondary: #636875;
+  --text-muted: #9398A5;
+  --accent-primary: #3B82F6;
+  --accent-danger: #F67070;
+  --accent-success: #22C55E;
+  --accent-warn: #EAB308;
+  --dot-grid-color: #E3E6EC;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Technical dot-grid canvas for visualizers */
+.viz-dot-grid {
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--dot-grid-color) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Thin neutral scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-active);
+}
+
+/* CodeMirror 6 integration */
+.cm-workbench-host .cm-editor {
+  height: 100%;
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.cm-workbench-host .cm-scroller {
+  overflow: auto;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.cm-workbench-host .cm-gutters {
+  background-color: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.cm-workbench-host .cm-lineNumbers .cm-gutterElement {
+  min-width: 34px;
+  padding: 0 8px 0 4px;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+.cm-workbench-host .cm-bp-gutter {
+  width: 16px;
+  cursor: pointer;
+}
+
+.cm-workbench-host .cm-bp-gutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.cm-workbench-host .cm-activeLine {
+  background-color: transparent;
+}
+
+.cm-workbench-host .cm-activeLineGutter {
+  background-color: transparent;
+}
+
+.cm-workbench-host .cm-exec-current {
+  background-color: rgba(59, 130, 246, 0.14) !important;
+  box-shadow: inset 2px 0 0 0 #3B82F6;
+}
+
+.cm-workbench-host .cm-exec-next {
+  background-color: rgba(234, 179, 8, 0.08) !important;
+  box-shadow: inset 2px 0 0 0 #EAB308;
+}
+
+.cm-workbench-host .cm-tooltip {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-active);
+  color: var(--text-primary);
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11px;
+  padding: 4px 8px;
+}

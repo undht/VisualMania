@@ -1,0 +1,834 @@
+import type {
+  BlockStmt,
+  CppProgramAst,
+  DeclaratorItem,
+  ExprNode,
+  FunctionDecl,
+  FunctionProto,
+  InitListExpr,
+  ParamDecl,
+  StmtNode,
+  StructDecl,
+  StructFieldDecl,
+  TypeSpec,
+  VarDeclStmt,
+} from './ast';
+import { BASE_TYPE_TOKENS, type CppToken } from './lexer';
+
+export class CppParser {
+  private readonly tokens: CppToken[];
+  private pos = 0;
+  private readonly typeAliases = new Map<string, TypeSpec>();
+  private readonly structTypes = new Map<string, StructFieldDecl[]>();
+
+  constructor(tokens: CppToken[]) {
+    this.tokens = tokens;
+  }
+
+  private peek(offset = 0): CppToken {
+    return this.tokens[Math.min(this.pos + offset, this.tokens.length - 1)];
+  }
+
+  private consume(expectedValue: string | null = null): CppToken {
+    const tok = this.peek();
+    if (expectedValue !== null && tok.value !== expectedValue) {
+      throw {
+        line: tok.line,
+        column: tok.col,
+        message: `Expected '${expectedValue}' but found '${String(tok.value) || 'EOF'}'`,
+      };
+    }
+    this.pos++;
+    return tok;
+  }
+
+  private match(val: string): boolean {
+    if (this.peek().value === val) {
+      this.pos++;
+      return true;
+    }
+    return false;
+  }
+
+  private consumeClosingAngle(): void {
+    const tok = this.peek();
+    if (tok.value === '>') {
+      this.pos++;
+      return;
+    }
+    if (tok.value === '>>') {
+      this.tokens.splice(this.pos, 1, { ...tok, value: '>' }, { ...tok, value: '>' });
+      this.pos++;
+      return;
+    }
+    throw {
+      line: tok.line,
+      column: tok.col,
+      message: `Expected '>' in template type but found '${String(tok.value)}'`,
+    };
+  }
+
+  private isTypeStart(offset = 0): boolean {
+    const tok = this.peek(offset);
+    const val = String(tok.value);
+    return (
+      BASE_TYPE_TOKENS.has(val) ||
+      this.typeAliases.has(val) ||
+      this.structTypes.has(val)
+    );
+  }
+
+  private formatType(base: string, args: TypeSpec[], sizeArg?: number): string {
+    if (sizeArg !== undefined) return `${base}<${sizeArg}>`;
+    if (!args || args.length === 0) return base;
+    return `${base}<${args.map((a) => a.cppType).join(', ')}>`;
+  }
+
+  private parseType(): TypeSpec {
+    let isConst = false;
+    while (['const', 'unsigned', 'signed'].includes(String(this.peek().value))) {
+      if (this.peek().value === 'const') isConst = true;
+      this.pos++;
+    }
+
+    const baseTok = this.consume();
+    const baseName = String(baseTok.value);
+
+    if (this.typeAliases.has(baseName)) {
+      const aliased = this.typeAliases.get(baseName)!;
+      let isRef = false;
+      if (this.peek().value === '&') {
+        this.pos++;
+        isRef = true;
+      }
+      return { ...aliased, isRef, isConst: isConst || aliased.isConst };
+    }
+
+    let base = baseName;
+    if (base === 'long' && this.peek().value === 'long') {
+      this.pos++;
+      base = 'long long';
+      if (this.peek().value === 'int') this.pos++;
+    } else if (base === 'long' && this.peek().value === 'int') {
+      this.pos++;
+    } else if (base === 'short' && this.peek().value === 'int') {
+      this.pos++;
+    }
+
+    const args: TypeSpec[] = [];
+    let sizeArg: number | undefined;
+    if (this.peek().value === '<') {
+      this.consume('<');
+      while (this.peek().value !== '>' && this.peek().value !== '>>' && this.peek().type !== 'EOF') {
+        if (this.peek().type === 'NUMBER') {
+          sizeArg = Number(this.consume().value);
+        } else {
+          args.push(this.parseType());
+        }
+        if (!this.match(',')) break;
+      }
+      this.consumeClosingAngle();
+    }
+
+    let isRef = false;
+    if (this.peek().value === '&') {
+      this.pos++;
+      isRef = true;
+    }
+
+    return {
+      base,
+      args,
+      sizeArg,
+      isRef,
+      isConst,
+      cppType: this.formatType(base, args, sizeArg),
+    };
+  }
+
+  parseProgram(): CppProgramAst {
+    const structs: StructDecl[] = [];
+    const globals: VarDeclStmt[] = [];
+    const functions: Array<FunctionDecl | FunctionProto> = [];
+
+    while (this.peek().type !== 'EOF') {
+      if (this.peek().value === 'using') {
+        this.consume('using');
+        if (this.peek().value === 'namespace') {
+          while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+          this.match(';');
+        } else {
+          const aliasName = String(this.consume().value);
+          if (this.match('=')) {
+            const targetType = this.parseType();
+            this.typeAliases.set(aliasName, targetType);
+          }
+          while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+          this.match(';');
+        }
+        continue;
+      }
+
+      if (this.peek().value === 'typedef') {
+        this.consume('typedef');
+        const targetType = this.parseType();
+        const aliasName = String(this.consume().value);
+        this.typeAliases.set(aliasName, targetType);
+        this.match(';');
+        continue;
+      }
+
+      if (this.peek().value === 'struct') {
+        const sDecl = this.parseStructDecl();
+        structs.push(sDecl);
+        continue;
+      }
+
+      if (this.isTypeStart()) {
+        const startLine = this.peek().line;
+        const typeSpec = this.parseType();
+        const nameTok = this.consume();
+        const name = String(nameTok.value);
+        if (this.peek().value === '(' && this.isFunctionDeclarationAhead()) {
+          functions.push(this.parseFunctionRest(typeSpec, name, startLine));
+          continue;
+        }
+        const decl = this.parseVarDeclRest(typeSpec, name, startLine);
+        globals.push(decl);
+        continue;
+      }
+
+      if (this.match(';')) continue;
+
+      const bad = this.peek();
+      throw {
+        line: bad.line,
+        column: bad.col,
+        message: `Unexpected token '${String(bad.value)}' at top level`,
+      };
+    }
+
+    return { structs, globals, functions };
+  }
+
+  private parseStructDecl(): StructDecl {
+    const line = this.peek().line;
+    this.consume('struct');
+    const name = String(this.consume().value);
+    this.consume('{');
+    const fields: StructFieldDecl[] = [];
+    while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+      const fType = this.parseType();
+      const firstField = String(this.consume().value);
+      let defExpr: ExprNode | null = null;
+      if (this.match('=')) defExpr = this.parseExpression();
+      fields.push({ typeSpec: fType, name: firstField, defaultExpr: defExpr });
+      while (this.match(',')) {
+        const nextField = String(this.consume().value);
+        let nextDef: ExprNode | null = null;
+        if (this.match('=')) nextDef = this.parseExpression();
+        fields.push({ typeSpec: fType, name: nextField, defaultExpr: nextDef });
+      }
+      this.consume(';');
+    }
+    this.consume('}');
+    this.match(';');
+    this.structTypes.set(name, fields);
+    return { kind: 'StructDecl', name, fields, line };
+  }
+
+  private isFunctionDeclarationAhead(): boolean {
+    let idx = this.pos;
+    let depth = 0;
+    while (idx < this.tokens.length) {
+      const val = this.tokens[idx].value;
+      if (val === '(') depth++;
+      else if (val === ')') {
+        depth--;
+        if (depth === 0) {
+          const nextVal = this.tokens[idx + 1]?.value;
+          if (nextVal === '{') return true;
+          if (nextVal === ';') {
+            const firstInside = this.tokens[this.pos + 1];
+            if (!firstInside) return false;
+            if (firstInside.value === ')') return true;
+            const fVal = String(firstInside.value);
+            return (
+              BASE_TYPE_TOKENS.has(fVal) ||
+              this.typeAliases.has(fVal) ||
+              this.structTypes.has(fVal)
+            );
+          }
+          return false;
+        }
+      }
+      idx++;
+    }
+    return false;
+  }
+
+  private parseFunctionRest(
+    returnType: TypeSpec,
+    name: string,
+    line: number
+  ): FunctionDecl | FunctionProto {
+    this.consume('(');
+    const params: ParamDecl[] = [];
+    while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+      const pType = this.parseType();
+      const pName = String(this.consume().value);
+      params.push({ typeSpec: pType, name: pName });
+      if (!this.match(',')) break;
+    }
+    this.consume(')');
+    if (this.match(';')) {
+      return { kind: 'FunctionProto', name, returnType, params, line };
+    }
+    const body = this.parseBlock();
+    return { kind: 'FunctionDecl', name, returnType, params, body, line, endLine: body.endLine };
+  }
+
+  private parseVarDeclRest(
+    typeSpec: TypeSpec,
+    firstName: string,
+    line: number,
+    consumeSemicolon = true
+  ): VarDeclStmt {
+    const declarators: DeclaratorItem[] = [];
+
+    const parseOneDeclarator = (varName: string) => {
+      let init: ExprNode | InitListExpr | null = null;
+      let ctorArgs: ExprNode[] | null = null;
+      let arraySize: ExprNode | null = null;
+
+      if (this.match('[')) {
+        if (this.peek().value !== ']') arraySize = this.parseExpression();
+        this.consume(']');
+      }
+
+      if (this.match('=')) {
+        init = this.peek().value === '{' ? this.parseInitList() : this.parseExpression();
+      } else if (this.peek().value === '(') {
+        this.consume('(');
+        ctorArgs = [];
+        while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+          ctorArgs.push(this.parseExpression());
+          if (!this.match(',')) break;
+        }
+        this.consume(')');
+      } else if (this.peek().value === '{') {
+        init = this.parseInitList();
+      }
+
+      declarators.push({ name: varName, init, ctorArgs, arraySize });
+    };
+
+    parseOneDeclarator(firstName);
+    while (this.match(',')) {
+      const nextName = String(this.consume().value);
+      parseOneDeclarator(nextName);
+    }
+
+    if (consumeSemicolon) this.consume(';');
+    return { kind: 'VarDecl', typeSpec, declarators, line };
+  }
+
+  private parseInitList(): InitListExpr {
+    const line = this.peek().line;
+    this.consume('{');
+    const items: ExprNode[] = [];
+    while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+      items.push(this.peek().value === '{' ? this.parseInitList() : this.parseExpression());
+      if (!this.match(',')) break;
+    }
+    this.consume('}');
+    return { kind: 'InitList', items, line };
+  }
+
+  private parseBlock(): BlockStmt {
+    const line = this.peek().line;
+    this.consume('{');
+    const statements: StmtNode[] = [];
+    while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+      statements.push(this.parseStatement());
+    }
+    const endLine = this.peek().line;
+    this.consume('}');
+    return { kind: 'Block', statements, line, endLine };
+  }
+
+  private parseStatement(): StmtNode {
+    const tok = this.peek();
+
+    if (tok.value === '{') return this.parseBlock();
+
+    // Fast I/O no-ops: ios_base::sync_with_stdio(0); / ios::sync_with_stdio(false); / cin.tie(0);
+    if ((tok.value === 'ios_base' || tok.value === 'ios') && this.peek(1).value === '::') {
+      while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+      this.match(';');
+      return { kind: 'EmptyStmt', line: tok.line, isFastIO: true };
+    }
+    if (tok.value === 'cin' && this.peek(1).value === '.' && this.peek(2).value === 'tie') {
+      while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+      this.match(';');
+      return { kind: 'EmptyStmt', line: tok.line, isFastIO: true };
+    }
+    if (tok.value === 'cout' && this.peek(1).value === '.' && this.peek(2).value === 'flush') {
+      while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+      this.match(';');
+      return { kind: 'EmptyStmt', line: tok.line, isFlush: true };
+    }
+
+    if (tok.value === 'if') {
+      this.consume('if');
+      this.consume('(');
+      const cond = this.parseExpression();
+      this.consume(')');
+      const thenBranch = this.parseStatement();
+      let elseBranch: StmtNode | null = null;
+      if (this.match('else')) elseBranch = this.parseStatement();
+      return { kind: 'IfStmt', cond, thenBranch, elseBranch, line: tok.line };
+    }
+
+    if (tok.value === 'while') {
+      this.consume('while');
+      this.consume('(');
+      const cond = this.parseExpression();
+      this.consume(')');
+      const body = this.parseStatement();
+      return { kind: 'WhileStmt', cond, body, line: tok.line };
+    }
+
+    if (tok.value === 'do') {
+      this.consume('do');
+      const body = this.parseStatement();
+      this.consume('while');
+      this.consume('(');
+      const cond = this.parseExpression();
+      this.consume(')');
+      this.consume(';');
+      return { kind: 'DoWhileStmt', body, cond, line: tok.line };
+    }
+
+    if (tok.value === 'for') {
+      this.consume('for');
+      this.consume('(');
+
+      if (this.isRangeForAhead()) {
+        const typeSpec = this.parseType();
+        if (this.match('[')) {
+          const bindings: string[] = [];
+          while (this.peek().value !== ']' && this.peek().type !== 'EOF') {
+            bindings.push(String(this.consume().value));
+            if (!this.match(',')) break;
+          }
+          this.consume(']');
+          this.consume(':');
+          const iterable = this.parseExpression();
+          this.consume(')');
+          const body = this.parseStatement();
+          return {
+            kind: 'RangeForStmt',
+            typeSpec,
+            varName: bindings[0] || '_item',
+            bindings,
+            iterable,
+            body,
+            line: tok.line,
+          };
+        }
+
+        const varName = String(this.consume().value);
+        this.consume(':');
+        const iterable = this.parseExpression();
+        this.consume(')');
+        const body = this.parseStatement();
+        return { kind: 'RangeForStmt', typeSpec, varName, iterable, body, line: tok.line };
+      }
+
+      let init: VarDeclStmt | { kind: 'ExprStmt'; expr: ExprNode; line: number } | null = null;
+      if (this.peek().value !== ';') {
+        if (this.isTypeStart()) {
+          const t = this.parseType();
+          const n = String(this.consume().value);
+          init = this.parseVarDeclRest(t, n, tok.line, false);
+        } else {
+          init = { kind: 'ExprStmt', expr: this.parseExpression(), line: tok.line };
+        }
+      }
+      this.consume(';');
+
+      let cond: ExprNode | null = null;
+      if (this.peek().value !== ';') cond = this.parseExpression();
+      this.consume(';');
+
+      let update: ExprNode | null = null;
+      if (this.peek().value !== ')') update = this.parseExpression();
+      this.consume(')');
+      const body = this.parseStatement();
+      return { kind: 'ForStmt', init, cond, update, body, line: tok.line };
+    }
+
+    if (tok.value === 'return') {
+      this.consume('return');
+      let value: ExprNode | null = null;
+      if (this.peek().value !== ';') value = this.parseExpression();
+      this.consume(';');
+      return { kind: 'ReturnStmt', value, line: tok.line };
+    }
+
+    if (tok.value === 'break') {
+      this.consume('break');
+      this.consume(';');
+      return { kind: 'BreakStmt', line: tok.line };
+    }
+
+    if (tok.value === 'continue') {
+      this.consume('continue');
+      this.consume(';');
+      return { kind: 'ContinueStmt', line: tok.line };
+    }
+
+    if (this.isTypeStart()) {
+      const typeSpec = this.parseType();
+      if (typeSpec.base === 'auto' && this.match('[')) {
+        const bindings: string[] = [];
+        while (this.peek().value !== ']' && this.peek().type !== 'EOF') {
+          bindings.push(String(this.consume().value));
+          if (!this.match(',')) break;
+        }
+        this.consume(']');
+        this.consume('=');
+        const init = this.parseExpression();
+        this.consume(';');
+        return { kind: 'StructuredBindingStmt', bindings, init, line: tok.line };
+      }
+      const firstName = String(this.consume().value);
+      return this.parseVarDeclRest(typeSpec, firstName, tok.line, true);
+    }
+
+    if (tok.value === 'cin' && this.peek(1).value === '>>') {
+      this.consume('cin');
+      const targets: ExprNode[] = [];
+      while (this.match('>>')) targets.push(this.parsePostfix());
+      this.consume(';');
+      return { kind: 'CinStmt', targets, line: tok.line };
+    }
+
+    if (tok.value === 'cout' && this.peek(1).value === '<<') {
+      this.consume('cout');
+      const items: ExprNode[] = [];
+      while (this.match('<<')) items.push(this.parseAdditive());
+      this.consume(';');
+      return { kind: 'CoutStmt', items, line: tok.line };
+    }
+
+    if (this.match(';')) return { kind: 'EmptyStmt', line: tok.line };
+
+    const expr = this.parseExpression();
+    this.consume(';');
+    return { kind: 'ExprStmt', expr, line: tok.line };
+  }
+
+  private isRangeForAhead(): boolean {
+    let idx = this.pos;
+    let parenDepth = 0;
+    while (idx < this.tokens.length) {
+      const val = this.tokens[idx].value;
+      if (val === '(') parenDepth++;
+      else if (val === ')') {
+        if (parenDepth === 0) return false;
+        parenDepth--;
+      } else if (val === ';' && parenDepth === 0) {
+        return false;
+      } else if (val === ':' && parenDepth === 0) {
+        return true;
+      }
+      idx++;
+    }
+    return false;
+  }
+
+  private parseExpression(): ExprNode {
+    return this.parseAssignment();
+  }
+
+  private parseAssignment(): ExprNode {
+    const left = this.parseTernary();
+    const op = String(this.peek().value);
+    if (['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='].includes(op)) {
+      const line = this.peek().line;
+      this.pos++;
+      const right = this.parseAssignment();
+      return { kind: 'AssignExpr', op, left, right, line };
+    }
+    return left;
+  }
+
+  private parseTernary(): ExprNode {
+    const cond = this.parseLogicalOr();
+    if (this.match('?')) {
+      const thenExpr = this.parseExpression();
+      this.consume(':');
+      const elseExpr = this.parseTernary();
+      return { kind: 'TernaryExpr', cond, thenExpr, elseExpr, line: cond.line };
+    }
+    return cond;
+  }
+
+  private parseLogicalOr(): ExprNode {
+    let left = this.parseLogicalAnd();
+    while (this.peek().value === '||') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseLogicalAnd(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseLogicalAnd(): ExprNode {
+    let left = this.parseBitwiseOr();
+    while (this.peek().value === '&&') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseBitwiseOr(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseBitwiseOr(): ExprNode {
+    let left = this.parseBitwiseXor();
+    while (this.peek().value === '|') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseBitwiseXor(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseBitwiseXor(): ExprNode {
+    let left = this.parseBitwiseAnd();
+    while (this.peek().value === '^') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseBitwiseAnd(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseBitwiseAnd(): ExprNode {
+    let left = this.parseEquality();
+    while (this.peek().value === '&') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseEquality(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseEquality(): ExprNode {
+    let left = this.parseRelational();
+    while (this.peek().value === '==' || this.peek().value === '!=') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseRelational(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseRelational(): ExprNode {
+    let left = this.parseShift();
+    while (['<', '<=', '>', '>='].includes(String(this.peek().value))) {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseShift(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseShift(): ExprNode {
+    let left = this.parseAdditive();
+    if (left.kind === 'Ident' && left.name === 'cin' && this.peek().value === '>>') {
+      const targets: ExprNode[] = [];
+      while (this.match('>>')) {
+        targets.push(this.parsePostfix());
+      }
+      return { kind: 'CinExpr', targets, line: left.line };
+    }
+    while (this.peek().value === '<<' || this.peek().value === '>>') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseAdditive(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseAdditive(): ExprNode {
+    let left = this.parseMultiplicative();
+    while (this.peek().value === '+' || this.peek().value === '-') {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseMultiplicative(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseMultiplicative(): ExprNode {
+    let left = this.parseUnary();
+    while (['*', '/', '%'].includes(String(this.peek().value))) {
+      const op = String(this.consume().value);
+      left = { kind: 'BinaryExpr', op, left, right: this.parseUnary(), line: left.line };
+    }
+    return left;
+  }
+
+  private parseUnary(): ExprNode {
+    const tok = this.peek();
+    if (['!', '-', '+', '~', '*', '++', '--'].includes(String(tok.value))) {
+      this.pos++;
+      const operand = this.parseUnary();
+      return { kind: 'UnaryExpr', op: String(tok.value), operand, prefix: true, line: tok.line };
+    }
+    return this.parsePostfix();
+  }
+
+  private parseCallArg(): ExprNode {
+    if (this.peek().value === '{') {
+      return this.parseInitList();
+    }
+    return this.parseExpression();
+  }
+
+  private parsePostfix(): ExprNode {
+    let expr = this.parsePrimary();
+    while (true) {
+      const tok = this.peek();
+      if (tok.value === '[') {
+        this.consume('[');
+        const index = this.parseExpression();
+        this.consume(']');
+        expr = { kind: 'IndexExpr', object: expr, index, line: tok.line };
+      } else if (tok.value === '.') {
+        this.consume('.');
+        const member = String(this.consume().value);
+        if (this.peek().value === '(') {
+          this.consume('(');
+          const args: ExprNode[] = [];
+          while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+            args.push(this.parseCallArg());
+            if (!this.match(',')) break;
+          }
+          this.consume(')');
+          expr = { kind: 'MethodCallExpr', object: expr, method: member, args, line: tok.line };
+        } else {
+          expr = { kind: 'MemberExpr', object: expr, member, line: tok.line };
+        }
+      } else if (tok.value === '(' && expr.kind === 'Ident') {
+        this.consume('(');
+        const args: ExprNode[] = [];
+        while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+          args.push(this.parseCallArg());
+          if (!this.match(',')) break;
+        }
+        this.consume(')');
+        expr = { kind: 'CallExpr', callee: expr.name, args, line: tok.line };
+      } else if (tok.value === '++' || tok.value === '--') {
+        this.pos++;
+        expr = { kind: 'UnaryExpr', op: String(tok.value), operand: expr, prefix: false, line: tok.line };
+      } else {
+        break;
+      }
+    }
+    return expr;
+  }
+
+  private parsePrimary(): ExprNode {
+    const tok = this.peek();
+    if (tok.type === 'NUMBER') {
+      this.pos++;
+      return {
+        kind: 'Literal',
+        value: Number(tok.value),
+        cppType: tok.isFloat ? 'double' : 'int',
+        line: tok.line,
+      };
+    }
+    if (tok.type === 'STRING') {
+      this.pos++;
+      return { kind: 'Literal', value: String(tok.value), cppType: 'string', line: tok.line };
+    }
+    if (tok.type === 'CHAR') {
+      this.pos++;
+      return { kind: 'Literal', value: String(tok.value), cppType: 'char', line: tok.line };
+    }
+    if (tok.value === 'true' || tok.value === 'false') {
+      this.pos++;
+      return { kind: 'Literal', value: tok.value === 'true', cppType: 'bool', line: tok.line };
+    }
+    if (tok.value === '{') {
+      return this.parseInitList();
+    }
+    // Lambda expression: [&](const T& a, const T& b) { ... }
+    if (tok.value === '[') {
+      this.consume('[');
+      while (this.peek().value !== ']' && this.peek().type !== 'EOF') this.pos++;
+      this.consume(']');
+      const params: ParamDecl[] = [];
+      if (this.match('(')) {
+        while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+          const pType = this.parseType();
+          const pName = String(this.consume().value);
+          params.push({ typeSpec: pType, name: pName });
+          if (!this.match(',')) break;
+        }
+        this.consume(')');
+      }
+      if (this.peek().value === '-' && this.peek(1).value === '>') {
+        this.pos += 2;
+        this.parseType();
+      }
+      const body = this.parseBlock();
+      return { kind: 'LambdaExpr', params, body, line: tok.line };
+    }
+    // greater<int>() comparator literal
+    if (tok.value === 'greater') {
+      this.consume('greater');
+      if (this.peek().value === '<') {
+        this.consume('<');
+        while (this.peek().value !== '>' && this.peek().value !== '>>' && this.peek().type !== 'EOF') {
+          this.pos++;
+        }
+        this.consumeClosingAngle();
+      }
+      if (this.match('(')) this.consume(')');
+      return { kind: 'Ident', name: '__greater_cmp__', line: tok.line };
+    }
+    // Type constructor expression: vector<int>(m, 0), pair<int, int>(a, b), Node{1, 2}
+    if (
+      this.isTypeStart() &&
+      ['(', '<', '{'].includes(String(this.peek(1).value))
+    ) {
+      const typeSpec = this.parseType();
+      let args: ExprNode[] | null = null;
+      let initList: InitListExpr | null = null;
+      if (this.peek().value === '(') {
+        this.consume('(');
+        args = [];
+        while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+          args.push(this.parseCallArg());
+          if (!this.match(',')) break;
+        }
+        this.consume(')');
+      } else if (this.peek().value === '{') {
+        initList = this.parseInitList();
+      }
+      return { kind: 'TypeCtorExpr', typeSpec, args, initList, line: tok.line };
+    }
+    if (tok.value === '(') {
+      this.consume('(');
+      const inner = this.parseExpression();
+      this.consume(')');
+      return inner;
+    }
+    if (tok.type === 'IDENT' || tok.type === 'KEYWORD') {
+      this.pos++;
+      return { kind: 'Ident', name: String(tok.value), line: tok.line };
+    }
+    throw {
+      line: tok.line,
+      column: tok.col,
+      message: `Unexpected token '${String(tok.value) || 'EOF'}' in expression`,
+    };
+  }
+}

@@ -1,0 +1,257 @@
+export type Language = 'cpp' | 'python';
+export type Locale = 'es' | 'en';
+export type ThemeMode = 'dark' | 'light';
+export type CodeViewMode = 'full' | 'active_fn' | 'progressive';
+
+export type PrimitiveRole =
+  | 'loop_counter'
+  | 'pointer_index'
+  | 'accumulator'
+  | 'flag'
+  | 'general';
+
+export interface PrimitiveValue {
+  readonly kind: 'primitive';
+  readonly typeName: string;
+  readonly value: number | string | boolean;
+  readonly role: PrimitiveRole;
+}
+
+export interface ArrayValue {
+  readonly kind: 'array';
+  readonly typeName: string;
+  readonly elementVids: readonly number[];
+  readonly capacity: number;
+  readonly is2D?: boolean;
+}
+
+export interface StlLinearValue {
+  readonly kind: 'stl_linear';
+  readonly container: 'stack' | 'queue' | 'deque';
+  readonly typeName: string;
+  readonly elementVids: readonly number[];
+}
+
+export interface StlHeapValue {
+  readonly kind: 'stl_heap';
+  readonly container: 'priority_queue' | 'heapq';
+  readonly typeName: string;
+  readonly isMinHeap: boolean;
+  readonly heapNodeVids: readonly number[];
+}
+
+export interface StlAssociativeEntry {
+  readonly keyVid: number;
+  readonly valueVid?: number;
+}
+
+export interface StlAssociativeValue {
+  readonly kind: 'stl_associative';
+  readonly container:
+    | 'map'
+    | 'set'
+    | 'multiset'
+    | 'unordered_map'
+    | 'unordered_set'
+    | 'dict';
+  readonly typeName: string;
+  readonly entries: readonly StlAssociativeEntry[];
+}
+
+export interface PairValue {
+  readonly kind: 'pair';
+  readonly typeName: string;
+  readonly firstVid: number;
+  readonly secondVid: number;
+}
+
+export interface StructValue {
+  readonly kind: 'struct';
+  readonly typeName: string;
+  readonly fields: Readonly<Record<string, number>>;
+}
+
+export interface BitsetValue {
+  readonly kind: 'bitset';
+  readonly typeName: string;
+  readonly width: number;
+  readonly bits: string;
+}
+
+export type TraceValue =
+  | PrimitiveValue
+  | ArrayValue
+  | StlLinearValue
+  | StlHeapValue
+  | StlAssociativeValue
+  | PairValue
+  | StructValue
+  | BitsetValue;
+
+export interface CompactCallFrame {
+  frameId: string;
+  functionName: string;
+  callSiteLine: number | null;
+  args: Record<string, number>;
+  locals: Record<string, number>;
+  returnValueVid?: number;
+}
+
+export interface KeyframeSnapshot {
+  stepIndex: number;
+  globals: Record<string, number>;
+  callStack: CompactCallFrame[];
+}
+
+export interface StepStateDiff {
+  globalUpdates?: Record<string, number>;
+  stackPopCount?: number;
+  stackPushedFrames?: CompactCallFrame[];
+  topFrameArgUpdates?: Record<string, number>;
+  topFrameLocalUpdates?: Record<string, number>;
+  topFrameReturnVid?: number;
+}
+
+export interface MutationRecord {
+  path: string;
+  variableName: string;
+  indices: number[];
+  action: 'init' | 'update' | 'push' | 'pop' | 'insert' | 'erase' | 'swap' | 'sort';
+  oldSummary?: string;
+  newSummary: string;
+}
+
+export interface IoSnapshot {
+  stdinCharsConsumed: number;
+  stdoutLen: number;
+  stdoutDelta: string;
+}
+
+export interface NarrationEvent {
+  key: string;
+  params?: Record<string, string | number>;
+}
+
+export type StepEventType =
+  | 'line'
+  | 'call'
+  | 'return'
+  | 'io_read'
+  | 'io_write';
+
+export interface TraceStep {
+  stepIndex: number;
+  line: number;
+  nextLine: number | null;
+  eventType: StepEventType;
+  diff: StepStateDiff;
+  mutations: MutationRecord[];
+  io: IoSnapshot;
+  narration: NarrationEvent;
+  milestone?: 'call' | 'return' | 'output';
+}
+
+export interface CompileDiagnostic {
+  line: number;
+  column: number;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+export interface RuntimeDiagnostic {
+  stepIndex: number;
+  line: number;
+  signal: string;
+  message: string;
+}
+
+export type ViewType =
+  | 'recursion_tree'
+  | 'array_pointers'
+  | 'binary_search'
+  | 'monotonic_bars'
+  | 'stl_container'
+  | 'graph'
+  | 'dp_table'
+  | 'segment_tree'
+  | 'ufds'
+  | 'bitmask'
+  | 'interactive'
+  | 'math_sieve';
+
+export interface InteractiveExchange {
+  stepIndex: number;
+  direction: 'program' | 'judge';
+  text: string;
+  queryIndex: number;
+  missingFlush?: boolean;
+  verdict?: 'AC' | 'WA' | 'QLE';
+}
+
+export interface VizDirective {
+  id: string;
+  type: ViewType;
+  targetVar: string;
+  line: number;
+  options: Record<string, string | number | boolean | string[]>;
+}
+
+export interface DetectedView {
+  id: string;
+  type: ViewType;
+  confidence: number;
+  primaryVars: string[];
+  options: Record<string, string | number | boolean | string[]>;
+  title: string;
+}
+
+export interface CallGraphNode {
+  frameId: string;
+  parentFrameId: string | null;
+  functionName: string;
+  argsSummary: string;
+  createdAtStep: number;
+  returnedAtStep: number | null;
+  returnValueSummary?: string;
+  outcome: 'normal' | 'base_case' | 'memo_hit';
+}
+
+export interface FunctionRange {
+  startLine: number;
+  endLine: number;
+}
+
+export interface TraceMetadata {
+  totalSteps: number;
+  truncated: boolean;
+  executionTimeMs: number;
+  interactiveMode: boolean;
+}
+
+export interface TracePayload {
+  schemaVersion: '2.0.0';
+  language: Language;
+  status: 'ok' | 'compile_error' | 'runtime_error' | 'step_limit_exceeded' | 'aborted';
+  sourceCode: string;
+  stdin: string;
+  fullStdout: string;
+  compileErrors?: CompileDiagnostic[];
+  runtimeError?: RuntimeDiagnostic | null;
+  metadata: TraceMetadata;
+  directives: VizDirective[];
+  detectedViews: DetectedView[];
+  callGraphNodes: Record<string, CallGraphNode>;
+  functionRanges: Record<string, FunctionRange>;
+  keyframeInterval: number;
+  valuePool: TraceValue[];
+  keyframes: Record<number, KeyframeSnapshot>;
+  steps: TraceStep[];
+  interactiveLog?: InteractiveExchange[];
+}
+
+export interface ResolvedStepState {
+  step: TraceStep;
+  globals: Record<string, number>;
+  callStack: CompactCallFrame[];
+  activeVarVids: Record<string, number>;
+}
