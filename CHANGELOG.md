@@ -2,10 +2,7 @@
 
 ## Executive Overview
 
-**VisualMania** is a 100% client-side, open-source interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with off-main-thread Web Workers, on-demand Pyodide (`v0.27.5`) WebAssembly execution, 11 specialized visualizers, deterministic offline learning tools, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
-
-> [!NOTE]
-> **Repository Status (`main`):** As of `2026-12-07 14:37 +01:00`, commit `7fba104` (**v3.1** — *Upgrade C++ engine and add State & Output visualizer*) is cleanly committed locally on `main` in [VisualMania](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania) and is ahead of `origin/main` by 1 commit, awaiting a manual `git push origin main` (HTTPS credentials).
+**VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with off-main-thread Web Workers, on-demand Pyodide (`v0.27.5`) WebAssembly execution, 11 specialized visualizers, deterministic offline learning tools, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
 
 ---
 
