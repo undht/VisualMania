@@ -77,27 +77,12 @@ export const TopBar = React.memo(function TopBar() {
 
   return (
     <header className="h-11 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
-      {/* Left: Monochrome VisualMania mark + Language & Preset */}
+      {/* Left: VisualMania wordmark + Language & Preset */}
       <div className="flex items-center gap-3 min-w-0">
-        <div className="inline-flex items-center gap-2 whitespace-nowrap">
-          <svg
-            viewBox="0 0 18 18"
-            className="w-4 h-4 text-primary shrink-0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-          >
-            <line x1="9" y1="4.5" x2="4.2" y2="13" />
-            <line x1="9" y1="4.5" x2="13.8" y2="13" />
-            <circle cx="9" cy="4.2" r="2" fill="currentColor" stroke="none" />
-            <circle cx="4.2" cy="13.5" r="1.9" fill="currentColor" stroke="none" />
-            <circle cx="13.8" cy="13.5" r="1.9" fill="currentColor" stroke="none" />
-          </svg>
-          <span className="text-[15px] font-semibold tracking-tight leading-none text-primary">
-            VisualMania
-          </span>
-        </div>
+        <span className="text-[17px] font-bold tracking-tight leading-none whitespace-nowrap">
+          <span style={{ color: '#3B82F6' }}>Visual</span>
+          <span style={{ color: '#F67070' }}>Mania</span>
+        </span>
 
         <div className="flex items-center gap-1.5 min-w-0">
           <div className="flex items-center bg-stage rounded-md p-0.5 shrink-0">
