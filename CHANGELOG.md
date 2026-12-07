@@ -17,6 +17,7 @@ flowchart LR
     v30 --> v302["v3.0.1-v3.0.2 Final Polish & Brand Wordmark (2186fe2, dd46913)"]
     v302 --> v31["v3.1 Alicante 3.0 C++ Upgrade + State & Output (7fba104)"]
     v31 --> v32["v3.2 Hardening, 14 Visualizers, Debugging & Inter Polish (81ed16b, 4045eda, 11a9d5b)"]
+    v32 --> v321["v3.2.1 Python loading fix (2ff45c7)"]
 ```
 
 ---
@@ -33,6 +34,7 @@ flowchart LR
 | **v3.0.1 / v3.0.2** | `2026-12-07 12:00 – 12:21` | Gemini Chat (`9da943ab4d12cce1`, Turn 2) + Antigravity `2e355009` | `2186fe2`, `dd46913` | Final anti-AI-slop polish (`2186fe2`: disabled code ligatures, muted CTA green, fixed `Entrada` truncation, slimmed narration/footer) + restored blue/red `VisualMania` wordmark (`dd46913`) + RAM benchmark vs. `pythontutor.org`. |
 | **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) + [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md) | `7fba104` | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
 | **v3.2** | `2026-12-07 16:19 – 18:03` | [PR #1](https://github.com/undht/VisualMania/pull/1) + Antigravity `2e355009` | `a921237`, `81ed16b`, `4045eda`, `11a9d5b` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
+| **v3.2.1** | `2026-12-07 19:32` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) | `2ff45c7` | VisualMania serves Pyodide directly and applies a separate security policy to the Python worker. |
 
 ---
 
@@ -210,6 +212,16 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### v3.2.1 — Python loading fix
+
+On 7 December 2026, commit [`2ff45c7`](https://github.com/undht/VisualMania/commit/2ff45c7) fixed Python startup failures when the browser could not import Pyodide from jsDelivr.
+
+- VisualMania now serves Pyodide 0.27.5, its WebAssembly binary and the Python standard library from the same origin. The browser loads them on demand.
+- The page and Python worker now have separate Content Security Policies so the worker can initialize WebAssembly.
+- The service worker refreshes the application cache and caches the local Python runtime for subsequent runs.
+
+---
+
 ## Sources & Traceability
 
 - **Regular Gemini Web Chats (Exported PDFs provided in this session):**
@@ -241,3 +253,5 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - `81ed16b` (`2026-12-07 16:28:27 +0100`) — *Merge pull request #1 from undht/codex/visualmania-reliability*
   - `4045eda` (`2026-12-07 17:53:50 +0100`) — *Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features*
   - `11a9d5b` (`2026-12-07 18:03:18 +0100`) — *Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters*
+  - `cabbcd6` — *Document v3.2 release in CHANGELOG.md*
+  - `2ff45c7` (`2026-12-07 19:32:00 +0100`) — *Serve Python locally, separate worker CSP and refresh the app cache*
