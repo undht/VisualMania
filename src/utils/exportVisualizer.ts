@@ -1,3 +1,7 @@
+export function escapeXml(value: unknown): string {
+  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 const canvasSvgExporters = new WeakMap<HTMLCanvasElement, () => string>();
 
 export function registerCanvasSvgExporter(
@@ -312,23 +316,25 @@ export async function exportActiveVisualizerGif(options: {
   const stageBg =
     getComputedStyle(document.documentElement).getPropertyValue('--bg-stage').trim() || '#141416';
 
-  for (const idx of indices) {
-    setStepIndex(idx);
-    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
-    const liveCanvas = findPrimaryCanvas(stageEl);
-    if (liveCanvas && offCtx) {
-      offCtx.fillStyle = stageBg;
-      offCtx.fillRect(0, 0, width, height);
-      offCtx.drawImage(liveCanvas, 0, 0, width, height);
-      const data = offCtx.getImageData(0, 0, width, height).data;
-      frames.push(quantizeRgbaToPalette64(data));
-    } else {
-      const svgStr = buildStandaloneSvgString(stageEl);
-      frames.push(await svgStringToPixels(svgStr, width, height));
+  try {
+    for (const idx of indices) {
+      setStepIndex(idx);
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const liveCanvas = findPrimaryCanvas(stageEl);
+      if (liveCanvas && offCtx) {
+        offCtx.fillStyle = stageBg;
+        offCtx.fillRect(0, 0, width, height);
+        offCtx.drawImage(liveCanvas, 0, 0, width, height);
+        const data = offCtx.getImageData(0, 0, width, height).data;
+        frames.push(quantizeRgbaToPalette64(data));
+      } else {
+        const svgStr = buildStandaloneSvgString(stageEl);
+        frames.push(await svgStringToPixels(svgStr, width, height));
+      }
     }
+  } finally {
+    setStepIndex(currentStepIndex);
   }
-
-  setStepIndex(currentStepIndex);
 
   const gifBytes = encodeGif89a(frames, width, height, 28);
   triggerDownload(new Blob([gifBytes.buffer as ArrayBuffer], { type: 'image/gif' }), filename);

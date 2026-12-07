@@ -1,7 +1,9 @@
+import { detectVisualizationViews } from './views';
+import { exact, integer, calculate, gcd } from './integers';
+import { MemoryLimit, TraceBudget, normalizeLimits } from '../limits';
 import type {
   CallGraphNode,
   CompactCallFrame,
-  DetectedView,
   FunctionRange,
   InteractiveExchange,
   KeyframeSnapshot,
@@ -10,7 +12,6 @@ import type {
   PrimitiveRole,
   StepEventType,
   TracePayload,
-  VizDirective,
 } from '../../types/trace';
 import {
   KEYFRAME_INTERVAL,
@@ -35,7 +36,6 @@ import type {
 import { tokenizeCpp } from './lexer';
 import { CppParser } from './parser';
 
-const DEFAULT_MAX_STEPS = 5000;
 
 const INT_BASE_TYPES = new Set([
   'int', 'long', 'long long', 'short', 'size_t', 'int32_t', 'int64_t', 'uint32_t', 'uint64_t', 'ptrdiff_t',
@@ -112,6 +112,7 @@ function toNumericVal(p: { typeName: string; value: number | string | boolean })
 
 export interface CppTraceOptions {
   maxSteps?: number;
+  memoryMiB?: number;
 }
 
 export function executeCppTrace(
@@ -120,7 +121,10 @@ export function executeCppTrace(
   options: CppTraceOptions = {}
 ): TracePayload {
   const startMs = performance.now();
-  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  const { maxSteps, memoryMiB } = normalizeLimits(options);
+  const budget = new TraceBudget(memoryMiB);
+  let memoryLimit = false;
+  let boolAlpha = false;
   const directives = parseVizDirectives(sourceCode);
 
   let ast;
@@ -209,7 +213,7 @@ export function executeCppTrace(
     };
   }
 
-  const pool = new ValuePoolBuilder();
+  const pool = new ValuePoolBuilder(budget);
   const globals: Record<string, number> = {};
   const callStack: CompactCallFrame[] = [];
   const callGraphNodes: Record<string, CallGraphNode> = {};
@@ -339,6 +343,7 @@ export function executeCppTrace(
     }
     if (base === 'bitset') {
       const width = typeSpec.sizeArg ?? 8;
+      budget.check(width * 2);
       return pool.allocBitset(typeSpec.cppType, width, '0'.repeat(width));
     }
     if (structMap.has(base)) {
@@ -383,7 +388,8 @@ export function executeCppTrace(
     if (v.kind !== 'primitive') return vid;
     if (targetBase === 'auto') return vid;
     if (INT_BASE_TYPES.has(targetBase)) {
-      return pool.allocPrimitive(Math.trunc(toNumericVal(v)), targetBase, role);
+      const value = INT_BASE_TYPES.has(v.typeName) ? v.value : Math.trunc(toNumericVal(v));
+      return pool.allocPrimitive(value, targetBase, role);
     }
     if (targetBase === 'double' || targetBase === 'float') {
       return pool.allocPrimitive(toNumericVal(v), targetBase, role);
@@ -418,6 +424,9 @@ export function executeCppTrace(
     const a = pool.get(aVid);
     const b = pool.get(bVid);
     if (a.kind === 'primitive' && b.kind === 'primitive') {
+      if (INT_BASE_TYPES.has(a.typeName) && INT_BASE_TYPES.has(b.typeName)) {
+        return Number(integer(a.value) - integer(b.value));
+      }
       if (typeof a.value === 'number' && typeof b.value === 'number') {
         return a.value - b.value;
       }
@@ -506,9 +515,6 @@ export function executeCppTrace(
       throw { isStepLimit: true };
     }
     const stepIndex = steps.length;
-    if (stepIndex > 0) {
-      steps[stepIndex - 1].nextLine = line;
-    }
 
     const diff = computeStepDiff(prevGlobals, prevStack, globals, callStack);
     if (stepIndex % KEYFRAME_INTERVAL === 0) {
@@ -519,7 +525,7 @@ export function executeCppTrace(
       };
     }
 
-    steps.push({
+    const step: TracePayload["steps"][number] = {
       stepIndex,
       line,
       nextLine: null,
@@ -533,7 +539,11 @@ export function executeCppTrace(
       },
       narration,
       milestone,
-    });
+    };
+    budget.record(step);
+    if (keyframes[stepIndex]) budget.record(keyframes[stepIndex]);
+    if (stepIndex > 0) steps[stepIndex - 1].nextLine = line;
+    steps.push(step);
 
     prevGlobals = { ...globals };
     prevStack = callStack.map(cloneFrame);
@@ -566,6 +576,7 @@ export function executeCppTrace(
     if (typeName === 'bool') {
       return { ok: true, value: token !== '0' && token !== 'false', nextPos: p, hitEof: false };
     }
+    if (/^[+-]?\d+$/.test(token)) return { ok: true, value: exact(BigInt(token)), nextPos: p, hitEof: false };
     const num = parseInt(token, 10);
     if (Number.isNaN(num)) return { ok: false, value: null, nextPos: start, hitEof: false };
     return { ok: true, value: num, nextPos: p, hitEof: false };
@@ -979,6 +990,7 @@ export function executeCppTrace(
 
       const buildCArray = (dimIdx: number, initNode: InitListExpr | null): number => {
         const sz = dims[dimIdx] ?? (initNode ? initNode.items.length : 0);
+        budget.check(sz * 16);
         const suffix = dims.slice(dimIdx).map((d) => `[${d ?? 0}]`).join('');
         if (dimIdx === dims.length - 1) {
           const elemVids: number[] = [];
@@ -1016,6 +1028,7 @@ export function executeCppTrace(
           cppType: 'int',
         };
         const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : defaultVidForType(elemType);
+        budget.check(count * 16);
         const elemVids = Array.from({ length: count }, () => fillVid);
         vid = pool.allocArray(typeSpec.cppType, elemVids, count, is2DArrayType(typeSpec));
       } else if (typeSpec.base === 'string') {
@@ -1024,6 +1037,7 @@ export function executeCppTrace(
           const chVal = pool.get(evalArgs[1]);
           const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
           const ch = chVal?.kind === 'primitive' ? String(chVal.value ?? '')[0] ?? '' : '';
+          budget.check(count * 2);
           vid = pool.allocPrimitive(ch.repeat(count), 'string', role);
         } else if (evalArgs.length === 1) {
           vid = coerceScalarVid(evalArgs[0], 'string', role);
@@ -1053,11 +1067,12 @@ export function executeCppTrace(
         vid = pool.allocPrimitive(initText, typeSpec.base, role);
       } else if (typeSpec.base === 'bitset') {
         const width = typeSpec.sizeArg ?? 8;
+        budget.check(width * 2);
         const argVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
-        if (argVal?.kind === 'primitive' && typeof argVal.value === 'string') {
+        if (argVal?.kind === 'primitive' && argVal.typeName === 'string' && typeof argVal.value === 'string') {
           vid = pool.allocBitset(typeSpec.cppType, width, argVal.value);
         } else if (argVal?.kind === 'primitive') {
-          const bin = (Math.trunc(Number(argVal.value)) >>> 0).toString(2);
+          const bin = BigInt.asUintN(width, integer(argVal.value)).toString(2);
           vid = pool.allocBitset(typeSpec.cppType, width, bin);
         }
       } else if (typeSpec.base === 'pair') {
@@ -1154,6 +1169,7 @@ export function executeCppTrace(
           const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
           const elemType = expr.typeSpec.args?.[0];
           const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : defaultVidForType(elemType);
+          budget.check(count * 16);
           const elemVids = Array.from({ length: count }, () => fillVid);
           return {
             kind: 'vid',
@@ -1166,6 +1182,7 @@ export function executeCppTrace(
             const chVal = pool.get(evalArgs[1]);
             const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
             const ch = chVal?.kind === 'primitive' ? String(chVal.value ?? '')[0] ?? '' : '';
+            budget.check(count * 2);
             return { kind: 'vid', vid: pool.allocPrimitive(ch.repeat(count), 'string') };
           }
           if (evalArgs.length === 1) {
@@ -1184,12 +1201,13 @@ export function executeCppTrace(
         }
         if (expr.typeSpec.base === 'bitset') {
           const width = expr.typeSpec.sizeArg ?? 8;
+          budget.check(width * 2);
           const argVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
           const bits =
-            argVal?.kind === 'primitive' && typeof argVal.value === 'string'
+            argVal?.kind === 'primitive' && argVal.typeName === 'string' && typeof argVal.value === 'string'
               ? argVal.value
               : argVal?.kind === 'primitive'
-              ? (Math.trunc(Number(argVal.value)) >>> 0).toString(2)
+              ? BigInt.asUintN(width, integer(argVal.value)).toString(2)
               : '0';
           return { kind: 'vid', vid: pool.allocBitset(expr.typeSpec.cppType, width, bits) };
         }
@@ -1263,7 +1281,8 @@ export function executeCppTrace(
           const nextVid =
             curr.typeName === 'char'
               ? pool.allocPrimitive(String.fromCharCode(nextNum & 0xff), 'char', curr.role)
-              : pool.allocPrimitive(nextNum, curr.typeName, curr.role);
+              : pool.allocPrimitive(INT_BASE_TYPES.has(curr.typeName)
+                ? exact(integer(curr.value) + (expr.op === '++' ? 1n : -1n)) : nextNum, curr.typeName, curr.role);
           ref.set(nextVid);
           const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
           pendingMutations.push({
@@ -1287,6 +1306,10 @@ export function executeCppTrace(
           return { kind: 'vid', vid: pool.allocBitset(v.typeName, v.width, flipped) };
         }
         if (v.kind === 'primitive') {
+          if (INT_BASE_TYPES.has(v.typeName) && ['-', '+', '~'].includes(expr.op)) {
+            const n = integer(v.value);
+            return { kind: 'vid', vid: pool.allocPrimitive(exact(expr.op === '-' ? -n : expr.op === '~' ? ~n : n), v.typeName) };
+          }
           const n = toNumericVal(v);
           if (expr.op === '-') return { kind: 'vid', vid: pool.allocPrimitive(-n, v.typeName === 'char' ? 'int' : v.typeName) };
           if (expr.op === '+') return { kind: 'vid', vid: pool.allocPrimitive(+n, v.typeName === 'char' ? 'int' : v.typeName) };
@@ -1423,7 +1446,7 @@ export function executeCppTrace(
           return { kind: 'vid', vid: pool.allocBitset(l.typeName, w, out) };
         }
         if (l.kind === 'bitset' && r.kind === 'primitive' && (expr.op === '<<' || expr.op === '>>')) {
-          const sh = Math.max(0, Math.trunc(toNumericVal(r)));
+          const sh = Math.min(l.width, Math.max(0, Math.trunc(toNumericVal(r))));
           const bits =
             expr.op === '<<'
               ? (l.bits + '0'.repeat(sh)).slice(-l.width)
@@ -1449,6 +1472,12 @@ export function executeCppTrace(
         const lNum = l.kind === 'primitive' ? toNumericVal(l) : 0;
         const rNum = r.kind === 'primitive' ? toNumericVal(r) : 0;
         const isStrCmp = lType === 'string' || rType === 'string';
+        if (l.kind === 'primitive' && r.kind === 'primitive' && INT_BASE_TYPES.has(lType) && INT_BASE_TYPES.has(rType)) {
+          const result = calculate(expr.op, integer(l.value), integer(r.value), expr.line);
+          const wide = [lType, rType].some(t => ['long long', 'long', 'int64_t', 'uint64_t'].includes(t));
+          return { kind: 'vid', vid: typeof result === 'boolean' ? pool.allocPrimitive(result, 'bool')
+            : pool.allocPrimitive(exact(result), wide ? 'long long' : 'int') };
+        }
 
         switch (expr.op) {
           case '+':
@@ -1532,6 +1561,10 @@ export function executeCppTrace(
                 : String(rhsObj.value)
               : formatTraceValueShort(pool.toPool(), rhsVid);
           nextVid = pool.allocPrimitive(String(oldObj.value) + rStr, 'string', oldObj.role);
+        } else if (oldObj.kind === 'primitive' && rhsObj.kind === 'primitive' &&
+                   INT_BASE_TYPES.has(oldObj.typeName) && INT_BASE_TYPES.has(rhsObj.typeName)) {
+          const result = calculate(expr.op.slice(0, -1), integer(oldObj.value), integer(rhsObj.value), expr.line);
+          nextVid = pool.allocPrimitive(exact(BigInt(result)), oldObj.typeName, oldObj.role);
         } else if (oldObj.kind === 'primitive' && rhsObj.kind === 'primitive') {
           const a = toNumericVal(oldObj);
           const b = toNumericVal(rhsObj);
@@ -1542,7 +1575,10 @@ export function executeCppTrace(
           else if (expr.op === '/=') {
             if (b === 0) throw { line: expr.line, message: 'Division by zero (SIGFPE)' };
             res = oldObj.typeName === 'double' || oldObj.typeName === 'float' ? a / b : Math.trunc(a / b);
-          } else if (expr.op === '%=') res = Math.trunc(a) % Math.trunc(b);
+          } else if (expr.op === '%=') {
+            if (!Math.trunc(b)) throw { line: expr.line, message: 'Modulo by zero (SIGFPE)' };
+            res = Math.trunc(a) % Math.trunc(b);
+          }
           else if (expr.op === '&=') res = Math.trunc(a) & Math.trunc(b);
           else if (expr.op === '|=') res = Math.trunc(a) | Math.trunc(b);
           else if (expr.op === '^=') res = Math.trunc(a) ^ Math.trunc(b);
@@ -1666,6 +1702,7 @@ export function executeCppTrace(
             if (evalArgs.length >= 3) {
               const cnt = Math.max(0, Math.trunc(toNumericVal(pool.get(evalArgs[1]) as any)));
               const ch = String((pool.get(evalArgs[2]) as { value?: unknown })?.value ?? '')[0] ?? '';
+              budget.check(cnt * 2);
               ins = ch.repeat(cnt);
             } else if (evalArgs.length === 2) {
               ins = String((pool.get(evalArgs[1]) as { value?: unknown })?.value ?? '');
@@ -1777,6 +1814,7 @@ export function executeCppTrace(
             const szVal = pool.get(evalArgs[0]);
             const sz = szVal.kind === 'primitive' ? Math.max(0, Math.trunc(Number(szVal.value))) : 0;
             const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : pool.allocPrimitive(0, 'int');
+            budget.check(sz * 16);
             const nextElems = Array.from({ length: sz }, (_, i) =>
               m === 'resize' && i < objLen ? getArrayElementAt(obj, i)! : fillVid
             );
@@ -1958,7 +1996,7 @@ export function executeCppTrace(
             return { kind: 'vid', vid: pool.allocPrimitive(ones, 'int') };
           }
           if (m === 'to_string') return { kind: 'vid', vid: pool.allocPrimitive(obj.bits, 'string') };
-          if (m === 'to_ulong') return { kind: 'vid', vid: pool.allocPrimitive(parseInt(obj.bits || '0', 2), 'long long') };
+          if (m === 'to_ulong') return { kind: 'vid', vid: pool.allocPrimitive(exact(BigInt('0b' + (obj.bits || '0'))), 'long long') };
           if (m === 'test') {
             const iVal = pool.get(evalArgs[0]);
             const idx = iVal.kind === 'primitive' ? Math.trunc(Number(iVal.value)) : -1;
@@ -2300,7 +2338,7 @@ export function executeCppTrace(
           if (a.kind === 'primitive' && b.kind === 'primitive') {
             return {
               kind: 'vid',
-              vid: pool.allocPrimitive(Math.min(Number(a.value), Number(b.value)), a.typeName),
+              vid: compareVids(evalVids[0], evalVids[1]) <= 0 ? evalVids[0] : evalVids[1],
             };
           }
         }
@@ -2310,37 +2348,33 @@ export function executeCppTrace(
           if (a.kind === 'primitive' && b.kind === 'primitive') {
             return {
               kind: 'vid',
-              vid: pool.allocPrimitive(Math.max(Number(a.value), Number(b.value)), a.typeName),
+              vid: compareVids(evalVids[0], evalVids[1]) >= 0 ? evalVids[0] : evalVids[1],
             };
           }
         }
         if (name === 'abs' && evalVids.length === 1) {
           const a = pool.get(evalVids[0]);
           if (a.kind === 'primitive') {
-            return { kind: 'vid', vid: pool.allocPrimitive(Math.abs(Number(a.value)), a.typeName) };
+            const n = INT_BASE_TYPES.has(a.typeName) ? integer(a.value) : null;
+            return { kind: 'vid', vid: pool.allocPrimitive(n === null ? Math.abs(Number(a.value)) : exact(n < 0n ? -n : n), a.typeName) };
           }
         }
-        if (name === '__builtin_popcount' && evalVids.length === 1) {
+        if ((name === '__builtin_popcount' || name === '__builtin_popcountll') && evalVids.length === 1) {
           const a = pool.get(evalVids[0]);
-          let n = a.kind === 'primitive' ? Math.trunc(Number(a.value)) >>> 0 : 0;
+          let n = a.kind === 'primitive' ? BigInt.asUintN(name.endsWith('ll') ? 64 : 32, integer(a.value)) : 0n;
           let cnt = 0;
           while (n) {
-            cnt += n & 1;
-            n >>>= 1;
+            cnt += Number(n & 1n);
+            n >>= 1n;
           }
           return { kind: 'vid', vid: pool.allocPrimitive(cnt, 'int') };
         }
         if (name === 'gcd' && evalVids.length === 2) {
           const av = pool.get(evalVids[0]);
           const bv = pool.get(evalVids[1]);
-          let a = Math.abs(av.kind === 'primitive' ? Math.trunc(Number(av.value)) : 0);
-          let b = Math.abs(bv.kind === 'primitive' ? Math.trunc(Number(bv.value)) : 0);
-          while (b !== 0) {
-            const t = a % b;
-            a = b;
-            b = t;
-          }
-          return { kind: 'vid', vid: pool.allocPrimitive(a, 'int') };
+          if (av.kind !== 'primitive' || bv.kind !== 'primitive') throw { line: expr.line, message: 'gcd expects integers' };
+          const result = gcd(integer(av.value), integer(bv.value));
+          return { kind: 'vid', vid: pool.allocPrimitive(exact(result), 'long long') };
         }
         if (name === 'to_string' && evalVids.length === 1) {
           const a = pool.get(evalVids[0]);
@@ -2483,25 +2517,22 @@ export function executeCppTrace(
 
       case 'Block': {
         const scope = callStack.length > 0 ? callStack[callStack.length - 1].locals : globals;
-        const shadowed = new Map<string, number>();
-        for (const s of stmt.statements) {
-          if (s.kind === 'VarDecl') {
-            for (const d of s.declarators) {
-              if (Object.prototype.hasOwnProperty.call(scope, d.name) && !shadowed.has(d.name)) {
-                shadowed.set(d.name, scope[d.name]);
-              }
-            }
-          }
-        }
+        const shadowed = new Map<string, number | undefined>();
         try {
           for (const s of stmt.statements) {
+            const names = s.kind === 'VarDecl' ? s.declarators.map(d => d.name)
+              : s.kind === 'StructuredBindingStmt' ? s.bindings : [];
+            for (const name of names) {
+              if (!shadowed.has(name)) shadowed.set(name, Object.hasOwn(scope, name) ? scope[name] : undefined);
+            }
             const sig = execStmt(s);
             if (sig) return sig;
           }
           return null;
         } finally {
           for (const [k, prevVid] of shadowed.entries()) {
-            scope[k] = prevVid;
+            if (prevVid === undefined) delete scope[k];
+            else scope[k] = prevVid;
           }
         }
       }
@@ -2583,6 +2614,10 @@ export function executeCppTrace(
         let hasFlush = false;
         let pendingWidth = 0;
         for (const item of stmt.items) {
+          if (item.kind === 'Ident' && ['boolalpha', 'noboolalpha'].includes(item.name)) {
+            boolAlpha = item.name === 'boolalpha';
+            continue;
+          }
           if (item.kind === 'Ident' && (item.name === 'endl' || item.name === 'flush')) {
             hasFlush = true;
           }
@@ -2595,10 +2630,11 @@ export function executeCppTrace(
           const vid = expectVid(evalExpr(item, muts), stmt.line);
           const v = pool.get(vid);
           let piece = '';
-          if (v.kind === 'primitive') piece = String(v.value);
+          if (v.kind === 'primitive') piece = v.typeName === 'bool' && !boolAlpha ? String(Number(v.value)) : String(v.value);
           else if (v.kind === 'bitset') piece = v.bits;
           else piece = formatTraceValueShort(pool.toPool(), vid);
           if (pendingWidth > 0) {
+            budget.check(pendingWidth * 2);
             piece = piece.padStart(pendingWidth, ' ');
             pendingWidth = 0;
           }
@@ -2751,13 +2787,9 @@ export function executeCppTrace(
 
       case 'ForStmt': {
         const scope = callStack.length > 0 ? callStack[callStack.length - 1].locals : globals;
-        const shadowed = new Map<string, number>();
+        const shadowed = new Map<string, number | undefined>();
         if (stmt.init?.kind === 'VarDecl') {
-          for (const d of stmt.init.declarators) {
-            if (Object.prototype.hasOwnProperty.call(scope, d.name)) {
-              shadowed.set(d.name, scope[d.name]);
-            }
-          }
+          for (const d of stmt.init.declarators) shadowed.set(d.name, scope[d.name]);
         }
         try {
           if (stmt.init) execStmt(stmt.init);
@@ -2794,7 +2826,8 @@ export function executeCppTrace(
           return null;
         } finally {
           for (const [k, prevVid] of shadowed.entries()) {
-            scope[k] = prevVid;
+            if (prevVid === undefined) delete scope[k];
+            else scope[k] = prevVid;
           }
         }
       }
@@ -2828,13 +2861,8 @@ export function executeCppTrace(
         }
 
         const scope = callStack[callStack.length - 1].locals;
-        const shadowed = new Map<string, number>();
         const loopVars = stmt.bindings && stmt.bindings.length >= 2 ? stmt.bindings : [stmt.varName];
-        for (const vName of loopVars) {
-          if (Object.prototype.hasOwnProperty.call(scope, vName)) {
-            shadowed.set(vName, scope[vName]);
-          }
-        }
+        const shadowed = new Map<string, number | undefined>(loopVars.map(name => [name, scope[name]]));
 
         try {
           for (let idx = 0; idx < itemVids.length; idx++) {
@@ -2902,7 +2930,8 @@ export function executeCppTrace(
           return null;
         } finally {
           for (const [k, prevVid] of shadowed.entries()) {
-            scope[k] = prevVid;
+            if (prevVid === undefined) delete scope[k];
+            else scope[k] = prevVid;
           }
         }
       }
@@ -3059,6 +3088,7 @@ export function executeCppTrace(
 
   let runtimeError: TracePayload['runtimeError'] = null;
   try {
+    budget.charge(2 * (sourceCode.length + stdinText.length));
     for (const g of ast.globals) {
       for (const d of g.declarators) {
         initVarDeclarator(g.typeSpec, d, globals, g.line, []);
@@ -3067,7 +3097,10 @@ export function executeCppTrace(
     callUserFunction(funcMap.main, [], null);
   } catch (err: unknown) {
     const e = err as { isStepLimit?: boolean; line?: number; message?: string };
-    if (!e?.isStepLimit) {
+    if (err instanceof MemoryLimit) {
+      memoryLimit = truncated = true;
+      delete keyframes[steps.length];
+    } else if (!e?.isStepLimit) {
       runtimeError = {
         stepIndex: steps.length,
         line: e?.line || 1,
@@ -3088,7 +3121,7 @@ export function executeCppTrace(
   return {
     schemaVersion: '2.0.0',
     language: 'cpp',
-    status: runtimeError ? 'runtime_error' : truncated ? 'step_limit_exceeded' : 'ok',
+    status: memoryLimit ? 'memory_limit_exceeded' : runtimeError ? 'runtime_error' : truncated ? 'step_limit_exceeded' : 'ok',
     sourceCode,
     stdin: stdinText,
     fullStdout: stdoutSoFar,
@@ -3109,167 +3142,4 @@ export function executeCppTrace(
     steps,
     interactiveLog: interactiveMode ? interactiveLog : undefined,
   };
-}
-
-function detectVisualizationViews(
-  directives: VizDirective[],
-  callGraphNodes: Record<string, CallGraphNode>,
-  seenVarVids: Map<string, number>,
-  seenStringVids: Map<string, number>,
-  pool: ValuePoolBuilder
-): DetectedView[] {
-  const views: DetectedView[] = [];
-  const usedTargets = new Set<string>();
-
-  const AUXILIARY_OPTION_KEYS = ['dist', 'visited', 'lazy', 'rank', 'size', 'mst', 'indeg', 'rows', 'cols'];
-
-  for (const dir of directives) {
-    views.push({
-      id: dir.id,
-      type: dir.type,
-      confidence: 1.0,
-      primaryVars: [dir.targetVar],
-      options: dir.options || {},
-      title: dir.targetVar,
-    });
-    usedTargets.add(dir.targetVar);
-    for (const k of AUXILIARY_OPTION_KEYS) {
-      const optVal = dir.options?.[k];
-      if (typeof optVal === 'string') usedTargets.add(optVal);
-    }
-  }
-
-  const hasHeroDirective = directives.some((d) =>
-    d.type === 'graph' || d.type === 'dp_table' || d.type === 'segment_tree' || d.type === 'ufds'
-  );
-
-  if (!hasHeroDirective) {
-    const recursiveFns = new Set<string>();
-    for (const node of Object.values(callGraphNodes)) {
-      if (node.parentFrameId && callGraphNodes[node.parentFrameId]?.functionName === node.functionName) {
-        recursiveFns.add(node.functionName);
-      }
-    }
-    for (const fnName of recursiveFns) {
-      if (!usedTargets.has(fnName)) {
-        views.push({
-          id: `auto_rec_${fnName}`,
-          type: 'recursion_tree',
-          confidence: 0.98,
-          primaryVars: [fnName],
-          options: {},
-          title: `${fnName}()`,
-        });
-        usedTargets.add(fnName);
-      }
-    }
-  }
-
-  for (const [name, vid] of seenVarVids.entries()) {
-    if (usedTargets.has(name)) continue;
-    const val = pool.get(vid);
-    if (!val) continue;
-    if (val.kind === 'array') {
-      if (val.is2D && /^(dp|lcs|grid)$/i.test(name)) {
-        views.push({
-          id: `auto_dp_${name}`,
-          type: 'dp_table',
-          confidence: 0.92,
-          primaryVars: [name],
-          options: {},
-          title: name,
-        });
-      } else if (val.is2D && /^(adj|graph|g)$/i.test(name)) {
-        views.push({
-          id: `auto_graph_${name}`,
-          type: 'graph',
-          confidence: 0.92,
-          primaryVars: [name],
-          options: {},
-          title: name,
-        });
-      } else if (!val.is2D && /^(parent|par|dsu)$/i.test(name)) {
-        views.push({
-          id: `auto_ufds_${name}`,
-          type: 'ufds',
-          confidence: 0.9,
-          primaryVars: [name],
-          options: {},
-          title: name,
-        });
-      } else if (!val.is2D && /^(bit|fenwick)$/i.test(name)) {
-        views.push({
-          id: `auto_bit_${name}`,
-          type: 'segment_tree',
-          confidence: 0.9,
-          primaryVars: [name],
-          options: { mode: 'fenwick' },
-          title: name,
-        });
-      } else if (!val.is2D && /^(is_prime|sieve|criba|primes?|primos?)$/i.test(name)) {
-        views.push({
-          id: `auto_sieve_${name}`,
-          type: 'math_sieve',
-          confidence: 0.9,
-          primaryVars: [name],
-          options: { mode: 'sieve' },
-          title: name,
-        });
-      } else {
-        views.push({
-          id: `auto_arr_${name}`,
-          type: 'array_pointers',
-          confidence: 0.85,
-          primaryVars: [name],
-          options: {},
-          title: name,
-        });
-      }
-      usedTargets.add(name);
-    } else if (val.kind === 'primitive' && /^(mask|bitmask)$/i.test(name)) {
-      views.push({
-        id: `auto_mask_${name}`,
-        type: 'bitmask',
-        confidence: 0.88,
-        primaryVars: [name],
-        options: {},
-        title: name,
-      });
-      usedTargets.add(name);
-    } else if (
-      val.kind === 'stl_linear' ||
-      val.kind === 'stl_heap' ||
-      val.kind === 'stl_associative' ||
-      val.kind === 'bitset'
-    ) {
-      views.push({
-        id: `auto_stl_${name}`,
-        type: 'stl_container',
-        confidence: 0.9,
-        primaryVars: [name],
-        options: {},
-        title: name,
-      });
-      usedTargets.add(name);
-    }
-  }
-
-  if (views.length === 0 && seenStringVids.size > 0) {
-    let added = 0;
-    for (const [name] of seenStringVids.entries()) {
-      if (usedTargets.has(name) || added >= 3) continue;
-      views.push({
-        id: `auto_str_${name}`,
-        type: 'array_pointers',
-        confidence: 0.78,
-        primaryVars: [name],
-        options: {},
-        title: name,
-      });
-      usedTargets.add(name);
-      added++;
-    }
-  }
-
-  return views;
 }

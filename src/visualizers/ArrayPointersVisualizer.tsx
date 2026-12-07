@@ -156,6 +156,7 @@ export default React.memo(function ArrayPointersVisualizer({
   const setViewOverride = useWorkbenchStore((s) => s.setViewOverride);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
   const [showAllElements, setShowAllElements] = useState(false);
+  const [manualStart, setManualStart] = useState<number | null>(null);
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const arrayVid = resolved?.activeVarVids[varName];
@@ -234,11 +235,6 @@ export default React.memo(function ArrayPointersVisualizer({
     isStringTarget &&
     resolved.step.mutations.some((m) => m.variableName === varName && m.indices.length === 0);
 
-  const numericValues = elementVids.map((vid) => {
-    const val: TraceValue | undefined = trace.valuePool[vid];
-    return val?.kind === 'primitive' ? Number(val.value) || 0 : 0;
-  });
-  const maxAbsVal = Math.max(1, ...numericValues.map((v) => Math.abs(v)));
 
   const headerTitle = isBSearch
     ? `${t(locale, 'viz.bsearchTitle')} · ${varName}`
@@ -256,7 +252,7 @@ export default React.memo(function ArrayPointersVisualizer({
       }, 0)
     : 0;
 
-  const isWindowed = !isMatrix && !showAllElements && totalCount > MAX_RENDERED_ELEMENTS;
+  const isWindowed = !isMatrix && (!showAllElements || totalCount > 1000) && totalCount > MAX_RENDERED_ELEMENTS;
   let winStart = 0;
   let winEnd = totalCount;
   if (isWindowed) {
@@ -268,7 +264,7 @@ export default React.memo(function ArrayPointersVisualizer({
       0,
       Math.min(
         totalCount - MAX_RENDERED_ELEMENTS,
-        focusIdx - Math.floor(MAX_RENDERED_ELEMENTS / 2)
+        manualStart ?? (focusIdx - Math.floor(MAX_RENDERED_ELEMENTS / 2))
       )
     );
     winEnd = Math.min(totalCount, winStart + MAX_RENDERED_ELEMENTS);
@@ -276,9 +272,15 @@ export default React.memo(function ArrayPointersVisualizer({
   const visibleSlice = isStringTarget
     ? stringChars.slice(winStart, winEnd)
     : elementVids.slice(winStart, winEnd);
-
+  const numericValues = isBars ? visibleSlice.map(vid => {
+    const val: TraceValue | undefined = trace.valuePool[Number(vid)];
+    return val?.kind === 'primitive' ? Number(val.value) || 0 : 0;
+  }) : [];
+  const maxAbsVal = numericValues.reduce((max, v) => Math.max(max, Math.abs(v)), 1);
   const headerMeta = isStringTarget
     ? `len=${totalCount}`
+    : arrayVal?.originalLength && arrayVal.originalLength > totalCount
+    ? `${totalCount}/${arrayVal.originalLength} · ${locale === 'es' ? 'vista parcial' : 'partial view'}`
     : `size=${totalCount} cap=${arrayVal?.capacity ?? totalCount}`;
 
   return (
@@ -299,7 +301,7 @@ export default React.memo(function ArrayPointersVisualizer({
                 [{rangeStart}..{rangeEnd}] len={rangeEnd - rangeStart + 1}
               </span>
             )}
-            {totalCount > MAX_RENDERED_ELEMENTS && !isMatrix && (
+            {totalCount > MAX_RENDERED_ELEMENTS && totalCount <= 1000 && !isMatrix && (
               <button
                 type="button"
                 onClick={() => setShowAllElements((s) => !s)}
@@ -324,7 +326,13 @@ export default React.memo(function ArrayPointersVisualizer({
           </div>
         }
       />
-
+      {isWindowed && <div className="flex items-center gap-2 px-3 py-1 text-xs">
+        <span className="font-mono">[{winStart}…{winEnd - 1}]</span>
+        <input type="range" className="flex-1" min={0} max={totalCount - MAX_RENDERED_ELEMENTS}
+          aria-label={locale === 'es' ? 'Primer índice visible' : 'First visible index'}
+          value={winStart} onChange={e => setManualStart(Number(e.target.value))} />
+        <button onClick={() => setManualStart(null)} aria-pressed={manualStart === null}>Auto</button>
+      </div>}
       <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-auto flex items-center">
         {totalCount === 0 ? (
           <div className="w-full text-center text-xs text-muted">{t(locale, 'viz.emptyVector')}</div>
@@ -412,7 +420,7 @@ export default React.memo(function ArrayPointersVisualizer({
               const idx = winStart + offset;
               const barH = Math.max(
                 16,
-                Math.round((Math.abs(numericValues[idx]) / maxAbsVal) * (isMaximized ? 160 : 88))
+                Math.round((Math.abs(numericValues[offset]) / maxAbsVal) * (isMaximized ? 160 : 88))
               );
               return (
                 <ArrayBar

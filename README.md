@@ -1,63 +1,52 @@
 # VisualMania
 
-Open-source, 100% client-side step-by-step code visualizer for Competitive Programming (C++ & Python), engineered for low RAM/CPU usage and smooth 60 FPS interaction.
-
-Herramienta web open-source de visualización paso a paso para Programación Competitiva (C++ y Python), ejecutada al 100% en el navegador con bajo consumo de RAM/CPU y fluidez a 60 FPS.
-
----
-
-## English
-
-### Features (Phase 1)
-- **100% Client-Side C++ Tracer in Web Worker**: Deterministic execution off the UI thread with instant Stop/cancel for infinite loops and Copy-on-Write structural sharing (`valuePool` + 32-step keyframes + diffs).
-- **Precision Dev Workbench UI**: Carbon Ink dark theme & Technical Paper light theme, edge-to-edge 1px hairline panels, CodeMirror 6 IDE editor (`Todo | Función | Paso a paso`, breakpoints, hover variable tooltips), and DAW-style timeline scrubber.
-- **Lazy-Loaded Phase 1 Visualizers**: Decision/Recursion Tree (pan & zoom), 1D Arrays / Sliding Window / Binary Search / Monotonic Bars, and STL Containers (`vector`, `stack`, `queue`, `deque`, `priority_queue`, `map`, `set`, `bitset`).
-- **ES | EN Internationalization & Persistence**: Live language switching (including step-by-step narration) and automatic `localStorage` persistence.
-
-### Local Development
-```bash
-npm install
-npm run dev
-```
-
-Production build check:
-```bash
-npm run build
-npm run preview
-```
-
-### Deploy to GitHub Pages (2 clicks)
-This repository already includes `.github/workflows/deploy.yml` and `base: './'` in `vite.config.ts`.
-1. Push your code to the `main` branch on GitHub.
-2. Open **Settings → Pages** in your GitHub repository and set **Source** to **GitHub Actions**.
-
-Every push to `main` will automatically build and publish VisualMania.
-
----
+VisualMania lets you step through competitive programming examples in C++ and Python. It runs in the browser, with a CodeMirror editor, breakpoints, predictions, a timeline, side-by-side comparisons and visualizers for recursion, arrays, graphs, dynamic programming and other structures.
 
 ## Español
 
-### Características (Fase 1)
-- **Motor C++ determinista en Web Worker**: Ejecución fuera del hilo de UI con botón Stop para bucles infinitos y almacenamiento eficiente mediante Copy-on-Write (`valuePool` + keyframes cada 32 pasos + diffs).
-- **Interfaz Precision Dev Workbench**: Temas Carbon Ink (oscuro) y Technical Paper (claro), paneles acoplados con divisores de 1px, editor CodeMirror 6 (`Todo | Función | Paso a paso`, breakpoints, tooltips de variables al pasar el ratón) y timeline inferior estilo DAW.
-- **Visualizadores Fase 1 con Lazy Loading**: Árbol de Decisión / Recursión (pan & zoom), Arrays 1D / Sliding Window / Binary Search / Monotonic Bars y Contenedores STL (`vector`, `stack`, `queue`, `deque`, `priority_queue`, `map`, `set`, `bitset`).
-- **Selector ES | EN y Persistencia**: Cambio instantáneo de idioma (incluida la narración paso a paso) y guardado automático en `localStorage`.
+### Límites de ejecución
 
-### Uso Local
-```bash
-npm install
+Abre **Límites** en la barra superior. Elige los valores y pulsa **Guardar**. Se aplican a la próxima ejecución y se conservan en ese navegador. En Comparar, cada programa tiene su propio presupuesto.
+
+| Ajuste | Inicial | Intervalo |
+| --- | ---: | ---: |
+| Pasos | 5.000 | 1–100.000 |
+| Memoria estimada de la traza | 64 MiB | 1–256 MiB |
+
+Al alcanzar un límite se conservan los pasos completos. El presupuesto estima el espacio de los valores, las instantáneas, las diferencias entre pasos y la salida. También se comprueban algunas reservas grandes. La RAM total puede ser mayor por el intérprete, las asignaciones del programa, el navegador y el dibujo. Una asignación individual de Python puede ocurrir antes de que el trazador la observe. El tiempo máximo es de 15 segundos de ejecución y 45 segundos para cargar Python.
+
+### Precisión y privacidad
+
+- C++ utiliza un intérprete parcial. Las conversiones, desbordamientos, plantillas y funciones de biblioteca pueden diferir de un compilador. Contrasta las soluciones con tu juez.
+- Python usa Pyodide descargado de jsDelivr y un Worker nuevo por ejecución. Las vistas de contenedores se limitan a 128 elementos y cuatro niveles de profundidad.
+- El perfil cuenta eventos observados. Una sola ejecución no determina la complejidad asintótica.
+- Los enlaces contienen código y entrada comprimidos. Quien tenga el enlace puede leerlos. Se abren en una vista temporal. Revisa el código antes de ejecutarlo y copia las ediciones que quieras conservar.
+- Ejecuta solo código de confianza. Un Worker no garantiza aislamiento de seguridad. Las restricciones de red de producción requieren que el alojamiento aplique las cabeceras de `public/_headers`.
+
+En grafos, `directed=False` indica aristas no dirigidas. Para listas de aristas con nodos numerados desde 1 usa `base=1, n=n`. En matrices, `absent=0` es el valor por defecto. Puedes elegir otro centinela, por ejemplo `absent=-999`, para admitir pesos cero.
+
+## English
+
+Open **Limits** to set the step count (1–100,000, default 5,000) and estimated trace memory (1–256 MiB, default 64 MiB). Settings persist in this browser and apply separately to each side of a comparison. Completed steps remain available after a limit is reached. Actual browser and program memory can exceed the estimate.
+
+C++ supports a subset of the language. Python loads Pyodide from jsDelivr in a fresh worker per run and previews up to 128 container entries. Run only trusted programs. Shared links contain readable code and input and open as temporary drafts. Copy edits before leaving. Production hosts must apply the worker headers in `public/_headers` for network restrictions to take effect.
+
+## Development and verification
+
+Use Node.js 24, npm, Python 3.12+ available as `python`, and GNU g++ for native comparisons.
+
+```sh
+npm ci
 npm run dev
-```
-
-Compilación de producción:
-```bash
+npm test
+npm run test:python
+npm run test:native
 npm run build
 npm run preview
 ```
 
-### Despliegue en GitHub Pages (en 2 clics)
-El repositorio ya incluye `.github/workflows/deploy.yml` y `base: './'` en `vite.config.ts`.
-1. Sube el código a la rama `main` en GitHub.
-2. Ve a **Settings → Pages** en tu repositorio y selecciona **Source → GitHub Actions**.
+GitHub Actions runs the checks on pushes and pull requests. The native comparison compiles only the fixed repository examples. The Python tests use CPython. Check Pyodide in a browser when changing the worker or deployment headers.
 
-Cada `push` a `main` compilará y publicará VisualMania automáticamente.
+## Deployment
+
+Serve the generated `dist/` directory as static assets. The included `wrangler.jsonc` targets Cloudflare Workers Static Assets. Other hosts need equivalent response headers. The checks workflow does not publish the site.

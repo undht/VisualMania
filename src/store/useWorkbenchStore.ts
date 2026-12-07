@@ -12,13 +12,16 @@ import type {
 } from '../types/trace';
 import { clearStepCache, resolveStepState } from '../types/traceHelpers';
 import { type TestCaseKind, generateCpTestCase } from '../utils/testCaseGen';
-import {
-  type PyodideStatus,
-  cancelActiveTrace,
-  runCppTraceInWorker,
-  runPythonTraceInWorker,
-  schedulePythonReleaseOnSwitch,
-} from '../workers/traceClient';
+import { type PyodideStatus, workbenchRunner } from '../workers/traceClient';
+import { DEFAULT_LIMITS, normalizeLimits, type TraceLimits } from '../engines/limits';
+
+let generation = 0;
+function invalidate() {
+  generation++;
+  workbenchRunner.cancel();
+  clearStepCache();
+  return { trace: null, sharedStep: undefined, pyodideStatus: 'idle' as const, isRunning: false, isPlaying: false, stepIndex: 0, pendingPredictionStep: null };
+}
 
 function createDebouncedLocalStorage(delayMs = 400): StateStorage {
   const pending = new Map<string, string>();
@@ -29,12 +32,12 @@ function createDebouncedLocalStorage(delayMs = 400): StateStorage {
       clearTimeout(timer);
       timer = null;
     }
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined') return;
     for (const [k, v] of pending.entries()) {
       try {
         window.localStorage.setItem(k, v);
       } catch {
-        // Ignore storage quota errors silently
+        window.dispatchEvent(new Event('vm-storage-error'));
       }
     }
     pending.clear();
@@ -50,7 +53,8 @@ function createDebouncedLocalStorage(delayMs = 400): StateStorage {
   return {
     getItem: (name) => {
       if (pending.has(name)) return pending.get(name) ?? null;
-      return typeof window !== 'undefined' ? window.localStorage.getItem(name) : null;
+      try { return typeof window !== 'undefined' ? window.localStorage.getItem(name) : null; }
+      catch { return null; }
     },
     setItem: (name, value) => {
       pending.set(name, value);
@@ -115,7 +119,24 @@ const DEFAULT_TEST_CASES: TestCaseItem[] = [
   { id: 'tc_2', name: 'Test 2', stdin: '' },
 ];
 
+type Cases = { testCases: TestCaseItem[]; activeTestCaseId: string };
+type Workspace = LanguageDraft & Cases & {
+  language: Language;
+  drafts: Record<Language, LanguageDraft>;
+  savedCases: Partial<Record<Language, Cases>>;
+};
+function workspace(s: WorkbenchState): Workspace {
+  const { language, code, stdin, selectedPresetId, drafts, testCases, activeTestCaseId, savedCases } = s;
+  return { language, code, stdin, selectedPresetId, drafts, testCases, activeTestCaseId, savedCases };
+}
+
 export interface WorkbenchState {
+  limits: TraceLimits;
+  setLimits: (limits: TraceLimits) => void;
+  savedCases: Workspace['savedCases'];
+  sharedBackup: Workspace | null;
+  sharedStep?: number;
+  closeShared: () => void;
   // Persisted workspace state
   language: Language;
   locale: Locale;
@@ -199,6 +220,14 @@ export interface WorkbenchState {
 export const useWorkbenchStore = create<WorkbenchState>()(
   persist(
     (set, get) => ({
+      limits: DEFAULT_LIMITS,
+      setLimits: limits => set({ limits: normalizeLimits(limits) }),
+      savedCases: {},
+      sharedBackup: null,
+      closeShared: () => {
+        const backup = get().sharedBackup;
+        if (backup) set({ ...backup, ...invalidate(), sharedBackup: null, sharedStep: undefined, versusMode: false });
+      },
       language: 'cpp',
       locale: 'es',
       theme: 'dark',
@@ -234,7 +263,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       versusMode: false,
 
       runTrace: async (targetStepIndex) => {
-        const { language, code, stdin } = get();
+        const { language, code, stdin, limits, sharedStep } = get();
+        const id = ++generation;
+        targetStepIndex ??= sharedStep;
         set({
           isRunning: true,
           isPlaying: false,
@@ -242,17 +273,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           pendingPredictionStep: null,
         });
 
-        const payload =
-          language === 'python'
-            ? await runPythonTraceInWorker(code, stdin, 2500, (status, message) => {
-                set({
-                  pyodideStatus: status,
-                  pyodideError: status === 'error' ? message ?? null : null,
-                });
-              })
-            : await runCppTraceInWorker(code, stdin);
-
-        if (get().language !== language) return;
+        const payload = await workbenchRunner.run(language, code, stdin, limits, (status, message) => {
+          if (id === generation) set({ pyodideStatus: status, pyodideError: status === 'error' ? message ?? null : null });
+        });
+        if (id !== generation) return;
 
         const maxIdx = Math.max(0, payload.steps.length - 1);
         const nextStep =
@@ -261,6 +285,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             : 0;
 
         set({
+          sharedStep: undefined,
           trace: payload,
           isRunning: false,
           stepIndex: nextStep,
@@ -269,7 +294,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       },
 
       stopTrace: () => {
-        cancelActiveTrace();
+        generation++;
+        workbenchRunner.cancel();
         set((s) => ({
           isRunning: false,
           isPlaying: false,
@@ -286,6 +312,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           tc.id === activeTestCaseId ? { ...tc, stdin: preset.stdin } : tc
         );
         set({
+          ...invalidate(),
           selectedPresetId: preset.id,
           code: preset.code,
           stdin: preset.stdin,
@@ -311,6 +338,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       setCode: (code) =>
         set((s) => ({
+          ...invalidate(),
           code,
           drafts: {
             ...s.drafts,
@@ -324,6 +352,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       setStdin: (stdin) =>
         set((s) => ({
+          ...invalidate(),
           stdin,
           testCases: s.testCases.map((tc) =>
             tc.id === s.activeTestCaseId ? { ...tc, stdin } : tc
@@ -342,7 +371,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const { language, selectedPresetId, code, stdin, drafts, testCases, activeTestCaseId } = get();
         if (nextLang === language) return;
 
-        cancelActiveTrace();
+        const reset = invalidate();
 
         const updatedDrafts: Record<Language, LanguageDraft> = {
           cpp: drafts?.cpp ? { ...drafts.cpp } : { ...DEFAULT_DRAFTS.cpp },
@@ -356,30 +385,22 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           selectedPresetId: nextDraft.selectedPresetId,
           code: nextDraft.code,
           stdin: nextDraft.stdin,
-          testCases: testCases.map((tc) =>
-            tc.id === activeTestCaseId ? { ...tc, stdin: nextDraft.stdin } : tc
-          ),
+          ...reset,
+          savedCases: { ...get().savedCases, [language]: { testCases, activeTestCaseId } },
+          ...(get().savedCases[nextLang] ?? {
+            testCases: [{ id: 'tc_1', name: 'Test 1', stdin: nextDraft.stdin }],
+            activeTestCaseId: 'tc_1',
+          }),
           drafts: updatedDrafts,
           breakpoints: [],
           pinnedVars: [],
           hiddenVars: [],
           viewOverrides: {},
           maximizedPanel: null,
-          isPlaying: false,
-          isRunning: false,
           pyodideError: null,
-          pendingPredictionStep: null,
         });
 
-        if (nextLang === 'cpp') {
-          schedulePythonReleaseOnSwitch(() => {
-            if (get().language === 'cpp') {
-              set({ pyodideStatus: 'idle', pyodideError: null });
-            }
-          }, 3000);
-        }
-        clearStepCache();
-        void get().runTrace();
+        if (!get().sharedBackup) void get().runTrace();
       },
 
       setLocale: (locale) => set({ locale }),
@@ -539,7 +560,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       addTestCase: () =>
         set((s) => {
-          const nextNum = s.testCases.length + 1;
+          let nextNum = 1;
+          while (s.testCases.some(tc => tc.name === 'Test ' + nextNum)) nextNum++;
           const id = `tc_${Date.now()}_${nextNum}`;
           const nextItem: TestCaseItem = {
             id,
@@ -547,6 +569,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             stdin: '',
           };
           return {
+            ...invalidate(),
+            drafts: { ...s.drafts, [s.language]: { ...s.drafts[s.language], stdin: '' } },
             testCases: [...s.testCases, nextItem],
             activeTestCaseId: id,
             stdin: '',
@@ -558,6 +582,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const found = testCases.find((tc) => tc.id === id);
         if (!found) return;
         set((s) => ({
+          ...invalidate(),
           activeTestCaseId: found.id,
           stdin: found.stdin,
           drafts: {
@@ -569,7 +594,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             },
           },
         }));
-        void get().runTrace();
+        if (!get().sharedBackup) void get().runTrace();
       },
 
       deleteTestCase: (id) =>
@@ -579,6 +604,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           const nextActive =
             s.activeTestCaseId === id ? filtered[0] : filtered.find((t) => t.id === s.activeTestCaseId) ?? filtered[0];
           return {
+            ...(nextActive.id !== s.activeTestCaseId ? invalidate() : {}),
+            drafts: { ...s.drafts, [s.language]: { ...s.drafts[s.language], stdin: nextActive.stdin } },
             testCases: filtered,
             activeTestCaseId: nextActive.id,
             stdin: nextActive.stdin,
@@ -588,7 +615,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       applyGeneratedTestCase: (kind) => {
         const generated = generateCpTestCase(kind);
         get().setStdin(generated);
-        void get().runTrace();
+        if (!get().sharedBackup) void get().runTrace();
       },
 
       togglePredictMode: () =>
@@ -629,6 +656,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       restoreSharedState: async (shared) => {
         const { drafts, testCases, activeTestCaseId } = get();
+        const backup = get().sharedBackup ?? workspace(get());
         const updatedDrafts: Record<Language, LanguageDraft> = {
           cpp: drafts?.cpp ? { ...drafts.cpp } : { ...DEFAULT_DRAFTS.cpp },
           python: drafts?.python ? { ...drafts.python } : { ...DEFAULT_DRAFTS.python },
@@ -639,6 +667,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           stdin: shared.i,
         };
         set({
+          ...invalidate(),
+          sharedBackup: backup,
+          sharedStep: shared.s,
+          codeViewMode: 'full',
+          breakpoints: [], pinnedVars: [], hiddenVars: [], viewOverrides: {},
           language: shared.l,
           selectedPresetId: shared.p,
           code: shared.c,
@@ -651,22 +684,16 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           maximizedPanel: null,
           isPlaying: false,
         });
-        await get().runTrace(shared.s);
       },
     }),
     {
       name: 'visualmania_workbench_v1',
       storage: debouncedStorage,
       partialize: (state) => ({
-        language: state.language,
+        ...(state.sharedBackup ?? workspace(state)),
+        limits: state.limits,
         locale: state.locale,
         theme: state.theme,
-        selectedPresetId: state.selectedPresetId,
-        code: state.code,
-        stdin: state.stdin,
-        drafts: state.drafts,
-        testCases: state.testCases,
-        activeTestCaseId: state.activeTestCaseId,
         focusMode: state.focusMode,
         codeViewMode: state.codeViewMode,
         playSpeed: state.playSpeed,
@@ -677,6 +704,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         return {
           ...current,
           ...p,
+          limits: normalizeLimits(p.limits),
+          sharedBackup: null,
           drafts: {
             cpp: p.drafts?.cpp ?? { ...DEFAULT_DRAFTS.cpp },
             python: p.drafts?.python ?? { ...DEFAULT_DRAFTS.python },

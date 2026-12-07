@@ -648,7 +648,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         icon={<CodeIcon className="w-3.5 h-3.5" />}
         title={fileLabel}
         meta={
-          trace ? t(locale, 'panel.stepsCount', { count: trace.metadata.totalSteps }) : undefined
+          trace ? t(locale, trace.metadata.totalSteps === 1 ? 'panel.oneStep' : 'panel.stepsCount', { count: trace.metadata.totalSteps }) : undefined
         }
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('code')}

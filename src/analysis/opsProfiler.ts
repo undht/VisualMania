@@ -1,5 +1,4 @@
 import type { TracePayload } from '../types/trace';
-import { getArrayLength } from '../types/traceHelpers';
 
 export interface OpsProfile {
   comparisons: Uint32Array;
@@ -7,7 +6,6 @@ export interface OpsProfile {
   arrayAccesses: Uint32Array;
   stlOps: Uint32Array;
   totalOps: Uint32Array;
-  estimatedComplexity: string;
 }
 
 export interface OpsAtStep {
@@ -16,7 +14,6 @@ export interface OpsAtStep {
   arrayAccesses: number;
   stlOps: number;
   totalOps: number;
-  estimatedComplexity: string;
 }
 
 const EMPTY_PROFILE: OpsProfile = {
@@ -25,7 +22,6 @@ const EMPTY_PROFILE: OpsProfile = {
   arrayAccesses: new Uint32Array(0),
   stlOps: new Uint32Array(0),
   totalOps: new Uint32Array(0),
-  estimatedComplexity: 'O(1)',
 };
 
 export function buildOpsProfile(trace: TracePayload | null): OpsProfile {
@@ -43,6 +39,7 @@ export function buildOpsProfile(trace: TracePayload | null): OpsProfile {
   let arr = 0;
   let stl = 0;
 
+  const stack: string[] = [];
   for (let i = 0; i < len; i++) {
     const st = trace.steps[i];
     const nk = st.narration.key;
@@ -56,8 +53,10 @@ export function buildOpsProfile(trace: TracePayload | null): OpsProfile {
     ) {
       cmp++;
     }
-    if (st.eventType === 'call' && st.narration.params?.fn !== 'main') {
-      rec++;
+    if (st.diff.stackPopCount) stack.splice(Math.max(0, stack.length - st.diff.stackPopCount));
+    for (const frame of st.diff.stackPushedFrames ?? []) {
+      if (stack.includes(frame.functionName)) rec++;
+      stack.push(frame.functionName);
     }
     for (const m of st.mutations) {
       if (m.indices.length > 0) arr++;
@@ -70,32 +69,7 @@ export function buildOpsProfile(trace: TracePayload | null): OpsProfile {
     recursiveCalls[i] = rec;
     arrayAccesses[i] = arr;
     stlOps[i] = stl;
-    totalOps[i] = cmp + rec + arr + stl + (i + 1);
-  }
-
-  // Empirical asymptotic class intuition based on ops relative to input scale
-  let nScale = 8;
-  for (const val of trace.valuePool) {
-    if (val.kind === 'array') {
-      const lenArr = getArrayLength(val);
-      if (lenArr > 1) {
-        nScale = Math.max(nScale, lenArr);
-        break;
-      }
-    }
-  }
-  const finalOps = totalOps[len - 1];
-  let estimatedComplexity = '~O(N)';
-  if (finalOps <= Math.max(8, Math.log2(nScale) * 4)) {
-    estimatedComplexity = '~O(log N)';
-  } else if (finalOps <= nScale * 8) {
-    estimatedComplexity = '~O(N)';
-  } else if (finalOps <= nScale * Math.log2(nScale) * 12) {
-    estimatedComplexity = '~O(N log N)';
-  } else if (finalOps <= nScale * nScale * 8) {
-    estimatedComplexity = '~O(N²)';
-  } else {
-    estimatedComplexity = '~O(2^N)';
+    totalOps[i] = cmp + rec + arr + stl;
   }
 
   return {
@@ -104,7 +78,6 @@ export function buildOpsProfile(trace: TracePayload | null): OpsProfile {
     arrayAccesses,
     stlOps,
     totalOps,
-    estimatedComplexity,
   };
 }
 
@@ -116,7 +89,6 @@ export function getOpsAtStep(profile: OpsProfile, stepIndex: number): OpsAtStep 
       arrayAccesses: 0,
       stlOps: 0,
       totalOps: 0,
-      estimatedComplexity: profile.estimatedComplexity,
     };
   }
   const idx = Math.max(0, Math.min(stepIndex, profile.totalOps.length - 1));
@@ -126,22 +98,7 @@ export function getOpsAtStep(profile: OpsProfile, stepIndex: number): OpsAtStep 
     arrayAccesses: profile.arrayAccesses[idx],
     stlOps: profile.stlOps[idx],
     totalOps: profile.totalOps[idx],
-    estimatedComplexity: profile.estimatedComplexity,
   };
-}
-
-export function buildStepMeta(trace: TracePayload): Int32Array {
-  const len = trace.steps.length;
-  const meta = new Int32Array(len * 4);
-  for (let i = 0; i < len; i++) {
-    const st = trace.steps[i];
-    const base = i * 4;
-    meta[base] = st.line;
-    meta[base + 1] = st.nextLine ?? -1;
-    meta[base + 2] = st.io.stdoutLen;
-    meta[base + 3] = st.io.stdinCharsConsumed;
-  }
-  return meta;
 }
 
 export function packOpsProfileBuffer(profile: OpsProfile): ArrayBuffer {
@@ -158,7 +115,6 @@ export function packOpsProfileBuffer(profile: OpsProfile): ArrayBuffer {
 export function unpackOpsProfileBuffer(
   buffer: ArrayBuffer,
   len: number,
-  estimatedComplexity: string
 ): OpsProfile {
   return {
     comparisons: new Uint32Array(buffer, 0, len),
@@ -166,6 +122,5 @@ export function unpackOpsProfileBuffer(
     arrayAccesses: new Uint32Array(buffer, len * 8, len),
     stlOps: new Uint32Array(buffer, len * 12, len),
     totalOps: new Uint32Array(buffer, len * 16, len),
-    estimatedComplexity,
   };
 }

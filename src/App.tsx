@@ -81,6 +81,15 @@ export default function App() {
 
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const restoreSharedState = useWorkbenchStore((s) => s.restoreSharedState);
+  const shared = useWorkbenchStore(s => !!s.sharedBackup);
+  const closeShared = useWorkbenchStore(s => s.closeShared);
+  const [notice, setNotice] = useState('');
+  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
+  useEffect(() => {
+    const warn = () => setNotice('storage');
+    window.addEventListener('vm-storage-error', warn);
+    return () => window.removeEventListener('vm-storage-error', warn);
+  }, []);
   const togglePlay = useWorkbenchStore((s) => s.togglePlay);
   const stepForward = useWorkbenchStore((s) => s.stepForward);
   const stepBackward = useWorkbenchStore((s) => s.stepBackward);
@@ -108,19 +117,27 @@ export default function App() {
   // Restore shared #vm= URL hash if present, otherwise run initial trace on mount
   useEffect(() => {
     let active = true;
+    let revision = 0;
     const init = async () => {
+      const current = ++revision;
       if (window.location.hash.startsWith('#vm=')) {
         const { decodeShareHash } = await import('./utils/urlShare');
         const decoded = await decodeShareHash(window.location.hash);
-        if (active && decoded) {
+        if (!active || current !== revision) return;
+        if (decoded) {
           await restoreSharedState(decoded);
           return;
         }
+        if (active) setNotice('invalid');
+        return;
       }
-      if (active) void runTrace();
+      if (useWorkbenchStore.getState().sharedBackup) useWorkbenchStore.getState().closeShared();
+      if (active && useWorkbenchStore.getState().language === 'cpp') void runTrace();
     };
     void init();
+    window.addEventListener('hashchange', init);
     return () => {
+      window.removeEventListener('hashchange', init);
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,6 +167,7 @@ export default function App() {
   // Global keyboard shortcuts (Esc, Left, Right, Space, Ctrl/Cmd+Enter)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('dialog[open]') || versusMode) return;
       if (e.key === 'Escape' && maximizedPanel) {
         e.preventDefault();
         toggleMaximize(null);
@@ -160,11 +178,10 @@ export default function App() {
         void runTrace();
         return;
       }
-      if (versusMode) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (['TEXTAREA', 'INPUT', 'SELECT'].includes(target.tagName) ||
+        (['TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) || target.isContentEditable ||
           target.closest('.cm-editor'))
       ) {
         return;
@@ -223,6 +240,14 @@ export default function App() {
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
       <TopBar />
+      {notice && <p role="alert" className="px-3 py-2 text-sm text-amber-500">{t(locale, 'limits.' + notice)}</p>}
+      {shared && <div role="status" className="flex items-center gap-4 px-3 py-2 text-xs bg-elevated">
+        <span className="flex-1">{t(locale, 'limits.shared')}</span>
+        <button className="underline font-semibold" onClick={() => {
+          history.replaceState(null, '', location.pathname + location.search);
+          closeShared();
+        }}>{t(locale, 'limits.back')}</button>
+      </div>}
       <ErrorBanner />
 
       {versusMode ? (

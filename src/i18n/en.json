@@ -1,4 +1,22 @@
 {
+  "limits": {
+    "title": "Limits",
+    "steps": "Maximum steps",
+    "memory": "Trace memory (MiB)",
+    "help": "Saved in this browser for the next C++ or Python run and each side of Versus. Memory is an estimate for trace data. The browser, Pyodide and your program can use additional RAM.",
+    "save": "Save",
+    "reset": "Reset defaults",
+    "cancel": "Cancel",
+    "memory_limit_exceeded": "Estimated trace memory limit reached. Completed steps are available.",
+    "timeout": "Execution or loading timed out.",
+    "shared": "Temporary preview. Review the code before running it. Python can access browser resources. Your draft is safe. Copy any edits you want to keep before leaving.",
+    "back": "Return to my draft",
+    "storage": "Could not save in this browser. Copy your code before leaving.",
+    "copy": "Copy this link manually",
+    "invalid": "Invalid or oversized link.",
+    "dirty": "Run the program to generate a new trace.",
+    "exportError": "Could not export this visualization."
+  },
   "topbar": {
     "langCpp": "C++",
     "langPython": "Python",
@@ -29,6 +47,7 @@
     "noStdin": "No stdin",
     "edit": "Edit",
     "done": "Done",
+    "oneStep": "1 step",
     "stepsCount": "{count} steps",
     "modeAll": "Full",
     "modeAllTip": "Show full source file",
@@ -148,7 +167,7 @@
   "diagnostics": {
     "compileError": "Compile Error (Line {line}): {message}",
     "runtimeError": "Runtime Error (Line {line}): {message}",
-    "aborted": "Execution stopped manually or timed out in Web Worker.",
+    "aborted": "Execution cancelled.",
     "truncated": "Step limit ({max}) reached; trace truncated to protect RAM.",
     "pyodideLoading": "Loading Python 3 (Pyodide) engine from CDN...",
     "pyodideError": "Failed to load Pyodide from CDN: {message}"
@@ -217,8 +236,11 @@
     "infiniteOrBase": "Step limit reached: possible infinite loop or missing recursion base case."
   },
   "ops": {
+    "conditions": "Conditions",
+    "recursion": "Recursion",
+    "writes": "Indexed changes",
     "label": "Ops",
-    "tooltip": "Cumulative operations profiler (comparisons, calls, array accesses)"
+    "tooltip": "Observed execution events"
   },
   "predict": {
     "toggle": "Predict",

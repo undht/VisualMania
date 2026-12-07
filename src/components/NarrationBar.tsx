@@ -24,8 +24,6 @@ export const NarrationBar = React.memo(function NarrationBar() {
 
   const opsProfile = useMemo(() => buildOpsProfile(trace), [trace]);
   const ops = getOpsAtStep(opsProfile, stepIndex);
-  const meaningfulOps = ops.comparisons + ops.recursiveCalls + ops.arrayAccesses > 0;
-  const showComplexity = stepIndex >= 6 && meaningfulOps;
 
   const traps = useMemo(
     () => detectCpTraps(code, language, trace),
@@ -63,9 +61,6 @@ export const NarrationBar = React.memo(function NarrationBar() {
           >
             <ActivityIcon className="w-3 h-3" />
             <span>{ops.totalOps}</span>
-            {showComplexity && (
-              <span className="text-primary font-semibold ml-0.5">{ops.estimatedComplexity}</span>
-            )}
           </button>
         )}
 
@@ -114,16 +109,11 @@ export const NarrationBar = React.memo(function NarrationBar() {
             </button>
           </div>
           <div className="grid grid-cols-2 gap-1 text-secondary">
-            <span>cmp: <strong className="text-primary">{ops.comparisons}</strong></span>
-            <span>rec: <strong className="text-primary">{ops.recursiveCalls}</strong></span>
-            <span>arr: <strong className="text-primary">{ops.arrayAccesses}</strong></span>
-            <span>stl: <strong className="text-primary">{ops.stlOps}</strong></span>
+            <span>{t(locale, 'ops.conditions')} <strong className="text-primary">{ops.comparisons}</strong></span>
+            <span>{t(locale, 'ops.recursion')} <strong className="text-primary">{ops.recursiveCalls}</strong></span>
+            <span>{t(locale, 'ops.writes')} <strong className="text-primary">{ops.arrayAccesses}</strong></span>
+            <span>STL <strong className="text-primary">{ops.stlOps}</strong></span>
           </div>
-          {showComplexity && (
-            <div className="pt-1 border-t border-subtle text-primary">
-              Big-O: <strong>{ops.estimatedComplexity}</strong>
-            </div>
-          )}
         </div>
       )}
 

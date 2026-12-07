@@ -69,9 +69,9 @@ export function parseVizDirectives(sourceCode: string): VizDirective[] {
           .split(',')
           .map((s) => s.trim().replace(/^["']|["']$/g, ''))
           .filter(Boolean);
-      } else if (val === 'true') {
+      } else if (val.toLowerCase() === 'true') {
         options[key] = true;
-      } else if (val === 'false') {
+      } else if (val.toLowerCase() === 'false') {
         options[key] = false;
       } else if (/^-?\d+(\.\d+)?$/.test(val)) {
         options[key] = Number(val);
