@@ -54,3 +54,12 @@ class TraceTests(unittest.TestCase):
         t = run("class Bad:\n    def __repr__(self):\n        raise RuntimeError('boom')\nb = Bad()\nprint('ok')")
         self.assertEqual(t["status"], "ok")
         self.assertEqual(t["fullStdout"], "ok\n")
+
+    def test_string_grid_detection(self):
+        t = run('tablero = ["TFTT", "TTTT", "TEET"]\nwords = ["cat", "car", "dog"]\ns = [list("TFTT"), list("TTTT")]\ngrid = [[1, 2], [3, 4]]')
+        self.assertEqual(t["status"], "ok")
+        by_var = {v["primaryVars"][0]: v["type"] for v in t["detectedViews"]}
+        self.assertEqual(by_var.get("tablero"), "grid_maze")
+        self.assertEqual(by_var.get("s"), "grid_maze")
+        self.assertEqual(by_var.get("words"), "array_pointers")
+        self.assertEqual(by_var.get("grid"), "dp_table")

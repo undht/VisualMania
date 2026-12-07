@@ -136,3 +136,36 @@ test('watch expression evaluator & multi-trace WeakMap cache', () => {
   // Resolving t1 again should still match cleanly with WeakMap cache
   assert.deepEqual(resolveStepState(t1, s1), st1);
 });
+
+test('2D character grids stored as vector<string> or vector<vector<char>> auto-detect as grid_maze', () => {
+  const forest = run(
+    `#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  int n, m; cin >> n >> m;
+  vector<string> tablero(n);
+  for (int i = 0; i < n; i++) cin >> tablero[i];
+  tablero[0][2] = 'F';
+  return 0;
+}`,
+    '3 4\nTFTT\nTTTT\nTEET\n'
+  );
+  assert.equal(forest.status, 'ok');
+  assert.equal(forest.detectedViews.find((v) => v.primaryVars[0] === 'tablero')?.type, 'grid_maze');
+
+  // Generic variable name with grid alphabet still auto-detects as grid_maze
+  const genericGrid = cpp('vector<string> s = {"TFTT", "TTTT", "TEET"}; s[0][2] = \'F\';');
+  assert.equal(genericGrid.detectedViews.find((v) => v.primaryVars[0] === 's')?.type, 'grid_maze');
+
+  // 2D char matrix auto-detects as grid_maze
+  const charMatrix = cpp('vector<vector<char>> b = {{\'T\', \'F\'}, {\'E\', \'T\'}};');
+  assert.equal(charMatrix.detectedViews.find((v) => v.primaryVars[0] === 'b')?.type, 'grid_maze');
+
+  // Ordinary word lists remain array_pointers, not grids
+  const words = cpp('vector<string> words = {"cat", "car", "dog"};');
+  assert.equal(words.detectedViews.find((v) => v.primaryVars[0] === 'words')?.type, 'array_pointers');
+
+  // Numeric 2D grid keeps dp_table
+  const numGrid = cpp('vector<vector<int>> grid = {{1, 2}, {3, 4}};');
+  assert.equal(numGrid.detectedViews.find((v) => v.primaryVars[0] === 'grid')?.type, 'dp_table');
+});

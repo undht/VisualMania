@@ -1267,6 +1267,102 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 )
                 used_targets.add(fn_name)
 
+    grid_var_names = frozenset({
+        "maze", "board", "tablero", "bosque", "forest", "mapa", "map",
+        "cuadricula", "grid", "campo", "field", "laberinto", "lab",
+        "matriz", "matrix", "mat", "terreno", "ciudad", "city",
+        "isla", "island", "plano", "canvas", "mundo", "world",
+        "sala", "room", "nivel", "level", "arena", "juego", "game",
+    })
+    numeric_maze_names = frozenset({"maze", "board", "laberinto", "tablero"})
+    non_grid_var_names = frozenset({
+        "word", "words", "palabra", "palabras", "name", "names",
+        "nombre", "nombres", "str", "strs", "string", "strings",
+        "dict", "diccionario", "key", "keys", "queries", "cmd", "cmds",
+        "command", "commands", "token", "tokens", "line", "lines",
+        "linea", "lineas", "ans", "res", "result", "out", "output", "trie",
+    })
+    grid_symbols = set("#.@*+-_?")
+
+    mutated_2d_vars = set()
+    for st in steps:
+        for m in st.get("mutations") or ():
+            if len(m.get("indices") or ()) >= 2:
+                mutated_2d_vars.add(m.get("variableName"))
+
+    def _is_char_grid_array(vname, arr_node):
+        lname_local = vname.lower()
+        if lname_local in non_grid_var_names:
+            return False
+        row_vids = arr_node.get("elementVids") or ()
+        if not row_vids:
+            return False
+        is_named = lname_local in grid_var_names
+        first_row = pool.pool[row_vids[0]]
+        if first_row["kind"] == "primitive" and first_row.get("typeName") == "str":
+            rows = []
+            for rv_id in row_vids:
+                rv = pool.pool[rv_id]
+                if rv["kind"] != "primitive" or rv.get("typeName") != "str":
+                    return False
+                rows.append(str(rv.get("value") or ""))
+            non_empty = [r for r in rows if len(r) > 0]
+            if not non_empty:
+                return is_named
+            cols = len(non_empty[0])
+            if not all(len(r) == cols for r in non_empty):
+                return False
+            if is_named:
+                return cols >= 1 and (len(rows) >= 2 or cols >= 2)
+            if len(non_empty) < 2 or cols < 2:
+                return False
+            if vname in mutated_2d_vars:
+                return True
+            distinct = set()
+            has_sym = False
+            all_digits = True
+            all_upper_or_sym = True
+            has_lower = False
+            for r in non_empty:
+                for ch in r:
+                    distinct.add(ch)
+                    if ch in grid_symbols:
+                        has_sym = True
+                    if not ("0" <= ch <= "9"):
+                        all_digits = False
+                    if "a" <= ch <= "z":
+                        has_lower = True
+                        all_upper_or_sym = False
+                    elif not (("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch in grid_symbols or ch == " "):
+                        all_upper_or_sym = False
+            if has_sym:
+                return True
+            if all_digits and len(distinct) <= 10:
+                return True
+            if all_upper_or_sym and not has_lower and len(distinct) <= 8 and len(non_empty) * cols >= 6:
+                return True
+            return False
+        if first_row["kind"] == "array":
+            non_empty_rows = 0
+            max_cols = 0
+            for rv_id in row_vids:
+                rv = pool.pool[rv_id]
+                if rv["kind"] != "array":
+                    return False
+                cell_vids = rv.get("elementVids") or ()
+                if cell_vids:
+                    non_empty_rows += 1
+                    if len(cell_vids) > max_cols:
+                        max_cols = len(cell_vids)
+                for cv_id in cell_vids:
+                    cv = pool.pool[cv_id]
+                    if cv["kind"] != "primitive" or cv.get("typeName") != "str" or len(str(cv.get("value") or "")) > 1:
+                        return False
+            if non_empty_rows == 0:
+                return is_named
+            return is_named or (non_empty_rows >= 2 and max_cols >= 2)
+        return False
+
     for var_name, vid in seen_var_vids.items():
         if var_name in used_targets:
             continue
@@ -1274,23 +1370,27 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         if node["kind"] == "array":
             lname = var_name.lower()
             is_2d = bool(node.get("is2D"))
-            if is_2d and lname in ("dp", "lcs", "grid"):
-                vtype, vopts = "dp_table", {}
+            if is_2d and lname == "trie":
+                vtype, vopts, conf = "trie", {}, 0.94
+            elif _is_char_grid_array(var_name, node) or (is_2d and lname in numeric_maze_names):
+                vtype, vopts, conf = "grid_maze", {}, 0.93
+            elif is_2d and lname in ("dp", "lcs", "grid"):
+                vtype, vopts, conf = "dp_table", {}, 0.92
             elif is_2d and lname in ("adj", "graph", "g"):
-                vtype, vopts = "graph", {}
+                vtype, vopts, conf = "graph", {}, 0.92
             elif not is_2d and lname in ("parent", "par", "dsu"):
-                vtype, vopts = "ufds", {}
+                vtype, vopts, conf = "ufds", {}, 0.9
             elif not is_2d and lname in ("bit", "fenwick"):
-                vtype, vopts = "segment_tree", {"mode": "fenwick"}
-            elif not is_2d and lname in ("is_prime", "sieve", "prime", "primes"):
-                vtype, vopts = "math_sieve", {"mode": "sieve"}
+                vtype, vopts, conf = "segment_tree", {"mode": "fenwick"}, 0.9
+            elif not is_2d and lname in ("is_prime", "sieve", "criba", "prime", "primes", "primo", "primos"):
+                vtype, vopts, conf = "math_sieve", {"mode": "sieve"}, 0.9
             else:
-                vtype, vopts = "array_pointers", {}
+                vtype, vopts, conf = "array_pointers", {}, 0.85
             detected_views.append(
                 {
                     "id": f"auto_arr_{var_name}",
                     "type": vtype,
-                    "confidence": 0.85,
+                    "confidence": conf,
                     "primaryVars": [var_name],
                     "options": vopts,
                     "title": var_name,

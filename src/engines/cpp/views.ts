@@ -1,12 +1,110 @@
-import type { CallGraphNode, DetectedView, VizDirective } from '../../types/trace';
-import type { ValuePoolBuilder } from '../../types/traceHelpers';
+import type { ArrayValue, CallGraphNode, DetectedView, VizDirective } from '../../types/trace';
+import { readArrayElements, type ValuePoolBuilder } from '../../types/traceHelpers';
+
+const GRID_VAR_NAME_RE =
+  /^(maze|board|tablero|bosque|forest|mapa|map|cuadricula|grid|campo|field|laberinto|lab|matriz|matrix|mat|terreno|ciudad|city|isla|island|plano|canvas|mundo|world|sala|room|nivel|level|arena|juego|game)$/i;
+
+const NUMERIC_MAZE_NAME_RE = /^(maze|board|laberinto|tablero)$/i;
+
+const NON_GRID_VAR_NAME_RE =
+  /^(words?|palabras?|names?|nombres?|strs?|strings?|dict|diccionario|keys?|queries|cmds?|commands?|tokens?|lines?|lineas?|ans|res|result|out|output|trie)$/i;
+
+const GRID_SYMBOL_RE = /[#.@*+\-_?]/;
+
+function isCharGridArray(
+  name: string,
+  val: ArrayValue,
+  pool: ValuePoolBuilder,
+  mutated2DVars?: ReadonlySet<string>
+): boolean {
+  if (NON_GRID_VAR_NAME_RE.test(name)) return false;
+  const rowVids = readArrayElements(val);
+  if (rowVids.length === 0) return false;
+
+  const isNamedGrid = GRID_VAR_NAME_RE.test(name);
+  const firstRow = pool.get(rowVids[0]);
+  if (!firstRow) return false;
+
+  // Case 1: vector<string> / string[N]
+  if (firstRow.kind === 'primitive' && firstRow.typeName === 'string') {
+    const rows: string[] = [];
+    for (const rVid of rowVids) {
+      const rv = pool.get(rVid);
+      if (!rv || rv.kind !== 'primitive' || rv.typeName !== 'string') return false;
+      rows.push(String(rv.value ?? ''));
+    }
+    const nonEmpty = rows.filter((r) => r.length > 0);
+    if (nonEmpty.length === 0) return isNamedGrid;
+
+    const cols = nonEmpty[0].length;
+    const uniformCols = nonEmpty.every((r) => r.length === cols);
+    if (!uniformCols) return false;
+
+    if (isNamedGrid) return cols >= 1 && (rows.length >= 2 || cols >= 2);
+
+    if (nonEmpty.length < 2 || cols < 2) return false;
+    if (mutated2DVars?.has(name)) return true;
+
+    const distinct = new Set<string>();
+    let hasGridSymbol = false;
+    let allDigits = true;
+    let allUpperOrSymbol = true;
+    let hasLower = false;
+
+    for (const row of nonEmpty) {
+      for (let i = 0; i < row.length; i++) {
+        const ch = row[i];
+        distinct.add(ch);
+        if (GRID_SYMBOL_RE.test(ch)) hasGridSymbol = true;
+        if (ch < '0' || ch > '9') allDigits = false;
+        if (ch >= 'a' && ch <= 'z') {
+          hasLower = true;
+          allUpperOrSymbol = false;
+        } else if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || GRID_SYMBOL_RE.test(ch) || ch === ' ')) {
+          allUpperOrSymbol = false;
+        }
+      }
+    }
+
+    if (hasGridSymbol) return true;
+    if (allDigits && distinct.size <= 10) return true;
+    if (allUpperOrSymbol && !hasLower && distinct.size <= 8 && nonEmpty.length * cols >= 6) {
+      return true;
+    }
+    return false;
+  }
+
+  // Case 2: vector<vector<char>> / char[N][M]
+  if (firstRow.kind === 'array') {
+    let nonEmptyRows = 0;
+    let maxCols = 0;
+    for (const rVid of rowVids) {
+      const rv = pool.get(rVid);
+      if (!rv || rv.kind !== 'array') return false;
+      const cellVids = readArrayElements(rv);
+      if (cellVids.length > 0) {
+        nonEmptyRows++;
+        if (cellVids.length > maxCols) maxCols = cellVids.length;
+      }
+      for (const cVid of cellVids) {
+        const cv = pool.get(cVid);
+        if (!cv || cv.kind !== 'primitive' || cv.typeName !== 'char') return false;
+      }
+    }
+    if (nonEmptyRows === 0) return isNamedGrid;
+    return isNamedGrid || (nonEmptyRows >= 2 && maxCols >= 2);
+  }
+
+  return false;
+}
 
 export function detectVisualizationViews(
   directives: VizDirective[],
   callGraphNodes: Record<string, CallGraphNode>,
   seenVarVids: Map<string, number>,
   seenStringVids: Map<string, number>,
-  pool: ValuePoolBuilder
+  pool: ValuePoolBuilder,
+  mutated2DVars?: ReadonlySet<string>
 ): DetectedView[] {
   const views: DetectedView[] = [];
   const usedTargets = new Set<string>();
@@ -78,7 +176,10 @@ export function detectVisualizationViews(
           options: {},
           title: name,
         });
-      } else if (/^(maze|board)$/i.test(name)) {
+      } else if (
+        isCharGridArray(name, val, pool, mutated2DVars) ||
+        (val.is2D && NUMERIC_MAZE_NAME_RE.test(name))
+      ) {
         views.push({
           id: `auto_grid_${name}`,
           type: 'grid_maze',

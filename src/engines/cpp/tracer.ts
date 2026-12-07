@@ -3266,12 +3266,20 @@ export function executeCppTrace(
     }
   }
 
+  const mutated2DVars = new Set<string>();
+  for (const s of steps) {
+    for (const m of s.mutations) {
+      if (m.indices.length >= 2) mutated2DVars.add(m.variableName);
+    }
+  }
+
   const detectedViews = detectVisualizationViews(
     directives,
     callGraphNodes,
     seenVarVids,
     seenStringVids,
-    pool
+    pool,
+    mutated2DVars
   );
 
   return {

@@ -197,15 +197,16 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
    - **Debugging & test workflow:** Added **Watch Expressions** (`src/analysis/watchEval.ts` inside `VariableInspector.tsx`), **Conditional Breakpoints** (`TimelineBar.tsx`), data watchpoints, a **Multi-Test-Case Batch Runner** (`runAllTestCases`) with expected-vs-actual diff output in `StdinPanel.tsx`, and a stale-trace re-run badge in `NarrationBar.tsx`.
    - **Versus, exports & PWA:** Upgraded `VersusWorkbench.tsx` with side-by-side `Visual | Code` tabs (`MiniTraceVisual`) and synchronized scrubbing; offloaded GIF encoding to `src/workers/gifExport.worker.ts` and added **WebM** video export (`exportActiveVisualizerWebm`); added accessible ARIA roles/labels and offline **PWA** support (`public/manifest.webmanifest` + `public/sw.js` caching the app shell and Pyodide `v0.27.5` assets).
 
-4. **Inter Typography & Node-Perimeter Edge Clipping (`11a9d5b`)**
+4. **Inter Typography, Node-Perimeter Edge Clipping & 2D String-Grid Auto-Detection (`11a9d5b` + follow-up)**
    - **Unified Inter typography:** Replaced `IBM Plex Sans` and non-editor monospace UI labels with **Inter** across all UI surfaces, panels, SVG/Canvas visualizers, and exports while preserving **JetBrains Mono** (`font-code` / `.cm-workbench-host`, ligatures disabled) strictly for code editors.
    - **Clean node-border edges:** Clipped SVG edges to node circle radii and added opaque `var(--bg-panel)` backing circles behind translucent active/end-of-word nodes across `TrieVisualizer`, `TreeListVisualizer`, `StlContainerVisualizer` (Heap), `UfdsVisualizer`, and `GraphVisualizer` so edges terminate cleanly on circle perimeters without bleeding behind node labels.
+   - **Automatic 2D character grid detection (`views.ts`, `tracer.py`, `GridVisualizer.tsx`):** Auto-detects 2D character grids stored as `vector<string>`, `string[N]`, `vector<vector<char>>`, `char[N][M]`, and Python `list[str]` / `list[list[str]]` (e.g., `tablero`, `bosque`, `mapa`, `grid`, `maze`, `board`, or unnamed rectangular grids) and renders them as a 2D matrix of individual character cells instead of a 1D vector of strings (while keeping word lists like `words` as 1D arrays and numeric 2D `grid` as DP tables). Upgraded `GridVisualizer` with `pair<int, int>` / 2-tuple coordinate tracking (`x`, `y`, `cur`, `next`, etc.), semantic fire/tree/empty/maze cell styling, non-destructive focus/mutation rings, partial row-input rendering, and network-first HTML caching in `public/sw.js` (`vm-app-v3`).
    - **Compact batch runner button:** Turned the `StdinPanel` batch Run All button into an icon-only `▶` button with tooltip so it never truncates when multiple test tabs are open.
 
 - **Verification Results:**
   - `npm run build` (`tsc --noEmit && vite build`): **Pass** (0 errors).
-  - `npm test`: **`55 / 55`** pass; `npm run test:python`: **`9 / 9`** pass; `npm run test:native` (vs. `g++`): **`16 / 16`** pass.
-  - Live browser verification confirmed Inter vs. JetBrains Mono font separation, clean Trie edge clipping with zero line bleed, and zero console/page errors.
+  - `npm test`: **`56 / 56`** pass; `npm run test:python`: **`10 / 10`** pass; `npm run test:native` (vs. `g++`): **`16 / 16`** pass.
+  - Live browser verification confirmed Inter vs. JetBrains Mono font separation, clean Trie edge clipping with zero line bleed, 2D character grid rendering for `vector<string> tablero` (*Incendio Forestal* BFS), and zero console/page errors.
 
 ---
 

@@ -10,6 +10,12 @@ const MAX_GRID_DIM = 32;
 const CELL = 38;
 const GAP = 3;
 
+interface GridSemantics {
+  isMaze: boolean;
+  isBinary01: boolean;
+  hasFireContext: boolean;
+}
+
 interface GridFrame {
   cells: string[][];
   dist: (number | null)[][] | null;
@@ -19,6 +25,7 @@ interface GridFrame {
   active: { r: number; c: number } | null;
   neighbor: { r: number; c: number } | null;
   mutated: Set<string>;
+  semantics: GridSemantics;
 }
 
 function parse2DMatrix(
@@ -40,6 +47,39 @@ function parse2DMatrix(
     );
   }
   return out.length > 0 ? out : null;
+}
+
+function analyzeGridSemantics(cells: string[][]): GridSemantics {
+  let hasStart = false;
+  let hasFire = false;
+  let hasTree = false;
+  let hasWall = false;
+  let hasDot = false;
+  let countE = 0;
+  let nonEmptyCount = 0;
+  let isBinary01 = true;
+
+  for (const row of cells) {
+    for (const ch of row) {
+      if (!ch) continue;
+      nonEmptyCount++;
+      if (ch !== '0' && ch !== '1') isBinary01 = false;
+      if (ch === 'S' || ch === 's') hasStart = true;
+      if (ch === 'F') hasFire = true;
+      if (ch === 'T') hasTree = true;
+      if (ch === '#' || ch === 'X' || ch === '*') hasWall = true;
+      if (ch === '.') hasDot = true;
+      if (ch === 'E') countE++;
+    }
+  }
+
+  const hasFireContext = hasFire && !hasStart;
+  const isMaze = hasStart || (!hasFireContext && countE === 1 && (hasWall || hasDot));
+  return {
+    isMaze,
+    isBinary01: nonEmptyCount > 0 && isBinary01,
+    hasFireContext: hasFireContext || (hasTree && countE > 1 && !hasStart),
+  };
 }
 
 function computeGridFrame(
@@ -69,42 +109,105 @@ function computeGridFrame(
           .map((cVid) => {
             const cv = pool[cVid];
             if (!cv) return '';
-            if (cv.kind === 'primitive') return String(cv.value);
+            if (cv.kind === 'primitive') {
+              const s = String(cv.value ?? '');
+              return s === '\0' ? '' : s;
+            }
             return '';
           })
       );
     }
   }
   const rows = cells.length;
-  const cols = cells[0]?.length ?? 0;
-  if (rows === 0 || cols === 0) return null;
+  const cols = cells.reduce((acc, r) => Math.max(acc, r.length), 0);
+  if (rows === 0) return null;
 
   const distName = typeof options.dist === 'string' ? options.dist : 'dist';
-  const visName = typeof options.visited === 'string' ? options.visited : typeof options.vis === 'string' ? options.vis : 'vis';
+  const visName =
+    typeof options.visited === 'string'
+      ? options.visited
+      : typeof options.vis === 'string'
+      ? options.vis
+      : 'vis';
   const dist = parse2DMatrix(pool, resolved.activeVarVids[distName]);
   const rawVis = parse2DMatrix(pool, resolved.activeVarVids[visName]);
   const visited = rawVis ? rawVis.map((r) => r.map((v) => v !== null && v !== 0)) : null;
 
-  const getCoord = (a: string, b: string) => {
-    const r = parseTraceNumber(pool[resolved.activeVarVids[a]]);
-    const c = parseTraceNumber(pool[resolved.activeVarVids[b]]);
-    if (r !== null && c !== null && r >= 0 && r < rows && c >= 0 && c < cols) {
-      return { r: Math.trunc(r), c: Math.trunc(c) };
+  const inBounds = (r: number | null, c: number | null) => {
+    if (r === null || c === null || cols === 0) return null;
+    const ri = Math.trunc(r);
+    const ci = Math.trunc(c);
+    if (ri >= 0 && ri < rows && ci >= 0 && ci < cols) return { r: ri, c: ci };
+    return null;
+  };
+
+  const getCoord = (a: string, b: string) =>
+    inBounds(
+      parseTraceNumber(pool[resolved.activeVarVids[a]]),
+      parseTraceNumber(pool[resolved.activeVarVids[b]])
+    );
+
+  const getPairCoord = (names: readonly string[]) => {
+    for (const nm of names) {
+      const tv = pool[resolved.activeVarVids[nm]];
+      if (!tv) continue;
+      if (tv.kind === 'pair') {
+        const hit = inBounds(parseTraceNumber(pool[tv.firstVid]), parseTraceNumber(pool[tv.secondVid]));
+        if (hit) return hit;
+      } else if (tv.kind === 'array') {
+        const elems = readArrayElements(tv);
+        if (elems.length === 2) {
+          const hit = inBounds(parseTraceNumber(pool[elems[0]]), parseTraceNumber(pool[elems[1]]));
+          if (hit) return hit;
+        }
+      }
     }
     return null;
   };
 
-  const active = getCoord('r', 'c') ?? getCoord('row', 'col') ?? getCoord('x', 'y') ?? getCoord('cr', 'cc');
-  const neighbor = getCoord('nr', 'nc') ?? getCoord('nx', 'ny');
+  const active =
+    getCoord('r', 'c') ??
+    getCoord('row', 'col') ??
+    getCoord('cr', 'cc') ??
+    getCoord('x', 'y') ??
+    getCoord('f', 'c') ??
+    getCoord('fil', 'col') ??
+    getPairCoord(['cur', 'curr', 'actual', 'pos', 'front', 'x', 'u', 'p', 'cell', 'celda']) ??
+    getCoord('i', 'j');
+
+  const neighbor =
+    getCoord('nr', 'nc') ??
+    getCoord('nx', 'ny') ??
+    getCoord('ni', 'nj') ??
+    getCoord('nf', 'nc') ??
+    getPairCoord(['next', 'nxt', 'sig', 'vecino', 'nb', 'y', 'v']);
 
   const mutated = new Set<string>();
   for (const m of resolved.step.mutations) {
-    if ((m.variableName === varName || m.variableName === distName || m.variableName === visName) && m.indices.length >= 2) {
-      mutated.add(`${m.indices[0]}_${m.indices[1]}`);
+    if (m.variableName === varName || m.variableName === distName || m.variableName === visName) {
+      if (m.indices.length >= 2) {
+        mutated.add(`${m.indices[0]}_${m.indices[1]}`);
+      } else if (m.indices.length === 1 && m.variableName === varName && cols > 0) {
+        const rowIdx = m.indices[0];
+        const rowLen = cells[rowIdx]?.length ?? 0;
+        for (let c = 0; c < rowLen; c++) {
+          mutated.add(`${rowIdx}_${c}`);
+        }
+      }
     }
   }
 
-  return { cells, dist, visited, rows, cols, active, neighbor, mutated };
+  return {
+    cells,
+    dist,
+    visited,
+    rows,
+    cols,
+    active,
+    neighbor,
+    mutated,
+    semantics: analyzeGridSemantics(cells),
+  };
 }
 
 function readPalette() {
@@ -123,9 +226,18 @@ function readPalette() {
 function cellStyle(frame: GridFrame, r: number, c: number, pal: ReturnType<typeof readPalette>) {
   const ch = frame.cells[r]?.[c] ?? '';
   const dVal = frame.dist?.[r]?.[c] ?? null;
-  const isWall = ch === '#' || ch === 'X' || ch === '1' && frame.dist !== null && frame.cells.every((row) => row.every((x) => x === '0' || x === '1'));
+  const { isMaze, isBinary01, hasFireContext } = frame.semantics;
+
+  const isWall =
+    ch === '#' ||
+    ch === 'X' ||
+    ch === '*' ||
+    (isBinary01 && ch === '1' && frame.dist !== null);
+  const isEmptySpace = ch === 'E' && !isMaze;
+  const isFire = ch === 'F' && hasFireContext;
+  const isTree = ch === 'T' && (hasFireContext || !isMaze);
   const isStart = ch === 'S' || ch === 's';
-  const isEnd = ch === 'E' || ch === 'T' || ch === 'G';
+  const isEnd = ch === 'G' || (isMaze && (ch === 'E' || ch === 'T'));
   const isActive = frame.active?.r === r && frame.active?.c === c;
   const isNeighbor = frame.neighbor?.r === r && frame.neighbor?.c === c;
   const isMut = frame.mutated.has(`${r}_${c}`);
@@ -136,43 +248,70 @@ function cellStyle(frame: GridFrame, r: number, c: number, pal: ReturnType<typeo
   let stroke = pal.borderSubtle;
   let text = pal.textPrimary;
 
-  if (isWall) {
+  if (isWall || isEmptySpace) {
     fill = pal.bgElevated;
     stroke = pal.borderSubtle;
     text = pal.textMuted;
-  } else if (isMut || isNeighbor) {
-    fill = 'rgba(246, 112, 112, 0.2)';
-    stroke = '#F67070';
-    text = '#F67070';
-  } else if (isActive) {
-    fill = 'rgba(59, 130, 246, 0.22)';
-    stroke = '#3B82F6';
-    text = '#3B82F6';
-  } else if (isEnd) {
-    fill = 'rgba(34, 197, 94, 0.16)';
-    stroke = '#22C55E';
+  } else if (isFire) {
+    fill = 'rgba(239, 68, 68, 0.2)';
+    stroke = 'rgba(239, 68, 68, 0.72)';
+    text = '#EF4444';
+  } else if (isTree || isEnd || ch === 'O' || ch === 'o') {
+    fill = 'rgba(34, 197, 94, 0.15)';
+    stroke = 'rgba(34, 197, 94, 0.65)';
     text = '#22C55E';
   } else if (isStart) {
-    fill = 'rgba(59, 130, 246, 0.14)';
+    fill = 'rgba(59, 130, 246, 0.16)';
     stroke = '#3B82F6';
     text = '#3B82F6';
+  } else if (isBinary01 && ch === '1') {
+    fill = 'rgba(59, 130, 246, 0.15)';
+    stroke = 'rgba(59, 130, 246, 0.55)';
+    text = '#3B82F6';
+  } else if (isBinary01 && ch === '0') {
+    fill = pal.bgPanel;
+    stroke = pal.borderSubtle;
+    text = pal.textMuted;
   } else if (isVisited) {
     fill = 'rgba(59, 130, 246, 0.1)';
     stroke = 'rgba(59, 130, 246, 0.45)';
     text = pal.textPrimary;
   }
 
+  // Overlay focus / mutation rings without erasing the underlying semantic state
+  let ringStroke: string | null = null;
+  let ringWidth = 0;
+  let ringDashed = false;
+  if (isMut) {
+    ringStroke = '#F59E0B';
+    ringWidth = 2.2;
+    if (!isFire && !isTree && !isStart && !isEnd) {
+      fill = 'rgba(245, 158, 11, 0.16)';
+    }
+  } else if (isActive) {
+    ringStroke = '#3B82F6';
+    ringWidth = 2.2;
+    if (!isFire && !isTree && !isStart && !isEnd && !isWall && !isEmptySpace) {
+      fill = 'rgba(59, 130, 246, 0.18)';
+      text = '#3B82F6';
+    }
+  } else if (isNeighbor) {
+    ringStroke = '#EAB308';
+    ringWidth = 1.8;
+    ringDashed = true;
+  }
+
   let label = ch;
-  if (isWall) label = '#';
+  if (isWall) label = ch === '1' ? '#' : ch;
   else if (dVal !== null && dVal >= 0 && dVal < 1e8 && !isStart && !isEnd) label = String(dVal);
   else if (ch === '.') label = '';
 
-  return { fill, stroke, text, label, isStart, isEnd, dVal };
+  return { fill, stroke, text, label, isStart, isEnd, dVal, ringStroke, ringWidth, ringDashed };
 }
 
 function buildGridSvg(frame: GridFrame | null): string {
   const pal = readPalette();
-  if (!frame) {
+  if (!frame || frame.cols === 0) {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="${pal.bgStage}"/></svg>`;
   }
   const pad = 24;
@@ -182,13 +321,26 @@ function buildGridSvg(frame: GridFrame | null): string {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
     `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
   ];
+  for (let c = 0; c < frame.cols; c++) {
+    parts.push(
+      `<text x="${pad + c * (CELL + GAP) + CELL / 2}" y="14" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="9" font-weight="500" fill="${pal.textMuted}">${c}</text>`
+    );
+  }
+  for (let r = 0; r < frame.rows; r++) {
+    parts.push(
+      `<text x="11" y="${pad + r * (CELL + GAP) + CELL / 2 + 3}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="9" font-weight="500" fill="${pal.textMuted}">${r}</text>`
+    );
+  }
   for (let r = 0; r < frame.rows; r++) {
     for (let c = 0; c < frame.cols; c++) {
       const x = pad + c * (CELL + GAP);
       const y = pad + r * (CELL + GAP);
       const st = cellStyle(frame, r, c, pal);
+      const stroke = st.ringStroke ?? st.stroke;
+      const strokeW = st.ringStroke ? st.ringWidth : 1.2;
+      const dash = st.ringDashed ? ' stroke-dasharray="4 2"' : '';
       parts.push(
-        `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="4" fill="${st.fill}" stroke="${st.stroke}" stroke-width="1.2"/>`,
+        `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="4" fill="${st.fill}" stroke="${stroke}" stroke-width="${strokeW}"${dash}/>`,
         `<text x="${x + CELL / 2}" y="${y + CELL / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${st.text}">${escapeXml(st.label)}</text>`
       );
     }
@@ -254,6 +406,15 @@ export default React.memo(function GridVisualizer({
     ctx.fillRect(0, 0, cssW, cssH);
     if (!frame) return;
 
+    if (frame.cols === 0) {
+      ctx.font = '500 12px "Inter", system-ui, sans-serif';
+      ctx.fillStyle = pal.textMuted;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${varName} (${frame.rows}×0)`, cssW / 2, cssH / 2);
+      return;
+    }
+
     const pad = 22;
     const logicalW = pad + frame.cols * (CELL + GAP) + 8;
     const logicalH = pad + frame.rows * (CELL + GAP) + 8;
@@ -286,9 +447,11 @@ export default React.memo(function GridVisualizer({
         ctx.roundRect(x, y, CELL, CELL, 4);
         ctx.fillStyle = cs.fill;
         ctx.fill();
-        ctx.strokeStyle = cs.stroke;
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = cs.ringStroke ?? cs.stroke;
+        ctx.lineWidth = cs.ringStroke ? cs.ringWidth : 1.2;
+        if (cs.ringDashed) ctx.setLineDash([4, 2]);
         ctx.stroke();
+        if (cs.ringDashed) ctx.setLineDash([]);
 
         if (cs.label) {
           ctx.font = '600 12px "Inter", system-ui, sans-serif';
