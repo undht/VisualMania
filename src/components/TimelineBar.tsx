@@ -31,6 +31,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const thumbWrapRef = useRef<HTMLDivElement | null>(null);
+  const stepCounterRef = useRef<HTMLSpanElement | null>(null);
   const backBtnRef = useRef<HTMLButtonElement | null>(null);
   const fwdBtnRef = useRef<HTMLButtonElement | null>(null);
   const stepOverBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -40,7 +41,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
   const totalSteps = trace?.steps.length ?? 0;
   const maxIndex = Math.max(0, totalSteps - 1);
 
-  // Imperatively drive playhead transform & step button states with ZERO React re-renders
+  // Imperatively drive playhead transform, step counter & button states with ZERO React re-renders
   useEffect(() => {
     const syncUi = (idx: number, total: number) => {
       const maxIdx = Math.max(0, total - 1);
@@ -50,6 +51,10 @@ export const TimelineBar = React.memo(function TimelineBar() {
       }
       if (thumbWrapRef.current) {
         thumbWrapRef.current.style.transform = `translateX(${ratio * 100}%)`;
+      }
+      if (stepCounterRef.current) {
+        stepCounterRef.current.textContent =
+          total > 0 ? t(locale, 'narration.stepCounter', { current: idx + 1, total }) : '';
       }
       if (backBtnRef.current) {
         backBtnRef.current.disabled = total === 0 || idx <= 0;
@@ -75,7 +80,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
       prevTotal = curTotal;
       syncUi(st.stepIndex, curTotal);
     });
-  }, [trace]);
+  }, [trace, locale]);
 
   const milestoneTicks = useMemo(() => {
     if (!trace || trace.steps.length <= 1) return [];
@@ -162,7 +167,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           type="button"
           onClick={togglePlay}
           disabled={totalSteps <= 1}
-          title={isPlaying ? t(locale, 'timeline.pause') : t(locale, 'timeline.play')}
+          title={isPlaying ? t(locale, 'timeline.pauseTip') : t(locale, 'timeline.playTip')}
           className="mx-1 h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold bg-primary text-canvas disabled:opacity-35 transition-opacity duration-100 hover:opacity-90"
         >
           {isPlaying ? (
@@ -207,8 +212,12 @@ export const TimelineBar = React.memo(function TimelineBar() {
         </button>
       </div>
 
-      {/* Center: Scrubber track with GPU-composited transform fill & playhead */}
+      {/* Center: Step counter + Scrubber track with GPU-composited transform fill & playhead */}
       <div className="flex-1 min-w-[120px] flex items-center gap-3">
+        <span
+          ref={stepCounterRef}
+          className="text-[11px] font-mono text-secondary tabular-nums shrink-0 min-w-[76px]"
+        />
         <div
           ref={trackRef}
           onMouseDown={handleTrackMouseDown}
@@ -239,12 +248,6 @@ export const TimelineBar = React.memo(function TimelineBar() {
             </div>
           </div>
         </div>
-
-        <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-mono text-muted shrink-0">
-          <kbd className="px-1.5 py-0.5 bg-control/60 rounded">←</kbd>
-          <kbd className="px-1.5 py-0.5 bg-control/60 rounded">→</kbd>
-          <kbd className="px-1.5 py-0.5 bg-control/60 rounded">{t(locale, 'timeline.spaceKey')}</kbd>
-        </span>
       </div>
 
       {/* Right: Speed selector */}

@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { resolveStepState } from '../types/traceHelpers';
 import type { TestCaseKind } from '../utils/testCaseGen';
-import { TerminalIcon } from './Icons';
+import { ShuffleIcon, TerminalIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
 
 interface StdinPanelProps {
@@ -28,39 +28,39 @@ export const StdinPanel = React.memo(function StdinPanel({
   const applyGeneratedTestCase = useWorkbenchStore((s) => s.applyGeneratedTestCase);
 
   const [editing, setEditing] = useState(false);
+  const [genOpen, setGenOpen] = useState(false);
 
   const resolved = resolveStepState(trace, stepIndex);
   const consumed = resolved?.step.io.stdinCharsConsumed ?? 0;
 
+  const handleGenerate = (kind: TestCaseKind) => {
+    setGenOpen(false);
+    applyGeneratedTestCase(kind);
+  };
+
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
+    <div className="relative h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
       <PanelHeader
         icon={<TerminalIcon className="w-3.5 h-3.5" />}
         title={t(locale, 'panel.stdin')}
-        meta={
-          <span className="hidden 2xl:inline">
-            {t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
-          </span>
-        }
+        meta={t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('stdin')}
         rightSlot={
-          <div className="flex items-center gap-1">
-            <select
-              aria-label={t(locale, 'panel.genLabel')}
-              value=""
-              onChange={(e) => {
-                const v = e.target.value as TestCaseKind | '';
-                if (v) applyGeneratedTestCase(v);
-              }}
-              className="h-6 px-1.5 bg-stage border border-subtle hover:border-active rounded text-[11px] font-medium text-secondary hover:text-primary outline-none"
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setGenOpen((o) => !o)}
+              title={t(locale, 'panel.genTip')}
+              aria-label={t(locale, 'panel.genTip')}
+              className={`h-6 w-6 flex items-center justify-center rounded transition-colors duration-100 ${
+                genOpen
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
             >
-              <option value="">{t(locale, 'panel.genLabel')}</option>
-              <option value="sorted_array">{t(locale, 'panel.genSorted')}</option>
-              <option value="random_array">{t(locale, 'panel.genArray')}</option>
-              <option value="weighted_graph">{t(locale, 'panel.genGraph')}</option>
-              <option value="tree">{t(locale, 'panel.genTree')}</option>
-            </select>
+              <ShuffleIcon className="w-3.5 h-3.5" />
+            </button>
 
             <button
               type="button"
@@ -76,6 +76,28 @@ export const StdinPanel = React.memo(function StdinPanel({
           </div>
         }
       />
+
+      {genOpen && (
+        <div className="absolute right-2 top-9 z-40 w-36 bg-elevated border border-active rounded-md py-1 flex flex-col text-xs">
+          {(
+            [
+              { kind: 'sorted_array', labelKey: 'panel.genSorted' },
+              { kind: 'random_array', labelKey: 'panel.genArray' },
+              { kind: 'weighted_graph', labelKey: 'panel.genGraph' },
+              { kind: 'tree', labelKey: 'panel.genTree' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.kind}
+              type="button"
+              onClick={() => handleGenerate(item.kind)}
+              className="px-2.5 py-1 text-left text-primary hover:bg-hover"
+            >
+              {t(locale, item.labelKey)}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Test Case Tabs */}
       <div className="h-7 shrink-0 bg-elevated/60 border-b border-subtle px-2 flex items-center gap-1 overflow-x-auto select-none">

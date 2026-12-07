@@ -337,7 +337,7 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
               />
               <span>{item.lineNum}</span>
             </button>
-            <pre className="whitespace-pre pr-4 text-primary">{item.text || ' '}</pre>
+            <pre className="code-no-ligatures whitespace-pre pr-4 text-primary">{item.text || ' '}</pre>
           </div>
         );
       })}

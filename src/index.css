@@ -15,7 +15,7 @@
   --text-secondary: #A1A1AA;
   --text-muted: #71717A;
   --accent-primary: #3B82F6;
-  --accent-run: #22A354;
+  --accent-run: #249650;
   --accent-danger: #F67070;
   --accent-success: #22C55E;
   --accent-warn: #EAB308;
@@ -34,7 +34,7 @@
   --text-secondary: #52525B;
   --text-muted: #8B909E;
   --accent-primary: #3B82F6;
-  --accent-run: #16A34A;
+  --accent-run: #1E8E49;
   --accent-danger: #F67070;
   --accent-success: #22C55E;
   --accent-warn: #EAB308;
@@ -81,6 +81,13 @@ body,
 }
 
 /* CodeMirror 6 integration */
+.cm-workbench-host .cm-editor,
+.cm-workbench-host .cm-content,
+.code-no-ligatures {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
 .cm-workbench-host .cm-editor {
   height: 100%;
   background-color: var(--bg-panel);

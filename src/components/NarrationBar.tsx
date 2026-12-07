@@ -33,7 +33,7 @@ export const NarrationBar = React.memo(function NarrationBar() {
   );
 
   return (
-    <div className="relative h-9 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
+    <div className="relative h-8 shrink-0 bg-panel border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
       <div className="flex items-center gap-2 min-w-0">
         {step ? (
           <>
@@ -99,16 +99,10 @@ export const NarrationBar = React.memo(function NarrationBar() {
           <TargetIcon className="w-3 h-3" />
           <span>{t(locale, 'predict.toggle')}</span>
         </button>
-
-        {total > 0 && (
-          <span className="text-[11px] font-mono text-secondary tabular-nums shrink-0 pl-1">
-            {t(locale, 'narration.stepCounter', { current: stepIndex + 1, total })}
-          </span>
-        )}
       </div>
 
       {opsOpen && total > 0 && (
-        <div className="absolute right-24 top-9 z-40 w-60 bg-elevated border border-active rounded-md p-2.5 flex flex-col gap-1.5 text-[11px] font-mono">
+        <div className="absolute right-16 top-8 z-40 w-60 bg-elevated border border-active rounded-md p-2.5 flex flex-col gap-1.5 text-[11px] font-mono">
           <div className="flex items-center justify-between font-sans font-medium text-primary">
             <span>{t(locale, 'ops.label')}</span>
             <button
@@ -134,7 +128,7 @@ export const NarrationBar = React.memo(function NarrationBar() {
       )}
 
       {trapsOpen && traps.length > 0 && (
-        <div className="absolute right-3 top-9 z-40 w-80 bg-elevated border border-accent-danger rounded-md p-2 flex flex-col gap-1.5">
+        <div className="absolute right-3 top-8 z-40 w-80 bg-elevated border border-accent-danger rounded-md p-2 flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-[11px] font-semibold" style={{ color: '#F67070' }}>
             <span>{t(locale, 'traps.title')}</span>
             <button

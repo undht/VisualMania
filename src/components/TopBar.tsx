@@ -85,13 +85,14 @@ export const TopBar = React.memo(function TopBar() {
             className="w-4 h-4 text-primary shrink-0"
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.75"
+            strokeWidth="1.6"
             strokeLinecap="round"
-            strokeLinejoin="round"
           >
-            <polyline points="5 5 2 9 5 13" />
-            <polyline points="13 5 16 9 13 13" />
-            <circle cx="9" cy="9" r="1.5" fill="currentColor" stroke="none" />
+            <line x1="9" y1="4.5" x2="4.2" y2="13" />
+            <line x1="9" y1="4.5" x2="13.8" y2="13" />
+            <circle cx="9" cy="4.2" r="2" fill="currentColor" stroke="none" />
+            <circle cx="4.2" cy="13.5" r="1.9" fill="currentColor" stroke="none" />
+            <circle cx="13.8" cy="13.5" r="1.9" fill="currentColor" stroke="none" />
           </svg>
           <span className="text-[15px] font-semibold tracking-tight leading-none text-primary">
             VisualMania
