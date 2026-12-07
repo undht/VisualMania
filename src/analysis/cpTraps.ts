@@ -1,4 +1,5 @@
 import type { Language, TracePayload } from '../types/trace';
+import { parseTraceBigInt } from '../types/traceHelpers';
 
 export interface CpTrap {
   id: string;
@@ -74,23 +75,21 @@ export function detectCpTraps(
     });
   }
 
-  // 3. 32-bit int overflow in C++ trace
+  // 3. 32-bit int overflow in C++ trace (handles both safe numbers and BigInt decimal strings)
   if (trace && trace.language === 'cpp') {
     for (const val of trace.valuePool) {
-      if (
-        val.kind === 'primitive' &&
-        val.typeName === 'int' &&
-        typeof val.value === 'number' &&
-        (val.value > 2147483647 || val.value < -2147483648)
-      ) {
-        traps.push({
-          id: `overflow_${val.value}`,
-          key: 'traps.int32Overflow',
-          severity: 'error',
-          line: 1,
-          params: { value: val.value },
-        });
-        break;
+      if (val.kind === 'primitive' && (val.typeName === 'int' || val.typeName === 'int32_t')) {
+        const big = parseTraceBigInt(val);
+        if (big !== null && (big > 2147483647n || big < -2147483648n)) {
+          traps.push({
+            id: `overflow_${big.toString()}`,
+            key: 'traps.int32Overflow',
+            severity: 'error',
+            line: 1,
+            params: { value: big.toString() },
+          });
+          break;
+        }
       }
     }
   }

@@ -4,12 +4,11 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
-import { readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
-  const v = pool[vid];
-  return v?.kind === 'primitive' && typeof v.value === 'number' ? v.value : null;
+  return parseTraceNumber(pool[vid]);
 }
 
 function getNumArray(
@@ -255,10 +254,14 @@ export default React.memo(function SegmentTreeVisualizer({
     return Math.max(1, Math.floor(arr.length / 4));
   }, [arr, nOpt, isFenwick]);
 
+  const MAX_SEG_N = 64;
+  const MAX_FENWICK_N = 128;
+  const isOversized = isFenwick ? n > MAX_FENWICK_N : n > MAX_SEG_N;
+
   // Segment tree layout memoized strictly by (n, arrLen)
   const arrLen = arr?.length ?? 0;
   const { segNodes, svgW, svgH } = useMemo(() => {
-    if (isFenwick || n <= 0 || arrLen === 0) {
+    if (isFenwick || n <= 0 || arrLen === 0 || n > MAX_SEG_N) {
       return { segNodes: [] as SegNodeLayout[], svgW: 520, svgH: 220 };
     }
     const maxDepth = Math.ceil(Math.log2(Math.max(2, n))) + 1;
@@ -348,6 +351,10 @@ export default React.memo(function SegmentTreeVisualizer({
             <div className="h-full flex items-center justify-center text-xs text-muted">
               {t(locale, 'viz.stagePlaceholder')}
             </div>
+          ) : isOversized ? (
+            <div role="status" className="h-full flex items-center justify-center p-4 text-xs text-secondary text-center">
+              {t(locale, 'viz.oversizedSegtree', { max: MAX_FENWICK_N })}
+            </div>
           ) : (
             bitIndices.map((idx) => (
               <FenwickRow
@@ -423,6 +430,11 @@ export default React.memo(function SegmentTreeVisualizer({
         }
       />
 
+      {isOversized ? (
+        <div role="status" className="flex-1 flex items-center justify-center p-4 text-xs text-secondary text-center">
+          {t(locale, 'viz.oversizedSegtree', { max: MAX_SEG_N })}
+        </div>
+      ) : (
       <div
         onMouseDown={(e) => {
           dragRef.current = {
@@ -498,6 +510,7 @@ export default React.memo(function SegmentTreeVisualizer({
           </svg>
         )}
       </div>
+      )}
     </div>
   );
 });

@@ -1,0 +1,17 @@
+{
+  "name": "VisualMania",
+  "short_name": "VisualMania",
+  "description": "Step-by-step C++ & Python competitive programming algorithm visualizer running 100% in the browser.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0F0F0F",
+  "theme_color": "#0F0F0F",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

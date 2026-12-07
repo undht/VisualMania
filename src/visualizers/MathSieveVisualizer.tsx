@@ -3,17 +3,12 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TracePayload, TraceValue } from '../types/trace';
-import { readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { registerCanvasSvgExporter } from '../utils/exportVisualizer';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
-  const v = pool[vid];
-  if (v?.kind === 'primitive') {
-    if (typeof v.value === 'number') return v.value;
-    if (typeof v.value === 'boolean') return v.value ? 1 : 0;
-  }
-  return null;
+  return parseTraceNumber(pool[vid], true);
 }
 
 interface MathSieveFrame {
@@ -54,7 +49,8 @@ function computeMathSieveFrame(
   }
 
   if (mode === 'math') {
-    const mod = Number(options.mod ?? 12);
+    const rawMod = Number(options.mod ?? 12);
+    const mod = Number.isFinite(rawMod) && rawMod >= 2 ? Math.min(60, Math.trunc(rawMod)) : 12;
     const rawNum = getNum(trace.valuePool, resolved.activeVarVids[varName]) ?? 0;
     const rem = ((rawNum % mod) + mod) % mod;
     return {
@@ -72,7 +68,8 @@ function computeMathSieveFrame(
   }
 
   if (targetVal.kind !== 'array') return null;
-  const elements = readArrayElements(targetVal).map((id) => getNum(trace.valuePool, id) ?? 0);
+  const allElems = readArrayElements(targetVal);
+  const elements = allElems.slice(0, 402).map((id) => getNum(trace.valuePool, id) ?? 0);
 
   if (mode === 'constructive') {
     const activeIdx =

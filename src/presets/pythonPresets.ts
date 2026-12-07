@@ -348,4 +348,84 @@ while p * p <= n:
 cnt = sum(is_prime)
 print(f"Primes={cnt}")`,
   },
+  {
+    id: 'grid_bfs',
+    titleKey: 'presets.grid_bfs_title',
+    descKey: 'presets.grid_bfs_desc',
+    stdin: '',
+    code: `from collections import deque
+
+# @viz grid(maze, dist=dist)
+maze = [
+    "S.#..",
+    "..#..",
+    ".#..#",
+    "....E",
+]
+R, C = 4, 5
+dist = [[-1] * C for _ in range(R)]
+q = deque([(0, 0)])
+dist[0][0] = 0
+dirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+while q:
+    r, c = q.popleft()
+    for dr, dc in dirs:
+        nr, nc = r + dr, c + dc
+        if 0 <= nr < R and 0 <= nc < C and maze[nr][nc] != "#" and dist[nr][nc] == -1:
+            dist[nr][nc] = dist[r][c] + 1
+            q.append((nr, nc))
+print(f"Dist={dist[3][4]}")`,
+  },
+  {
+    id: 'binary_tree',
+    titleKey: 'presets.binary_tree_title',
+    descKey: 'presets.binary_tree_desc',
+    stdin: '',
+    code: `class Node:
+    def __init__(self, val, left, right):
+        self.val = val
+        self.left = left
+        self.right = right
+
+# @viz tree(nodes, root=0)
+nodes = [
+    Node(10, 1, 2),
+    Node(5, 3, 4),
+    Node(15, -1, 5),
+    Node(2, -1, -1),
+    Node(7, -1, -1),
+    Node(20, -1, -1),
+]
+order = []
+
+def inorder(u):
+    if u == -1:
+        return
+    inorder(nodes[u].left)
+    order.append(nodes[u].val)
+    inorder(nodes[u].right)
+
+inorder(0)
+print(" ".join(map(str, order)))`,
+  },
+  {
+    id: 'trie_words',
+    titleKey: 'presets.trie_words_title',
+    descKey: 'presets.trie_words_desc',
+    stdin: '',
+    code: `# @viz trie(trie, end=is_end)
+trie = [{}]
+is_end = [0]
+words = ["cat", "car", "dog"]
+for w in words:
+    cur = 0
+    for ch in w:
+        if ch not in trie[cur]:
+            trie[cur][ch] = len(trie)
+            trie.append({})
+            is_end.append(0)
+        cur = trie[cur][ch]
+    is_end[cur] = 1
+print(f"Nodes={len(trie)}")`,
+  },
 ];

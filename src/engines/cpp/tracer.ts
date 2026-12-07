@@ -1,5 +1,5 @@
 import { detectVisualizationViews } from './views';
-import { exact, integer, calculate, gcd } from './integers';
+import { exact, integer, calculate, compareBigInt, gcd, wrapIntegerType } from './integers';
 import { MemoryLimit, TraceBudget, normalizeLimits } from '../limits';
 import type {
   CallGraphNode,
@@ -113,6 +113,7 @@ function toNumericVal(p: { typeName: string; value: number | string | boolean })
 export interface CppTraceOptions {
   maxSteps?: number;
   memoryMiB?: number;
+  strictIntOverflow?: boolean;
 }
 
 export function executeCppTrace(
@@ -237,6 +238,8 @@ export function executeCppTrace(
   const mtStates = new Map<string, number>();
   const distStates = new Map<string, { lo: number; hi: number; isReal: boolean }>();
   const streamStates = new Map<string, { text: string; pos: number; eof: boolean; fail: boolean }>();
+  const lambdaVars = new Map<string, { lambda: LambdaExpr; capturedFrameIdx: number }>();
+  const lambdaCaptures = new Map<string, number>();
 
   const nextMt32 = (key: string): number => {
     let t = ((mtStates.get(key) ?? 5489) + 0x6d2b79f5) | 0;
@@ -388,14 +391,27 @@ export function executeCppTrace(
     if (v.kind !== 'primitive') return vid;
     if (targetBase === 'auto') return vid;
     if (INT_BASE_TYPES.has(targetBase)) {
-      const value = INT_BASE_TYPES.has(v.typeName) ? v.value : Math.trunc(toNumericVal(v));
+      let value: number | string;
+      if (INT_BASE_TYPES.has(v.typeName)) {
+        value = options.strictIntOverflow
+          ? exact(wrapIntegerType(integer(v.value), targetBase))
+          : (v.value as number | string);
+      } else {
+        const num = Math.trunc(toNumericVal(v));
+        if (!Number.isFinite(num)) {
+          value = 0;
+        } else {
+          const big = BigInt(num);
+          value = exact(options.strictIntOverflow ? wrapIntegerType(big, targetBase) : big);
+        }
+      }
       return pool.allocPrimitive(value, targetBase, role);
     }
     if (targetBase === 'double' || targetBase === 'float') {
       return pool.allocPrimitive(toNumericVal(v), targetBase, role);
     }
     if (targetBase === 'bool') {
-      return pool.allocPrimitive(Boolean(v.value), 'bool', role);
+      return pool.allocPrimitive(v.value !== '0' && Boolean(v.value), 'bool', role);
     }
     if (targetBase === 'char') {
       const ch =
@@ -415,7 +431,12 @@ export function executeCppTrace(
   const isTruthyVid = (vid: number): boolean => {
     const val = pool.get(vid);
     if (!val) return false;
-    if (val.kind === 'primitive') return Boolean(val.value);
+    if (val.kind === 'primitive') {
+      if (INT_BASE_TYPES.has(val.typeName) && typeof val.value === 'string') {
+        return val.value !== '0';
+      }
+      return Boolean(val.value);
+    }
     if (val.kind === 'bitset') return val.bits.includes('1');
     return true;
   };
@@ -425,7 +446,7 @@ export function executeCppTrace(
     const b = pool.get(bVid);
     if (a.kind === 'primitive' && b.kind === 'primitive') {
       if (INT_BASE_TYPES.has(a.typeName) && INT_BASE_TYPES.has(b.typeName)) {
-        return Number(integer(a.value) - integer(b.value));
+        return compareBigInt(integer(a.value), integer(b.value));
       }
       if (typeof a.value === 'number' && typeof b.value === 'number') {
         return a.value - b.value;
@@ -491,10 +512,16 @@ export function executeCppTrace(
   };
 
   const lookupVar = (name: string): { scope: Record<string, number>; name: string } | null => {
-    if (callStack.length > 0) {
-      const f = callStack[callStack.length - 1];
+    let idx = callStack.length - 1;
+    const visited = new Set<number>();
+    while (idx >= 0 && idx < callStack.length && !visited.has(idx)) {
+      visited.add(idx);
+      const f = callStack[idx];
       if (Object.prototype.hasOwnProperty.call(f.locals, name)) return { scope: f.locals, name };
       if (Object.prototype.hasOwnProperty.call(f.args, name)) return { scope: f.args, name };
+      const nextCap = lambdaCaptures.get(f.frameId);
+      if (nextCap === undefined) break;
+      idx = nextCap;
     }
     if (Object.prototype.hasOwnProperty.call(globals, name)) return { scope: globals, name };
     return null;
@@ -1109,7 +1136,13 @@ export function executeCppTrace(
         }
       } else {
         const evalRes = evalExpr(decl.init, mutations);
-        if (evalRes.kind === 'iterator') {
+        if (evalRes.kind === 'comparator' && evalRes.mode === 'lambda' && evalRes.lambda) {
+          lambdaVars.set(decl.name, {
+            lambda: evalRes.lambda,
+            capturedFrameIdx: callStack.length - 1,
+          });
+          vid = pool.allocPrimitive('<lambda>', 'lambda', role);
+        } else if (evalRes.kind === 'iterator') {
           vid = pool.allocPrimitive(evalRes.index, 'int', role);
         } else if (evalRes.kind === 'vid') {
           const v = pool.get(evalRes.vid);
@@ -1228,6 +1261,10 @@ export function executeCppTrace(
         if (expr.name === 'NULL' || expr.name === 'nullptr') return { kind: 'vid', vid: pool.allocPrimitive(0, 'int') };
         if (expr.name === 'INT_MAX') return { kind: 'vid', vid: pool.allocPrimitive(2147483647, 'int') };
         if (expr.name === 'INT_MIN') return { kind: 'vid', vid: pool.allocPrimitive(-2147483648, 'int') };
+        if (expr.name === 'LLONG_MAX') return { kind: 'vid', vid: pool.allocPrimitive('9223372036854775807', 'long long') };
+        if (expr.name === 'LLONG_MIN') return { kind: 'vid', vid: pool.allocPrimitive('-9223372036854775808', 'long long') };
+        const lam = lambdaVars.get(expr.name);
+        if (lam) return { kind: 'comparator', mode: 'lambda', lambda: lam.lambda, fnName: expr.name };
         const found = lookupVar(expr.name);
         if (found) return { kind: 'vid', vid: found.scope[expr.name] };
         if (funcMap[expr.name]) return { kind: 'comparator', mode: 'fn', fnName: expr.name };
@@ -1281,8 +1318,17 @@ export function executeCppTrace(
           const nextVid =
             curr.typeName === 'char'
               ? pool.allocPrimitive(String.fromCharCode(nextNum & 0xff), 'char', curr.role)
-              : pool.allocPrimitive(INT_BASE_TYPES.has(curr.typeName)
-                ? exact(integer(curr.value) + (expr.op === '++' ? 1n : -1n)) : nextNum, curr.typeName, curr.role);
+              : pool.allocPrimitive(
+                  INT_BASE_TYPES.has(curr.typeName)
+                    ? exact(
+                        options.strictIntOverflow
+                          ? wrapIntegerType(integer(curr.value, expr.line) + (expr.op === '++' ? 1n : -1n), curr.typeName)
+                          : integer(curr.value, expr.line) + (expr.op === '++' ? 1n : -1n)
+                      )
+                    : nextNum,
+                  curr.typeName,
+                  curr.role
+                );
           ref.set(nextVid);
           const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
           pendingMutations.push({
@@ -1307,8 +1353,10 @@ export function executeCppTrace(
         }
         if (v.kind === 'primitive') {
           if (INT_BASE_TYPES.has(v.typeName) && ['-', '+', '~'].includes(expr.op)) {
-            const n = integer(v.value);
-            return { kind: 'vid', vid: pool.allocPrimitive(exact(expr.op === '-' ? -n : expr.op === '~' ? ~n : n), v.typeName) };
+            const n = integer(v.value, expr.line);
+            const raw = expr.op === '-' ? -n : expr.op === '~' ? ~n : n;
+            const res = options.strictIntOverflow ? wrapIntegerType(raw, v.typeName) : raw;
+            return { kind: 'vid', vid: pool.allocPrimitive(exact(res), v.typeName) };
           }
           const n = toNumericVal(v);
           if (expr.op === '-') return { kind: 'vid', vid: pool.allocPrimitive(-n, v.typeName === 'char' ? 'int' : v.typeName) };
@@ -1473,10 +1521,18 @@ export function executeCppTrace(
         const rNum = r.kind === 'primitive' ? toNumericVal(r) : 0;
         const isStrCmp = lType === 'string' || rType === 'string';
         if (l.kind === 'primitive' && r.kind === 'primitive' && INT_BASE_TYPES.has(lType) && INT_BASE_TYPES.has(rType)) {
-          const result = calculate(expr.op, integer(l.value), integer(r.value), expr.line);
-          const wide = [lType, rType].some(t => ['long long', 'long', 'int64_t', 'uint64_t'].includes(t));
-          return { kind: 'vid', vid: typeof result === 'boolean' ? pool.allocPrimitive(result, 'bool')
-            : pool.allocPrimitive(exact(result), wide ? 'long long' : 'int') };
+          const result = calculate(expr.op, integer(l.value, expr.line), integer(r.value, expr.line), expr.line);
+          const wide = [lType, rType].some(t => ['long long', 'long', 'int64_t', 'uint64_t', 'size_t'].includes(t));
+          const resType = wide ? 'long long' : 'int';
+          return {
+            kind: 'vid',
+            vid: typeof result === 'boolean'
+              ? pool.allocPrimitive(result, 'bool')
+              : pool.allocPrimitive(
+                  exact(options.strictIntOverflow ? wrapIntegerType(result, resType) : result),
+                  resType
+                ),
+          };
         }
 
         switch (expr.op) {
@@ -1563,8 +1619,13 @@ export function executeCppTrace(
           nextVid = pool.allocPrimitive(String(oldObj.value) + rStr, 'string', oldObj.role);
         } else if (oldObj.kind === 'primitive' && rhsObj.kind === 'primitive' &&
                    INT_BASE_TYPES.has(oldObj.typeName) && INT_BASE_TYPES.has(rhsObj.typeName)) {
-          const result = calculate(expr.op.slice(0, -1), integer(oldObj.value), integer(rhsObj.value), expr.line);
-          nextVid = pool.allocPrimitive(exact(BigInt(result)), oldObj.typeName, oldObj.role);
+          const result = calculate(expr.op.slice(0, -1), integer(oldObj.value, expr.line), integer(rhsObj.value, expr.line), expr.line);
+          const big = BigInt(result);
+          nextVid = pool.allocPrimitive(
+            exact(options.strictIntOverflow ? wrapIntegerType(big, oldObj.typeName) : big),
+            oldObj.typeName,
+            oldObj.role
+          );
         } else if (oldObj.kind === 'primitive' && rhsObj.kind === 'primitive') {
           const a = toNumericVal(oldObj);
           const b = toNumericVal(rhsObj);
@@ -2126,6 +2187,37 @@ export function executeCppTrace(
 
         const evalRes = expr.args.map((a) => evalExpr(a, pendingMutations));
 
+        const directLambda = lambdaVars.get(name);
+        if (directLambda) {
+          const argVids: number[] = [];
+          const boundAliases: Array<{ paramName: string; entry: { lambda: LambdaExpr; capturedFrameIdx: number } }> = [];
+          evalRes.forEach((r, idx) => {
+            if (r.kind === 'comparator' && r.mode === 'lambda' && r.lambda) {
+              const pName = directLambda.lambda.params[idx]?.name;
+              if (pName) {
+                const cap = (r.fnName ? lambdaVars.get(r.fnName)?.capturedFrameIdx : undefined) ?? directLambda.capturedFrameIdx;
+                boundAliases.push({ paramName: pName, entry: { lambda: r.lambda, capturedFrameIdx: cap } });
+              }
+              argVids.push(pool.allocPrimitive('<lambda>', 'lambda'));
+            } else {
+              argVids.push(expectVid(r, expr.line));
+            }
+          });
+          const prevAliases = boundAliases.map((b) => [b.paramName, lambdaVars.get(b.paramName)] as const);
+          for (const b of boundAliases) lambdaVars.set(b.paramName, b.entry);
+          try {
+            return {
+              kind: 'vid',
+              vid: callLambda(directLambda.lambda, argVids, expr.line, directLambda.capturedFrameIdx, name),
+            };
+          } finally {
+            for (const [k, prev] of prevAliases) {
+              if (prev) lambdaVars.set(k, prev);
+              else lambdaVars.delete(k);
+            }
+          }
+        }
+
         if (name === 'sort' && evalRes.length >= 2) {
           const beginIt = evalRes[0];
           const endIt = evalRes[1];
@@ -2355,13 +2447,13 @@ export function executeCppTrace(
         if (name === 'abs' && evalVids.length === 1) {
           const a = pool.get(evalVids[0]);
           if (a.kind === 'primitive') {
-            const n = INT_BASE_TYPES.has(a.typeName) ? integer(a.value) : null;
+            const n = INT_BASE_TYPES.has(a.typeName) ? integer(a.value, expr.line) : null;
             return { kind: 'vid', vid: pool.allocPrimitive(n === null ? Math.abs(Number(a.value)) : exact(n < 0n ? -n : n), a.typeName) };
           }
         }
         if ((name === '__builtin_popcount' || name === '__builtin_popcountll') && evalVids.length === 1) {
           const a = pool.get(evalVids[0]);
-          let n = a.kind === 'primitive' ? BigInt.asUintN(name.endsWith('ll') ? 64 : 32, integer(a.value)) : 0n;
+          let n = a.kind === 'primitive' ? BigInt.asUintN(name.endsWith('ll') ? 64 : 32, integer(a.value, expr.line)) : 0n;
           let cnt = 0;
           while (n) {
             cnt += Number(n & 1n);
@@ -2373,7 +2465,7 @@ export function executeCppTrace(
           const av = pool.get(evalVids[0]);
           const bv = pool.get(evalVids[1]);
           if (av.kind !== 'primitive' || bv.kind !== 'primitive') throw { line: expr.line, message: 'gcd expects integers' };
-          const result = gcd(integer(av.value), integer(bv.value));
+          const result = gcd(integer(av.value, expr.line), integer(bv.value, expr.line));
           return { kind: 'vid', vid: pool.allocPrimitive(exact(result), 'long long') };
         }
         if (name === 'to_string' && evalVids.length === 1) {
@@ -2992,21 +3084,85 @@ export function executeCppTrace(
     }
   };
 
-  const callLambda = (lambda: LambdaExpr, argVids: number[], callSiteLine: number): number => {
+  const callLambda = (
+    lambda: LambdaExpr,
+    argVids: number[],
+    callSiteLine: number,
+    capturedFrameIdx = callStack.length - 1,
+    fnLabel = 'lambda'
+  ): number => {
     const frameId = `f_${++frameCounter}`;
+    const parentFrame = callStack.length > 0 ? callStack[callStack.length - 1] : null;
     const argsObj: Record<string, number> = {};
     lambda.params.forEach((p, idx) => {
-      argsObj[p.name] = argVids[idx] ?? defaultVidForType(p.typeSpec);
+      const vid = argVids[idx] ?? defaultVidForType(p.typeSpec);
+      argsObj[p.name] = vid;
+      if (suppressSnapshots === 0) trackVarVid(p.name, vid);
     });
+    if (capturedFrameIdx >= 0) {
+      lambdaCaptures.set(frameId, capturedFrameIdx);
+    }
+    const argsSummary = lambda.params
+      .map((p) => `${p.name}=${formatTraceValueShort(pool.toPool(), argsObj[p.name])}`)
+      .join(', ');
+    if (suppressSnapshots === 0) {
+      callGraphNodes[frameId] = {
+        frameId,
+        parentFrameId: parentFrame ? parentFrame.frameId : null,
+        functionName: fnLabel,
+        argsSummary,
+        createdAtStep: steps.length,
+        returnedAtStep: null,
+        returnValueSummary: undefined,
+        outcome: 'normal',
+      };
+    }
     callStack.push({
       frameId,
-      functionName: 'lambda',
+      functionName: fnLabel,
       callSiteLine,
       args: argsObj,
       locals: {},
     });
-    const sig = execStmt(lambda.body);
-    callStack.pop();
+    if (suppressSnapshots === 0) {
+      snapshotStep(
+        lambda.line,
+        'call',
+        { key: 'narr.call', params: { fn: fnLabel, args: argsSummary } },
+        [],
+        '',
+        'call'
+      );
+    }
+    let sig: ExecSignal = null;
+    try {
+      sig = execStmt(lambda.body);
+    } finally {
+      const retVid = sig && sig.type === 'return' ? sig.vid : pool.allocPrimitive(0, 'void');
+      if (suppressSnapshots === 0) {
+        const cg = callGraphNodes[frameId];
+        if (cg) {
+          cg.returnedAtStep = steps.length;
+          const retObj = pool.get(retVid);
+          cg.returnValueSummary =
+            retObj.kind === 'primitive' && retObj.typeName === 'void'
+              ? 'void'
+              : formatTraceValueShort(pool.toPool(), retVid);
+        }
+        if (!sig || sig.type !== 'return') {
+          snapshotStep(
+            lambda.body.endLine,
+            'return',
+            { key: 'narr.fnFinished', params: { fn: fnLabel, args: argsSummary } },
+            [],
+            '',
+            'return'
+          );
+        }
+      }
+      callStack.pop();
+      lambdaCaptures.delete(frameId);
+    }
     return sig && sig.type === 'return' ? sig.vid : pool.allocPrimitive(0, 'void');
   };
 

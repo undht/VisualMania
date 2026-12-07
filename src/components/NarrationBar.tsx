@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { detectCpTraps } from '../analysis/cpTraps';
 import { buildOpsProfile, getOpsAtStep } from '../analysis/opsProfiler';
 import { t } from '../i18n';
@@ -11,12 +11,38 @@ export const NarrationBar = React.memo(function NarrationBar() {
   const language = useWorkbenchStore((s) => s.language);
   const code = useWorkbenchStore((s) => s.code);
   const trace = useWorkbenchStore((s) => s.trace);
+  const isStale = useWorkbenchStore((s) => s.isStale);
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const predictMode = useWorkbenchStore((s) => s.predictMode);
   const togglePredictMode = useWorkbenchStore((s) => s.togglePredictMode);
+  const runTrace = useWorkbenchStore((s) => s.runTrace);
 
   const [trapsOpen, setTrapsOpen] = useState(false);
   const [opsOpen, setOpsOpen] = useState(false);
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!opsOpen && !trapsOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+        setOpsOpen(false);
+        setTrapsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpsOpen(false);
+        setTrapsOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [opsOpen, trapsOpen]);
 
   const resolved = resolveStepState(trace, stepIndex);
   const step = resolved?.step ?? null;
@@ -31,7 +57,10 @@ export const NarrationBar = React.memo(function NarrationBar() {
   );
 
   return (
-    <div className="relative h-8 shrink-0 bg-panel border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
+    <div
+      ref={barRef}
+      className="relative h-8 shrink-0 bg-panel border-b border-subtle px-3 flex items-center justify-between gap-2 select-none"
+    >
       <div className="flex items-center gap-2 min-w-0">
         {step ? (
           <>
@@ -48,10 +77,28 @@ export const NarrationBar = React.memo(function NarrationBar() {
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
+        {isStale && trace && (
+          <button
+            type="button"
+            onClick={() => void runTrace()}
+            title={t(locale, 'limits.staleTip')}
+            className="h-5 px-1.5 rounded text-[10px] font-medium transition-opacity hover:opacity-85"
+            style={{
+              color: '#EAB308',
+              backgroundColor: 'rgba(234, 179, 8, 0.14)',
+            }}
+          >
+            {t(locale, 'limits.staleBadge')}
+          </button>
+        )}
+
         {total > 0 && (
           <button
             type="button"
-            onClick={() => setOpsOpen((o) => !o)}
+            onClick={() => {
+              setTrapsOpen(false);
+              setOpsOpen((o) => !o);
+            }}
             title={t(locale, 'ops.tooltip')}
             className={`hidden md:inline-flex items-center gap-1 h-6 px-2 rounded text-[11px] font-mono tabular-nums transition-colors duration-100 ${
               opsOpen
@@ -67,7 +114,10 @@ export const NarrationBar = React.memo(function NarrationBar() {
         {traps.length > 0 && (
           <button
             type="button"
-            onClick={() => setTrapsOpen((o) => !o)}
+            onClick={() => {
+              setOpsOpen(false);
+              setTrapsOpen((o) => !o);
+            }}
             className="h-6 px-2 inline-flex items-center gap-1 rounded font-mono text-[11px] font-medium"
             style={{
               color: '#F67070',
@@ -75,9 +125,7 @@ export const NarrationBar = React.memo(function NarrationBar() {
             }}
           >
             <AlertTriangleIcon className="w-3 h-3" />
-            <span>
-              {t(locale, 'traps.badge', { count: traps.length })}
-            </span>
+            <span>{t(locale, 'traps.badge', { count: traps.length })}</span>
           </button>
         )}
 
@@ -109,17 +157,28 @@ export const NarrationBar = React.memo(function NarrationBar() {
             </button>
           </div>
           <div className="grid grid-cols-2 gap-1 text-secondary">
-            <span>{t(locale, 'ops.conditions')} <strong className="text-primary">{ops.comparisons}</strong></span>
-            <span>{t(locale, 'ops.recursion')} <strong className="text-primary">{ops.recursiveCalls}</strong></span>
-            <span>{t(locale, 'ops.writes')} <strong className="text-primary">{ops.arrayAccesses}</strong></span>
-            <span>STL <strong className="text-primary">{ops.stlOps}</strong></span>
+            <span>
+              {t(locale, 'ops.conditions')} <strong className="text-primary">{ops.comparisons}</strong>
+            </span>
+            <span>
+              {t(locale, 'ops.recursion')} <strong className="text-primary">{ops.recursiveCalls}</strong>
+            </span>
+            <span>
+              {t(locale, 'ops.writes')} <strong className="text-primary">{ops.arrayAccesses}</strong>
+            </span>
+            <span>
+              STL <strong className="text-primary">{ops.stlOps}</strong>
+            </span>
           </div>
         </div>
       )}
 
       {trapsOpen && traps.length > 0 && (
         <div className="absolute right-3 top-8 z-40 w-80 bg-elevated border border-accent-danger rounded-md p-2 flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] font-semibold" style={{ color: '#F67070' }}>
+          <div
+            className="flex items-center justify-between text-[11px] font-semibold"
+            style={{ color: '#F67070' }}
+          >
             <span>{t(locale, 'traps.title')}</span>
             <button
               type="button"

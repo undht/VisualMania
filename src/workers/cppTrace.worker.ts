@@ -7,6 +7,7 @@ export interface WorkerTraceRequest extends TraceLimits {
   requestId: number;
   sourceCode: string;
   stdin: string;
+  strictIntOverflow?: boolean;
 }
 
 export interface WorkerTraceResponse {

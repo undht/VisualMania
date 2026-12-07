@@ -4,12 +4,11 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
-import { readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
-  const v = pool[vid];
-  return v?.kind === 'primitive' && typeof v.value === 'number' ? v.value : null;
+  return parseTraceNumber(pool[vid]);
 }
 
 function getNumArray(
@@ -146,10 +145,12 @@ export default React.memo(function UfdsVisualizer({
   const sizeArr =
     resolved && trace ? getNumArray(trace.valuePool, resolved.activeVarVids[sizeVar]) : null;
 
-  const parentSig = parentArr ? parentArr.join(',') : '';
+  const MAX_UFDS_NODES = 256;
+  const isOversized = (parentArr?.length ?? 0) > MAX_UFDS_NODES;
+  const parentSig = parentArr && !isOversized ? parentArr.join(',') : '';
 
   const { nodes, rootCount, svgW, svgH } = useMemo(() => {
-    if (!parentArr || parentArr.length === 0) {
+    if (!parentArr || parentArr.length === 0 || isOversized) {
       return { nodes: [] as UfdsNodeLayout[], rootCount: 0, svgW: 480, svgH: 180 };
     }
     const n = parentArr.length;
@@ -290,6 +291,11 @@ export default React.memo(function UfdsVisualizer({
         }
       />
 
+      {isOversized ? (
+        <div role="status" className="flex-1 flex items-center justify-center p-4 text-xs text-secondary text-center">
+          {t(locale, 'viz.oversizedUfds', { max: MAX_UFDS_NODES })}
+        </div>
+      ) : (
       <div
         onMouseDown={(e) => {
           dragRef.current = {
@@ -381,6 +387,7 @@ export default React.memo(function UfdsVisualizer({
           </svg>
         )}
       </div>
+      )}
     </div>
   );
 });

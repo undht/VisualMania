@@ -38,8 +38,9 @@ export const BASE_TYPE_TOKENS = new Set([
   'random_device', 'mt19937', 'mt19937_64', 'uniform_int_distribution', 'uniform_real_distribution',
 ]);
 
-export function tokenizeCpp(code: string): CppToken[] {
+export function tokenizeCpp(code: string, _macroDepth = 0): CppToken[] {
   const tokens: CppToken[] = [];
+  const macros = new Map<string, CppToken[]>();
   let i = 0;
   let line = 1;
   let col = 1;
@@ -63,7 +64,7 @@ export function tokenizeCpp(code: string): CppToken[] {
       continue;
     }
 
-    // Handle preprocessor directives safely even if pasted on one line
+    // Handle preprocessor directives safely (#include, #define object-like macros, etc.)
     if (ch === '#') {
       advance();
       while (i < code.length && (code[i] === ' ' || code[i] === '\t')) advance();
@@ -78,6 +79,24 @@ export function tokenizeCpp(code: string): CppToken[] {
           advance();
           while (i < code.length && code[i] !== '"' && code[i] !== '\n') advance();
           if (code[i] === '"') advance();
+        }
+      } else if (dirWord === 'define' && _macroDepth < 4) {
+        while (i < code.length && (code[i] === ' ' || code[i] === '\t')) advance();
+        let macroName = '';
+        while (i < code.length && /[a-zA-Z0-9_]/.test(code[i])) macroName += advance();
+        // Only capture object-like macros (skip function-like `#define F(x) ...` to avoid unsafe expansion)
+        if (macroName && code[i] !== '(') {
+          let rest = '';
+          while (i < code.length && code[i] !== '\n') rest += advance();
+          const body = rest.replace(/\/\/.*$/, '').trim();
+          if (body.length > 0 && body.length <= 256) {
+            const bodyTokens = tokenizeCpp(body, _macroDepth + 1).filter((t) => t.type !== 'EOF');
+            if (bodyTokens.length > 0 && !bodyTokens.some((t) => t.value === macroName)) {
+              macros.set(macroName, bodyTokens);
+            }
+          }
+        } else {
+          while (i < code.length && code[i] !== '\n') advance();
         }
       } else {
         while (i < code.length && code[i] !== '\n') advance();
@@ -142,38 +161,79 @@ export function tokenizeCpp(code: string): CppToken[] {
       continue;
     }
 
-    // Numeric literal (decimal, hex 0x, binary 0b, float)
+    // Numeric literal (decimal, hex 0x, binary 0b, scientific notation, C++14 digit separators)
     if (/\d/.test(ch)) {
       if (ch === '0' && (code[i + 1] === 'x' || code[i + 1] === 'X')) {
-        let hex = advance() + advance();
-        while (i < code.length && /[0-9a-fA-F]/.test(code[i])) hex += advance();
+        advance();
+        advance();
+        let hexDigits = '';
+        while (i < code.length && (/[0-9a-fA-F]/.test(code[i]) || (code[i] === "'" && /[0-9a-fA-F]/.test(code[i + 1] ?? '')))) {
+          const c = advance();
+          if (c !== "'") hexDigits += c;
+        }
         const wide = /[lL]/.test(code[i] ?? '');
         while (i < code.length && /[lLuU]/.test(code[i])) advance();
-        tokens.push({ type: 'NUMBER', value: exact(BigInt(hex)), wide, line: startLine, col: startCol });
+        tokens.push({
+          type: 'NUMBER',
+          value: exact(BigInt('0x' + (hexDigits || '0'))),
+          wide,
+          line: startLine,
+          col: startCol,
+        });
         continue;
       }
       if (ch === '0' && (code[i + 1] === 'b' || code[i + 1] === 'B')) {
         advance();
         advance();
         let bin = '';
-        while (i < code.length && (code[i] === '0' || code[i] === '1')) bin += advance();
+        while (i < code.length && (code[i] === '0' || code[i] === '1' || (code[i] === "'" && (code[i + 1] === '0' || code[i + 1] === '1')))) {
+          const c = advance();
+          if (c !== "'") bin += c;
+        }
         const wide = /[lL]/.test(code[i] ?? '');
         while (i < code.length && /[lLuU]/.test(code[i])) advance();
-        tokens.push({ type: 'NUMBER', value: exact(BigInt('0b' + (bin || '0'))), wide, line: startLine, col: startCol });
+        tokens.push({
+          type: 'NUMBER',
+          value: exact(BigInt('0b' + (bin || '0'))),
+          wide,
+          line: startLine,
+          col: startCol,
+        });
         continue;
       }
 
       let numStr = '';
       let isFloat = false;
-      while (i < code.length && (/\d/.test(code[i]) || (code[i] === '.' && !isFloat))) {
+      while (
+        i < code.length &&
+        (/\d/.test(code[i]) ||
+          (code[i] === '.' && !isFloat) ||
+          (code[i] === "'" && /\d/.test(code[i + 1] ?? '')))
+      ) {
         if (code[i] === '.') isFloat = true;
-        numStr += advance();
+        const c = advance();
+        if (c !== "'") numStr += c;
+      }
+      // Scientific notation: e.g. 1e9, 1e18, 2.5e-4, 1E+6
+      if (
+        (code[i] === 'e' || code[i] === 'E') &&
+        (/\d/.test(code[i + 1] ?? '') ||
+          ((code[i + 1] === '+' || code[i + 1] === '-') && /\d/.test(code[i + 2] ?? '')))
+      ) {
+        isFloat = true;
+        numStr += advance(); // e/E
+        if (code[i] === '+' || code[i] === '-') numStr += advance();
+        while (i < code.length && (/\d/.test(code[i]) || (code[i] === "'" && /\d/.test(code[i + 1] ?? '')))) {
+          const c = advance();
+          if (c !== "'") numStr += c;
+        }
       }
       const wide = /[lL]/.test(code[i] ?? '');
       while (i < code.length && /[lLuUfF]/.test(code[i])) advance();
       tokens.push({
         type: 'NUMBER',
-        value: isFloat ? Number(numStr) : exact(BigInt(numStr)), wide,
+        value: isFloat ? Number(numStr) : exact(BigInt(numStr || '0')),
+        wide,
         isFloat,
         line: startLine,
         col: startCol,
@@ -190,6 +250,13 @@ export function tokenizeCpp(code: string): CppToken[] {
       if (ident === 'std' && code[i] === ':' && code[i + 1] === ':') {
         advance();
         advance();
+        continue;
+      }
+      const expanded = macros.get(ident);
+      if (expanded) {
+        for (const mt of expanded) {
+          tokens.push({ ...mt, line: startLine, col: startCol });
+        }
         continue;
       }
       tokens.push({

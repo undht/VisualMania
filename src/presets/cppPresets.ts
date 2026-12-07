@@ -499,4 +499,116 @@ int main() {
     return 0;
 }`,
   },
+  {
+    id: 'grid_bfs',
+    titleKey: 'presets.grid_bfs_title',
+    descKey: 'presets.grid_bfs_desc',
+    stdin: '',
+    code: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    // @viz grid(maze, dist=dist)
+    vector<string> maze = {
+        "S.#..",
+        "..#..",
+        ".#..#",
+        "....E"
+    };
+    int R = 4, C = 5;
+    vector<vector<int>> dist(R, vector<int>(C, -1));
+    queue<pair<int, int>> q;
+    dist[0][0] = 0;
+    q.push({0, 0});
+    vector<int> dr = {-1, 1, 0, 0};
+    vector<int> dc = {0, 0, -1, 1};
+    while (!q.empty()) {
+        auto cur = q.front();
+        q.pop();
+        int r = cur.first, c = cur.second;
+        for (int k = 0; k < 4; ++k) {
+            int nr = r + dr[k], nc = c + dc[k];
+            if (nr < 0 || nr >= R || nc < 0 || nc >= C) continue;
+            if (maze[nr][nc] == '#' || dist[nr][nc] != -1) continue;
+            dist[nr][nc] = dist[r][c] + 1;
+            q.push({nr, nc});
+        }
+    }
+    cout << "Dist=" << dist[3][4] << endl;
+    return 0;
+}`,
+  },
+  {
+    id: 'binary_tree',
+    titleKey: 'presets.binary_tree_title',
+    descKey: 'presets.binary_tree_desc',
+    stdin: '',
+    code: `#include <bits/stdc++.h>
+using namespace std;
+
+struct Node {
+    int val;
+    int left;
+    int right;
+};
+
+// @viz tree(nodes, root=0)
+vector<Node> nodes = {
+    {10, 1, 2},
+    {5, 3, 4},
+    {15, -1, 5},
+    {2, -1, -1},
+    {7, -1, -1},
+    {20, -1, -1}
+};
+vector<int> order;
+
+void inorder(int u) {
+    if (u == -1) return;
+    inorder(nodes[u].left);
+    order.push_back(nodes[u].val);
+    inorder(nodes[u].right);
+}
+
+int main() {
+    inorder(0);
+    for (int i = 0; i < (int)order.size(); ++i) {
+        if (i) cout << " ";
+        cout << order[i];
+    }
+    cout << endl;
+    return 0;
+}`,
+  },
+  {
+    id: 'trie_words',
+    titleKey: 'presets.trie_words_title',
+    descKey: 'presets.trie_words_desc',
+    stdin: '',
+    code: `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    // @viz trie(trie, end=is_end)
+    vector<vector<int>> trie(1, vector<int>(26, 0));
+    vector<int> is_end(1, 0);
+    vector<string> words = {"cat", "car", "dog"};
+    for (int wi = 0; wi < (int)words.size(); ++wi) {
+        string w = words[wi];
+        int cur = 0;
+        for (int i = 0; i < (int)w.size(); ++i) {
+            int c = w[i] - 'a';
+            if (trie[cur][c] == 0) {
+                trie[cur][c] = (int)trie.size();
+                trie.push_back(vector<int>(26, 0));
+                is_end.push_back(0);
+            }
+            cur = trie[cur][c];
+        }
+        is_end[cur] = 1;
+    }
+    cout << "Nodes=" << trie.size() << endl;
+    return 0;
+}`,
+  },
 ];

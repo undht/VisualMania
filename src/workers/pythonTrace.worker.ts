@@ -36,12 +36,45 @@ interface PyodideInstance {
   };
 }
 
+// Capture trusted messaging channel before locking worker globals against untrusted Python escapes.
+const trustedPostMessage = self.postMessage.bind(self);
+
+function hardenWorkerScope(): void {
+  const blockedGlobals = [
+    'indexedDB',
+    'caches',
+    'BroadcastChannel',
+    'WebSocket',
+    'EventSource',
+    'XMLHttpRequest',
+    'SharedWorker',
+    'Worker',
+    'importScripts',
+    'FileSystemSyncAccessHandle',
+    'showOpenFilePicker',
+    'showSaveFilePicker',
+    'postMessage',
+  ];
+  for (const name of blockedGlobals) {
+    try {
+      Object.defineProperty(self, name, {
+        value: undefined,
+        writable: false,
+        configurable: false,
+      });
+    } catch {
+      // Some browser engines define non-configurable prototype accessors; ignore safely.
+    }
+  }
+}
+
 let pyodidePromise: Promise<PyodideInstance> | null = null;
+let scopeHardened = false;
 
 async function ensurePyodide(): Promise<PyodideInstance> {
   if (pyodidePromise) return pyodidePromise;
 
-  self.postMessage({
+  trustedPostMessage({
     type: 'PYODIDE_STATUS',
     status: 'loading',
   } satisfies PythonWorkerResponse);
@@ -55,7 +88,11 @@ async function ensurePyodide(): Promise<PyodideInstance> {
       indexURL: PYODIDE_CDN_INDEX_URL,
     });
     await instance.runPythonAsync(PYTHON_TRACER_SOURCE);
-    self.postMessage({
+    if (!scopeHardened) {
+      hardenWorkerScope();
+      scopeHardened = true;
+    }
+    trustedPostMessage({
       type: 'PYODIDE_STATUS',
       status: 'ready',
     } satisfies PythonWorkerResponse);
@@ -83,18 +120,30 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
     pyodide.globals.set('_vm_memory', memoryMiB);
     pyodide.globals.set('_vm_arg_directives', JSON.stringify(directives));
 
-    const jsonStr = (await pyodide.runPythonAsync(
-      '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory))'
-    )) as string;
-
-    pyodide.globals.delete('_vm_arg_source');
-    pyodide.globals.delete('_vm_arg_stdin');
-    pyodide.globals.delete('_vm_arg_max_steps');
-    pyodide.globals.delete('_vm_arg_directives');
+    let jsonStr: string;
+    try {
+      jsonStr = (await pyodide.runPythonAsync(
+        '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory))'
+      )) as string;
+    } finally {
+      for (const k of [
+        '_vm_arg_source',
+        '_vm_arg_stdin',
+        '_vm_arg_max_steps',
+        '_vm_memory',
+        '_vm_arg_directives',
+      ]) {
+        try {
+          pyodide.globals.delete(k);
+        } catch {
+          // ignore if absent
+        }
+      }
+    }
 
     const encoded = new TextEncoder().encode(jsonStr);
     const payloadBuffer = encoded.buffer as ArrayBuffer;
-    self.postMessage(
+    trustedPostMessage(
       {
         type: 'TRACE_RESULT',
         requestId,
@@ -104,7 +153,7 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
     );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
-    self.postMessage({
+    trustedPostMessage({
       type: 'PYODIDE_STATUS',
       status: 'error',
       message,
@@ -138,7 +187,7 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
       keyframes: {},
       steps: [],
     };
-    self.postMessage({
+    trustedPostMessage({
       type: 'TRACE_RESULT',
       requestId,
       payload: errorPayload,

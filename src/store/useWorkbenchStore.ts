@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { type StateStorage, createJSONStorage, persist } from 'zustand/middleware';
+import { evaluateWatchExpression } from '../analysis/watchEval';
 import { buildPredictionPrompt } from '../components/PredictOverlay';
 import { CPP_PRESETS } from '../presets/cppPresets';
 import { PYTHON_PRESETS } from '../presets/pythonPresets';
@@ -12,15 +13,38 @@ import type {
 } from '../types/trace';
 import { clearStepCache, resolveStepState } from '../types/traceHelpers';
 import { type TestCaseKind, generateCpTestCase } from '../utils/testCaseGen';
-import { type PyodideStatus, workbenchRunner } from '../workers/traceClient';
+import { type PyodideStatus, createTraceRunner, workbenchRunner } from '../workers/traceClient';
 import { DEFAULT_LIMITS, normalizeLimits, type TraceLimits } from '../engines/limits';
 
 let generation = 0;
+let toastSeq = 0;
+const batchRunner = createTraceRunner();
+
 function invalidate() {
   generation++;
   workbenchRunner.cancel();
   clearStepCache();
-  return { trace: null, sharedStep: undefined, pyodideStatus: 'idle' as const, isRunning: false, isPlaying: false, stepIndex: 0, pendingPredictionStep: null };
+  return {
+    trace: null,
+    isStale: false,
+    sharedStep: undefined,
+    pyodideStatus: 'idle' as const,
+    isRunning: false,
+    isPlaying: false,
+    stepIndex: 0,
+    pendingPredictionStep: null,
+  };
+}
+
+function markStale(hasTrace: boolean) {
+  generation++;
+  workbenchRunner.cancel();
+  return {
+    isStale: hasTrace,
+    isRunning: false,
+    isPlaying: false,
+    pendingPredictionStep: null,
+  };
 }
 
 function createDebouncedLocalStorage(delayMs = 400): StateStorage {
@@ -88,6 +112,21 @@ export interface TestCaseItem {
   id: string;
   name: string;
   stdin: string;
+  expectedOutput?: string;
+}
+
+export interface BatchTestResult {
+  status: 'AC' | 'WA' | 'OK' | 'ERR';
+  actual: string;
+  steps: number;
+  timeMs: number;
+  errorMessage?: string;
+}
+
+export interface ToastNotice {
+  id: number;
+  message: string;
+  kind: 'info' | 'warn' | 'error';
 }
 
 export const DEFAULT_LAYOUT: LayoutPercentages = {
@@ -133,6 +172,8 @@ function workspace(s: WorkbenchState): Workspace {
 export interface WorkbenchState {
   limits: TraceLimits;
   setLimits: (limits: TraceLimits) => void;
+  strictIntOverflow: boolean;
+  setStrictIntOverflow: (enabled: boolean) => void;
   savedCases: Workspace['savedCases'];
   sharedBackup: Workspace | null;
   sharedStep?: number;
@@ -154,6 +195,7 @@ export interface WorkbenchState {
 
   // Transient execution & inspection state
   trace: TracePayload | null;
+  isStale: boolean;
   isRunning: boolean;
   pyodideStatus: PyodideStatus;
   pyodideError: string | null;
@@ -164,6 +206,11 @@ export interface WorkbenchState {
   pinnedVars: string[];
   hiddenVars: string[];
   viewOverrides: Record<string, string>;
+  watchExprs: string[];
+  conditionalBreakpoint: string;
+  batchResults: Record<string, BatchTestResult>;
+  isRunningBatch: boolean;
+  toast: ToastNotice | null;
 
   // Paso 4 didactic & workflow state
   predictMode: boolean;
@@ -191,18 +238,27 @@ export interface WorkbenchState {
   stepBackward: () => void;
   stepOver: () => void;
   jumpToNextBreakpoint: () => void;
+  jumpToNextWrite: (varName: string, direction?: 'next' | 'prev') => boolean;
+  jumpToCondition: (expr?: string) => number | null;
   toggleBreakpoint: (lineNum: number) => void;
   togglePin: (varName: string) => void;
   toggleHide: (varName: string) => void;
   setViewOverride: (varName: string, mode: string) => void;
+  addWatchExpr: (expr: string) => void;
+  removeWatchExpr: (expr: string) => void;
+  setConditionalBreakpoint: (expr: string) => void;
+  showToast: (message: string, kind?: ToastNotice['kind']) => void;
+  clearToast: () => void;
   setLayoutPct: (key: keyof LayoutPercentages, value: number) => void;
   resetLayoutPct: (key: keyof LayoutPercentages) => void;
   toggleMaximize: (panelId: string | null) => void;
 
-  // Paso 4 actions
+  // Paso 4 & batch test actions
   addTestCase: () => void;
   selectTestCase: (id: string) => void;
   deleteTestCase: (id: string) => void;
+  setTestCaseExpected: (id: string, expectedOutput: string) => void;
+  runAllTestCases: () => Promise<void>;
   applyGeneratedTestCase: (kind: TestCaseKind) => void;
   togglePredictMode: () => void;
   clearPendingPrediction: () => void;
@@ -222,11 +278,16 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     (set, get) => ({
       limits: DEFAULT_LIMITS,
       setLimits: limits => set({ limits: normalizeLimits(limits) }),
+      strictIntOverflow: false,
+      setStrictIntOverflow: (strictIntOverflow) => set({ strictIntOverflow }),
       savedCases: {},
       sharedBackup: null,
       closeShared: () => {
         const backup = get().sharedBackup;
-        if (backup) set({ ...backup, ...invalidate(), sharedBackup: null, sharedStep: undefined, versusMode: false });
+        if (backup) {
+          if (backup.language !== 'python') workbenchRunner.releasePython();
+          set({ ...backup, ...invalidate(), sharedBackup: null, sharedStep: undefined, versusMode: false, batchResults: {} });
+        }
       },
       language: 'cpp',
       locale: 'es',
@@ -246,6 +307,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       layout: { ...DEFAULT_LAYOUT },
 
       trace: null,
+      isStale: false,
       isRunning: false,
       pyodideStatus: 'idle',
       pyodideError: null,
@@ -256,6 +318,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       pinnedVars: [],
       hiddenVars: [],
       viewOverrides: {},
+      watchExprs: [],
+      conditionalBreakpoint: '',
+      batchResults: {},
+      isRunningBatch: false,
+      toast: null,
 
       predictMode: false,
       pendingPredictionStep: null,
@@ -263,7 +330,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       versusMode: false,
 
       runTrace: async (targetStepIndex) => {
-        const { language, code, stdin, limits, sharedStep } = get();
+        const { language, code, stdin, limits, strictIntOverflow, sharedStep } = get();
         const id = ++generation;
         targetStepIndex ??= sharedStep;
         set({
@@ -273,9 +340,21 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           pendingPredictionStep: null,
         });
 
-        const payload = await workbenchRunner.run(language, code, stdin, limits, (status, message) => {
-          if (id === generation) set({ pyodideStatus: status, pyodideError: status === 'error' ? message ?? null : null });
-        });
+        const payload = await workbenchRunner.run(
+          language,
+          code,
+          stdin,
+          limits,
+          (status, message) => {
+            if (id === generation) {
+              set({
+                pyodideStatus: status,
+                pyodideError: status === 'error' ? message ?? null : null,
+              });
+            }
+          },
+          { strictIntOverflow }
+        );
         if (id !== generation) return;
 
         const maxIdx = Math.max(0, payload.steps.length - 1);
@@ -287,6 +366,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set({
           sharedStep: undefined,
           trace: payload,
+          isStale: false,
           isRunning: false,
           stepIndex: nextStep,
           isPlaying: false,
@@ -338,7 +418,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       setCode: (code) =>
         set((s) => ({
-          ...invalidate(),
+          ...markStale(Boolean(s.trace)),
+          batchResults: {},
           code,
           drafts: {
             ...s.drafts,
@@ -352,7 +433,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
       setStdin: (stdin) =>
         set((s) => ({
-          ...invalidate(),
+          ...markStale(Boolean(s.trace)),
           stdin,
           testCases: s.testCases.map((tc) =>
             tc.id === s.activeTestCaseId ? { ...tc, stdin } : tc
@@ -371,6 +452,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const { language, selectedPresetId, code, stdin, drafts, testCases, activeTestCaseId } = get();
         if (nextLang === language) return;
 
+        if (nextLang === 'cpp') {
+          workbenchRunner.releasePython();
+        }
         const reset = invalidate();
 
         const updatedDrafts: Record<Language, LanguageDraft> = {
@@ -386,6 +470,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           code: nextDraft.code,
           stdin: nextDraft.stdin,
           ...reset,
+          batchResults: {},
           savedCases: { ...get().savedCases, [language]: { testCases, activeTestCaseId } },
           ...(get().savedCases[nextLang] ?? {
             testCases: [{ id: 'tc_1', name: 'Test 1', stdin: nextDraft.stdin }],
@@ -507,6 +592,66 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         }
       },
 
+      jumpToNextWrite: (varName, direction = 'next') => {
+        const { trace, stepIndex } = get();
+        if (!trace || trace.steps.length === 0) return false;
+        if (direction === 'prev') {
+          for (let i = stepIndex - 1; i >= 0; i--) {
+            if (trace.steps[i].mutations.some((m) => m.variableName === varName)) {
+              set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+              return true;
+            }
+          }
+          return false;
+        }
+        for (let i = stepIndex + 1; i < trace.steps.length; i++) {
+          if (trace.steps[i].mutations.some((m) => m.variableName === varName)) {
+            set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+            return true;
+          }
+        }
+        return false;
+      },
+
+      jumpToCondition: (exprArg) => {
+        const { trace, stepIndex, conditionalBreakpoint } = get();
+        const expr = (exprArg ?? conditionalBreakpoint).trim();
+        if (!trace || !expr) return null;
+        for (let i = stepIndex + 1; i < trace.steps.length; i++) {
+          const resolved = resolveStepState(trace, i);
+          const ev = evaluateWatchExpression(expr, trace, resolved);
+          if (ev.ok && ev.truthy) {
+            set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+            return i;
+          }
+        }
+        return null;
+      },
+
+      addWatchExpr: (expr) =>
+        set((s) => {
+          const clean = expr.trim();
+          if (!clean || s.watchExprs.includes(clean)) return s;
+          return { watchExprs: [...s.watchExprs, clean] };
+        }),
+
+      removeWatchExpr: (expr) =>
+        set((s) => ({
+          watchExprs: s.watchExprs.filter((w) => w !== expr),
+        })),
+
+      setConditionalBreakpoint: (conditionalBreakpoint) => set({ conditionalBreakpoint }),
+
+      showToast: (message, kind = 'info') => {
+        const id = ++toastSeq;
+        set({ toast: { id, message, kind } });
+        setTimeout(() => {
+          if (get().toast?.id === id) set({ toast: null });
+        }, 3600);
+      },
+
+      clearToast: () => set({ toast: null }),
+
       toggleBreakpoint: (lineNum) =>
         set((s) => {
           const exists = s.breakpoints.includes(lineNum);
@@ -612,6 +757,61 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           };
         }),
 
+      setTestCaseExpected: (id, expectedOutput) =>
+        set((s) => ({
+          testCases: s.testCases.map((tc) =>
+            tc.id === id ? { ...tc, expectedOutput } : tc
+          ),
+        })),
+
+      runAllTestCases: async () => {
+        const { language, code, testCases, limits, strictIntOverflow } = get();
+        if (testCases.length === 0) return;
+        set({ isRunningBatch: true, batchResults: {} });
+        const results: Record<string, BatchTestResult> = {};
+        const normalizeOut = (s: string) =>
+          s
+            .replace(/\r\n/g, '\n')
+            .split('\n')
+            .map((l) => l.trimEnd())
+            .join('\n')
+            .trim();
+
+        for (const tc of testCases) {
+          const payload = await batchRunner.run(
+            language,
+            code,
+            tc.stdin,
+            limits,
+            undefined,
+            { strictIntOverflow }
+          );
+          const actual = payload.fullStdout;
+          const hasExpected = Boolean(tc.expectedOutput && tc.expectedOutput.trim().length > 0);
+          let status: BatchTestResult['status'];
+          if (payload.status !== 'ok') {
+            status = 'ERR';
+          } else if (hasExpected) {
+            status =
+              normalizeOut(actual) === normalizeOut(tc.expectedOutput!) ? 'AC' : 'WA';
+          } else {
+            status = 'OK';
+          }
+          results[tc.id] = {
+            status,
+            actual,
+            steps: payload.steps.length,
+            timeMs: payload.metadata.executionTimeMs,
+            errorMessage:
+              payload.runtimeError?.message ??
+              payload.compileErrors?.[0]?.message ??
+              (payload.status !== 'ok' ? payload.status : undefined),
+          };
+          set({ batchResults: { ...results } });
+        }
+        set({ isRunningBatch: false });
+      },
+
       applyGeneratedTestCase: (kind) => {
         const generated = generateCpTestCase(kind);
         get().setStdin(generated);
@@ -692,6 +892,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       partialize: (state) => ({
         ...(state.sharedBackup ?? workspace(state)),
         limits: state.limits,
+        strictIntOverflow: state.strictIntOverflow,
         locale: state.locale,
         theme: state.theme,
         focusMode: state.focusMode,

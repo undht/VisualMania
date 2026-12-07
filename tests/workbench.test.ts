@@ -27,7 +27,8 @@ test('a cancelled request cannot clear its successor', async () => {
   await second;
   assert.equal(store.getState().trace?.status, 'ok');
   store.getState().setStdin('new input');
-  assert.equal(store.getState().trace, null);
+  assert.equal(store.getState().isStale, true);
+  assert.ok(store.getState().trace !== null);
 });
 
 test('shared input stays temporary and does not run implicitly', async () => {
@@ -52,4 +53,19 @@ test('language changes preserve separate test cases', () => {
   store.getState().setLanguage('cpp');
   assert.equal(store.getState().stdin, 'cpp input');
   store.getState().stopTrace();
+});
+
+test('data watchpoints, conditional breakpoints, and watches work on active trace', () => {
+  const payload = executeCppTrace('int main(){ int s = 0; for (int i = 1; i <= 4; i++) s += i; return 0; }');
+  store.setState({ trace: payload, stepIndex: 0, watchExprs: [] });
+  store.getState().addWatchExpr('s + i');
+  assert.deepEqual(store.getState().watchExprs, ['s + i']);
+  const hit = store.getState().jumpToCondition('s == 6');
+  assert.ok(hit !== null && hit > 0);
+  const movedNext = store.getState().jumpToNextWrite('s', 'next');
+  assert.equal(movedNext, true);
+  const movedPrev = store.getState().jumpToNextWrite('s', 'prev');
+  assert.equal(movedPrev, true);
+  store.getState().removeWatchExpr('s + i');
+  assert.deepEqual(store.getState().watchExprs, []);
 });

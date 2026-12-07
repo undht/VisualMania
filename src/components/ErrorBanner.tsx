@@ -28,7 +28,10 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
 
   if (language === 'python' && pyodideStatus === 'error' && pyodideError) {
     return (
-      <div className="h-8 shrink-0 px-3 bg-panel border-b border-accent-danger flex items-center gap-2 text-xs">
+      <div
+        role="alert"
+        className="h-8 shrink-0 px-3 bg-panel border-b border-accent-danger flex items-center gap-2 text-xs"
+      >
         <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" style={{ color: '#F67070' }} />
         <span className="font-mono truncate" style={{ color: '#F67070' }}>
           {t(locale, 'diagnostics.pyodideError', { message: pyodideError })}
@@ -37,9 +40,20 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
     );
   }
 
-  if (!trace) return isRunning ? null : <p className="px-3 py-1 text-xs text-secondary">{t(locale, 'limits.dirty')}</p>;
+  if (!trace) return null;
+
   if (trace.status === 'memory_limit_exceeded' || trace.status === 'timeout') {
-    return <p role="alert" className="px-3 py-2 text-xs text-amber-500">{t(locale, 'limits.' + trace.status)}</p>;
+    return (
+      <div
+        role="alert"
+        className="h-8 shrink-0 px-3 bg-elevated border-b border-subtle flex items-center gap-2 text-xs"
+      >
+        <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" style={{ color: '#EAB308' }} />
+        <span className="truncate" style={{ color: '#EAB308' }}>
+          {t(locale, 'limits.' + trace.status)}
+        </span>
+      </div>
+    );
   }
 
   if (trace.status === 'compile_error' || trace.status === 'runtime_error') {
@@ -55,7 +69,10 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
           });
 
     return (
-      <div className="h-8 shrink-0 px-3 bg-panel border-b border-accent-danger flex items-center justify-between gap-3 text-xs">
+      <div
+        role="alert"
+        className="h-8 shrink-0 px-3 bg-panel border-b border-accent-danger flex items-center justify-between gap-3 text-xs"
+      >
         <div className="flex items-center gap-2 min-w-0">
           <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" style={{ color: '#F67070' }} />
           <span className="font-mono truncate" style={{ color: '#F67070' }}>

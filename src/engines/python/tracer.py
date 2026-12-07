@@ -1,5 +1,6 @@
 """VisualMania Python trace engine. Loaded as text by Vite."""
 import ast
+import builtins
 import collections
 import heapq
 import io
@@ -12,6 +13,20 @@ import traceback
 KEYFRAME_INTERVAL = 32
 MAX_CONTAINER_ITEMS = 128
 MAX_DEPTH = 4
+MAX_RECURSION_LIMIT = 2000
+
+_ALLOWED_MODULES = frozenset({
+    "abc", "array", "base64", "bisect", "calendar", "cmath", "collections",
+    "copy", "dataclasses", "datetime", "decimal", "difflib", "enum",
+    "fractions", "functools", "graphlib", "hashlib", "heapq", "itertools",
+    "json", "math", "numbers", "operator", "pprint", "queue", "random", "re",
+    "statistics", "string", "struct", "textwrap", "time", "types", "typing",
+    "unicodedata", "weakref", "zlib",
+})
+
+_BLOCKED_BUILTINS = frozenset({
+    "open", "compile", "eval", "exec", "breakpoint", "__loader__", "__spec__",
+})
 
 
 class _StepLimitExceeded(BaseException):
@@ -24,6 +39,28 @@ class _MemoryLimit(BaseException):
 
 def _utf16(text):
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _estimate_bytes(value, depth=0):
+    if depth > 6 or value is None or isinstance(value, bool):
+        return 8
+    if isinstance(value, int):
+        return 12
+    if isinstance(value, float):
+        return 16
+    if isinstance(value, str):
+        return 24 + 2 * len(value)
+    if isinstance(value, (list, tuple)):
+        total = 32
+        for item in value:
+            total += _estimate_bytes(item, depth + 1)
+        return total
+    if isinstance(value, dict):
+        total = 48
+        for k, v in value.items():
+            total += 24 + 2 * len(str(k)) + _estimate_bytes(v, depth + 1)
+        return total
+    return 32
 
 
 class _Budget:
@@ -42,7 +79,59 @@ class _Budget:
                 raise _MemoryLimit()
 
     def record(self, value):
-        self.charge(64 + 2 * len(json.dumps(value)))
+        self.charge(64 + _estimate_bytes(value))
+
+
+class _SafeSys:
+    def __init__(self, stdin_obj, stdout_obj):
+        self.stdin = stdin_obj
+        self.stdout = stdout_obj
+        self.stderr = stdout_obj
+        self.maxsize = sys.maxsize
+        self.version_info = sys.version_info
+
+    def getrecursionlimit(self):
+        return sys.getrecursionlimit()
+
+    def setrecursionlimit(self, limit):
+        n = int(limit)
+        if n < 64:
+            raise ValueError("recursion limit too low")
+        sys.setrecursionlimit(min(n, MAX_RECURSION_LIMIT))
+
+    def exit(self, code=0):
+        raise SystemExit(code)
+
+
+class _SafeIo:
+    StringIO = io.StringIO
+    BytesIO = io.BytesIO
+
+
+def _build_safe_builtins(tracking_in, tracking_out):
+    safe_sys = _SafeSys(tracking_in, tracking_out)
+    safe_io = _SafeIo()
+    orig_import = builtins.__import__
+
+    def guarded_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if level != 0:
+            raise ImportError("Relative imports are not allowed in VisualMania sandbox")
+        top = name.split(".", 1)[0]
+        if top == "sys":
+            return safe_sys
+        if top == "io":
+            return safe_io
+        if top not in _ALLOWED_MODULES:
+            raise ImportError(f"Module '{name}' is blocked in VisualMania sandbox")
+        return orig_import(name, globals, locals, fromlist, level)
+
+    safe_dict = {
+        k: v for k, v in vars(builtins).items() if k not in _BLOCKED_BUILTINS
+    }
+    safe_dict["__import__"] = guarded_import
+    safe_dict["exit"] = safe_sys.exit
+    safe_dict["quit"] = safe_sys.exit
+    return safe_dict
 
 
 
@@ -331,7 +420,11 @@ class _PyValuePool:
         if hasattr(val, "__dict__"):
             fields = {}
             field_keys = []
-            for k, v in itertools.islice(vars(val).items(), MAX_CONTAINER_ITEMS):
+            try:
+                items = list(itertools.islice(vars(val).items(), MAX_CONTAINER_ITEMS))
+            except Exception:
+                items = []
+            for k, v in items:
                 if str(k).startswith("_") or callable(v):
                     continue
                 f_vid = self.serialize(v, str(k), depth + 1, next_seen)
@@ -343,7 +436,11 @@ class _PyValuePool:
                 {"kind": "struct", "typeName": tname, "fields": fields},
             )
 
-        return self.alloc_primitive(repr(val)[:48], type(val).__name__, role)
+        try:
+            rep = repr(val)[:48]
+        except Exception:
+            rep = f"<{type(val).__name__}>"
+        return self.alloc_primitive(rep, type(val).__name__, role)
 
     def format_short(self, vid: int, depth: int = 0) -> str:
         if vid is None or vid < 0 or vid >= len(self.pool):
@@ -670,14 +767,17 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         heapq_obj_ids.add(id(heap))
         return orig_heapreplace(heap, item)
 
-    user_globals = {"__name__": "__main__"}
+    safe_builtins = _build_safe_builtins(tracking_in, tracking_out)
+    user_globals = {"__name__": "__main__", "__builtins__": safe_builtins}
     active_frames = []
     frame_meta_by_py_id = {}
     pending_line_by_py_id = {}
     call_graph_nodes = {}
+    parent_has_children = set()
     steps = []
     keyframes = {}
     seen_var_vids = {}
+    _IMMUTABLE_TYPES = (int, float, bool, str, type(None))
 
     state_ref = {
         "prev_globals": {},
@@ -709,15 +809,31 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                         seen_var_vids[k] = vid
 
         c_stack = []
-        for entry in active_frames:
+        top_idx = len(active_frames) - 1
+        for f_idx, entry in enumerate(active_frames):
             py_frame = entry["pyFrame"]
             arg_names = entry["argNames"]
+            is_top = f_idx == top_idx
+            prim_cache = entry.get("_primCache")
+            if prim_cache is None:
+                prim_cache = {}
+                entry["_primCache"] = prim_cache
             args_vids = {}
             locals_vids = {}
             for k, v in py_frame.f_locals.items():
                 if not _should_keep_var(k, v):
                     continue
-                vid = pool.serialize(v, k)
+                if not is_top and isinstance(v, _IMMUTABLE_TYPES):
+                    cached_entry = prim_cache.get(k)
+                    if cached_entry is not None and cached_entry[0] is type(v) and cached_entry[1] == v:
+                        vid = cached_entry[2]
+                    else:
+                        vid = pool.serialize(v, k)
+                        prim_cache[k] = (type(v), v, vid)
+                else:
+                    vid = pool.serialize(v, k)
+                    if isinstance(v, _IMMUTABLE_TYPES):
+                        prim_cache[k] = (type(v), v, vid)
                 if k in arg_names:
                     args_vids[k] = vid
                 else:
@@ -967,6 +1083,9 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
 
             call_site_line = frame.f_back.f_lineno if (frame.f_back and frame.f_back.f_code.co_filename == "<visualmania>") else None
 
+            if parent_frame_id is not None:
+                parent_has_children.add(parent_frame_id)
+
             call_graph_nodes[frame_id] = {
                 "frameId": frame_id,
                 "parentFrameId": parent_frame_id,
@@ -1019,8 +1138,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 if cg is not None:
                     cg["returnedAtStep"] = len(steps)
                     cg["returnValueSummary"] = "void" if arg is None else ret_short
-                    has_children = any(n.get("parentFrameId") == meta["frameId"] for n in call_graph_nodes.values())
-                    if not has_children:
+                    if meta["frameId"] not in parent_has_children:
                         cg["outcome"] = "memo_hit" if ret_line in memo_return_lines else "base_case"
 
                 if arg is None:
@@ -1038,6 +1156,8 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         return trace_fn
 
     runtime_error = None
+    orig_recursion_limit = sys.getrecursionlimit()
+    orig_modules = set(sys.modules.keys())
     try:
         budget.charge(2 * (_utf16(source_code) + _utf16(stdin_text)))
         sys.stdin = tracking_in
@@ -1055,6 +1175,21 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         keyframes.pop(str(len(steps)), None)
     except _StepLimitExceeded:
         state_ref["truncated"] = True
+    except SystemExit as exc:
+        code_val = exc.code
+        if code_val not in (None, 0):
+            err_line = 1
+            tb_entries = traceback.extract_tb(exc.__traceback__)
+            for entry in reversed(tb_entries):
+                if entry.filename == "<visualmania>":
+                    err_line = entry.lineno or 1
+                    break
+            runtime_error = {
+                "stepIndex": len(steps),
+                "line": err_line,
+                "signal": "SystemExit",
+                "message": f"SystemExit: {code_val}",
+            }
     except Exception as exc:
         err_line = 1
         tb_entries = traceback.extract_tb(exc.__traceback__)
@@ -1077,10 +1212,17 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         heapq.heapify = orig_heapify
         heapq.heappushpop = orig_heappushpop
         heapq.heapreplace = orig_heapreplace
+        try:
+            sys.setrecursionlimit(orig_recursion_limit)
+        except Exception:
+            pass
+        for mod_name in list(sys.modules.keys()):
+            if mod_name not in orig_modules:
+                sys.modules.pop(mod_name, None)
 
     detected_views = []
     used_targets = set()
-    aux_keys = ("dist", "visited", "lazy", "rank", "size", "mst", "indeg", "rows", "cols")
+    aux_keys = ("dist", "visited", "vis", "lazy", "rank", "size", "mst", "indeg", "rows", "cols", "left", "right", "next", "end", "is_end")
     for d in directives:
         tvar = d.get("targetVar")
         if not tvar:
@@ -1103,7 +1245,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 used_targets.add(ov)
 
     has_hero_directive = any(
-        d.get("type") in ("graph", "dp_table", "segment_tree", "ufds") for d in directives
+        d.get("type") in ("graph", "dp_table", "segment_tree", "ufds", "grid_maze", "tree_list", "trie") for d in directives
     )
     if not has_hero_directive:
         recursive_fns = set()

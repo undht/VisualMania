@@ -1,7 +1,19 @@
 /*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+
+/assets/cppTrace.worker-*.js
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'none'; worker-src 'none'
+
+/assets/gifExport.worker-*.js
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'none'; worker-src 'none'
 
 /assets/pythonTrace.worker-*.js
-  Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; connect-src https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; worker-src 'none'
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; connect-src https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; worker-src 'none'
+
+/sw.js
+  Cache-Control: no-cache
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' https://cdn.jsdelivr.net/pyodide/v0.27.5/full/

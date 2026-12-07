@@ -1,9 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { resolveStepState } from '../types/traceHelpers';
 import type { TestCaseKind } from '../utils/testCaseGen';
-import { ShuffleIcon, TerminalIcon } from './Icons';
+import { PlayIcon, ShuffleIcon, TerminalIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
 
 interface StdinPanelProps {
@@ -19,19 +19,47 @@ export const StdinPanel = React.memo(function StdinPanel({
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const testCases = useWorkbenchStore((s) => s.testCases);
   const activeTestCaseId = useWorkbenchStore((s) => s.activeTestCaseId);
+  const batchResults = useWorkbenchStore((s) => s.batchResults);
+  const isRunningBatch = useWorkbenchStore((s) => s.isRunningBatch);
 
   const setStdin = useWorkbenchStore((s) => s.setStdin);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
   const addTestCase = useWorkbenchStore((s) => s.addTestCase);
   const selectTestCase = useWorkbenchStore((s) => s.selectTestCase);
   const deleteTestCase = useWorkbenchStore((s) => s.deleteTestCase);
+  const setTestCaseExpected = useWorkbenchStore((s) => s.setTestCaseExpected);
+  const runAllTestCases = useWorkbenchStore((s) => s.runAllTestCases);
   const applyGeneratedTestCase = useWorkbenchStore((s) => s.applyGeneratedTestCase);
 
   const [editing, setEditing] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
+  const genWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!genOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (genWrapRef.current && !genWrapRef.current.contains(e.target as Node)) {
+        setGenOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setGenOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [genOpen]);
 
   const resolved = resolveStepState(trace, stepIndex);
   const consumed = resolved?.step.io.stdinCharsConsumed ?? 0;
+  const activeCase = testCases.find((tc) => tc.id === activeTestCaseId) ?? testCases[0];
+  const activeResult = activeCase ? batchResults[activeCase.id] : undefined;
 
   const handleGenerate = (kind: TestCaseKind) => {
     setGenOpen(false);
@@ -39,7 +67,10 @@ export const StdinPanel = React.memo(function StdinPanel({
   };
 
   return (
-    <div className="relative h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
+    <div
+      ref={genWrapRef}
+      className="relative h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden"
+    >
       <PanelHeader
         icon={<TerminalIcon className="w-3.5 h-3.5" />}
         title={t(locale, 'panel.stdin')}
@@ -103,6 +134,17 @@ export const StdinPanel = React.memo(function StdinPanel({
       <div className="h-7 shrink-0 bg-elevated/60 border-b border-subtle px-2 flex items-center gap-1 overflow-x-auto select-none">
         {testCases.map((tc) => {
           const isActive = tc.id === activeTestCaseId;
+          const res = batchResults[tc.id];
+          const badgeColor =
+            res?.status === 'AC'
+              ? '#22C55E'
+              : res?.status === 'WA'
+              ? '#F67070'
+              : res?.status === 'ERR'
+              ? '#EAB308'
+              : res?.status === 'OK'
+              ? '#3B82F6'
+              : undefined;
           return (
             <div
               key={tc.id}
@@ -115,9 +157,14 @@ export const StdinPanel = React.memo(function StdinPanel({
               <button
                 type="button"
                 onClick={() => selectTestCase(tc.id)}
-                className="leading-none"
+                className="leading-none inline-flex items-center gap-1"
               >
-                {tc.name}
+                <span>{tc.name}</span>
+                {res && (
+                  <span className="text-[9px] font-bold" style={{ color: badgeColor }}>
+                    {res.status}
+                  </span>
+                )}
               </button>
               {testCases.length > 1 && (
                 <button
@@ -140,27 +187,78 @@ export const StdinPanel = React.memo(function StdinPanel({
         >
           +
         </button>
+
+        <button
+          type="button"
+          disabled={isRunningBatch}
+          onClick={() => void runAllTestCases()}
+          title={t(locale, 'panel.runAllTests')}
+          className="ml-auto h-5 px-1.5 rounded text-[10px] font-medium text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 inline-flex items-center gap-1 shrink-0 transition-colors duration-100"
+        >
+          <PlayIcon className="w-2.5 h-2.5 fill-current" />
+          <span>{isRunningBatch ? t(locale, 'panel.runningTests') : t(locale, 'panel.runAllTests')}</span>
+        </button>
       </div>
 
-      <div className="flex-1 min-h-0 p-2 overflow-y-auto">
+      <div className="flex-1 min-h-0 p-2 overflow-y-auto flex flex-col gap-1.5">
         {editing ? (
-          <textarea
-            value={stdin}
-            onChange={(e) => setStdin(e.target.value)}
-            spellCheck={false}
-            className="w-full h-full min-h-[60px] bg-canvas border border-subtle focus:border-accent-primary rounded p-1.5 font-mono text-xs text-primary outline-none resize-none"
-          />
-        ) : (
-          <pre className="font-mono text-xs whitespace-pre-wrap break-all leading-relaxed m-0">
-            {stdin.length === 0 ? (
-              <span className="text-muted italic">{t(locale, 'panel.noStdin')}</span>
-            ) : (
-              <>
-                <span className="text-muted line-through">{stdin.slice(0, consumed)}</span>
-                <span className="text-primary font-medium">{stdin.slice(consumed)}</span>
-              </>
+          <>
+            <textarea
+              value={stdin}
+              onChange={(e) => setStdin(e.target.value)}
+              spellCheck={false}
+              className="flex-1 min-h-[48px] w-full bg-canvas border border-subtle focus:border-accent-primary rounded p-1.5 font-mono text-xs text-primary outline-none resize-none"
+            />
+            {activeCase && (
+              <div className="shrink-0 flex flex-col gap-0.5">
+                <span className="text-[10px] font-medium text-secondary">
+                  {t(locale, 'panel.expectedOutput')}
+                </span>
+                <textarea
+                  rows={2}
+                  value={activeCase.expectedOutput ?? ''}
+                  onChange={(e) => setTestCaseExpected(activeCase.id, e.target.value)}
+                  placeholder={t(locale, 'panel.expectedPlaceholder')}
+                  spellCheck={false}
+                  className="w-full bg-canvas border border-subtle focus:border-accent-primary rounded p-1.5 font-mono text-[11px] text-primary outline-none resize-none"
+                />
+              </div>
             )}
-          </pre>
+          </>
+        ) : (
+          <>
+            <pre className="font-mono text-xs whitespace-pre-wrap break-all leading-relaxed m-0">
+              {stdin.length === 0 ? (
+                <span className="text-muted italic">{t(locale, 'panel.noStdin')}</span>
+              ) : (
+                <>
+                  <span className="text-muted line-through">{stdin.slice(0, consumed)}</span>
+                  <span className="text-primary font-medium">{stdin.slice(consumed)}</span>
+                </>
+              )}
+            </pre>
+            {activeResult?.status === 'WA' && (
+              <div className="mt-1 p-1.5 rounded border border-accent-danger/50 bg-elevated text-[11px] font-mono flex flex-col gap-1">
+                <span className="font-sans text-[10px] font-semibold" style={{ color: '#F67070' }}>
+                  {t(locale, 'panel.diffTitle')}
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <div className="text-[9px] text-muted">{t(locale, 'panel.expectedOutput')}</div>
+                    <pre className="m-0 whitespace-pre-wrap text-primary">
+                      {activeCase?.expectedOutput?.trim() || '—'}
+                    </pre>
+                  </div>
+                  <div>
+                    <div className="text-[9px] text-muted">{t(locale, 'panel.stdout')}</div>
+                    <pre className="m-0 whitespace-pre-wrap" style={{ color: '#F67070' }}>
+                      {activeResult.actual.trim() || '—'}
+                    </pre>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

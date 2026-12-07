@@ -1,6 +1,8 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CodeEditorPanel } from './components/CodeEditorPanel';
 import { ErrorBanner } from './components/ErrorBanner';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { XIcon } from './components/Icons';
 import { NarrationBar } from './components/NarrationBar';
 import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
 import { ResizeDivider } from './components/ResizeDivider';
@@ -83,6 +85,8 @@ export default function App() {
   const restoreSharedState = useWorkbenchStore((s) => s.restoreSharedState);
   const shared = useWorkbenchStore(s => !!s.sharedBackup);
   const closeShared = useWorkbenchStore(s => s.closeShared);
+  const toast = useWorkbenchStore((s) => s.toast);
+  const clearToast = useWorkbenchStore((s) => s.clearToast);
   const [notice, setNotice] = useState('');
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
   useEffect(() => {
@@ -240,26 +244,55 @@ export default function App() {
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
       <TopBar />
-      {notice && <p role="alert" className="px-3 py-2 text-sm text-amber-500">{t(locale, 'limits.' + notice)}</p>}
-      {shared && <div role="status" className="flex items-center gap-4 px-3 py-2 text-xs bg-elevated">
-        <span className="flex-1">{t(locale, 'limits.shared')}</span>
-        <button className="underline font-semibold" onClick={() => {
-          history.replaceState(null, '', location.pathname + location.search);
-          closeShared();
-        }}>{t(locale, 'limits.back')}</button>
-      </div>}
+      {notice && (
+        <div
+          role="alert"
+          className="h-8 shrink-0 px-3 bg-elevated border-b border-subtle flex items-center justify-between gap-2 text-xs"
+          style={{ color: '#EAB308' }}
+        >
+          <span className="truncate">{t(locale, 'limits.' + notice)}</span>
+          <button
+            type="button"
+            onClick={() => setNotice('')}
+            aria-label={t(locale, 'limits.dismiss')}
+            className="h-5 w-5 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover shrink-0"
+          >
+            <XIcon className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+      {shared && (
+        <div
+          role="status"
+          className="flex items-center gap-4 px-3 py-1.5 text-xs bg-elevated border-b border-subtle"
+        >
+          <span className="flex-1 text-secondary">{t(locale, 'limits.shared')}</span>
+          <button
+            type="button"
+            className="underline font-semibold text-primary shrink-0"
+            onClick={() => {
+              history.replaceState(null, '', location.pathname + location.search);
+              closeShared();
+            }}
+          >
+            {t(locale, 'limits.back')}
+          </button>
+        </div>
+      )}
       <ErrorBanner />
 
       {versusMode ? (
-        <Suspense
-          fallback={
-            <div className="flex-1 flex items-center justify-center text-xs text-muted">
-              {t(locale, 'viz.loading')}
-            </div>
-          }
-        >
-          <VersusWorkbench />
-        </Suspense>
+        <ErrorBoundary compact resetKey="versus">
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-muted">
+                {t(locale, 'viz.loading')}
+              </div>
+            }
+          >
+            <VersusWorkbench />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
         <>
           {maximizedPanel ? (
@@ -368,6 +401,31 @@ export default function App() {
 
           <TimelineBar />
         </>
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-14 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
+          style={{
+            borderColor:
+              toast.kind === 'error'
+                ? '#F67070'
+                : toast.kind === 'warn'
+                ? '#EAB308'
+                : 'var(--border-active)',
+          }}
+        >
+          <span className="flex-1">{toast.message}</span>
+          <button
+            type="button"
+            onClick={clearToast}
+            aria-label={t(locale, 'limits.dismiss')}
+            className="text-secondary hover:text-primary"
+          >
+            <XIcon className="w-3 h-3" />
+          </button>
+        </div>
       )}
     </div>
   );

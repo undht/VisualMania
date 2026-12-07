@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useMemo, useRef } from 'react';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ResizeDivider } from '../components/ResizeDivider';
 import { VariableInspector } from '../components/VariableInspector';
 import { t } from '../i18n';
@@ -17,6 +18,9 @@ const BitmaskVisualizer = lazy(() => import('./BitmaskVisualizer'));
 const InteractiveJudgeVisualizer = lazy(() => import('./InteractiveJudgeVisualizer'));
 const MathSieveVisualizer = lazy(() => import('./MathSieveVisualizer'));
 const StateConsoleVisualizer = lazy(() => import('./StateConsoleVisualizer'));
+const GridVisualizer = lazy(() => import('./GridVisualizer'));
+const TreeListVisualizer = lazy(() => import('./TreeListVisualizer'));
+const TrieVisualizer = lazy(() => import('./TrieVisualizer'));
 
 const HERO_VIEW_TYPES = new Set([
   'recursion_tree',
@@ -27,6 +31,9 @@ const HERO_VIEW_TYPES = new Set([
   'bitmask',
   'interactive',
   'math_sieve',
+  'grid_maze',
+  'tree_list',
+  'trie',
 ]);
 
 function VisualizerFallback({ label }: { label: string }) {
@@ -148,13 +155,45 @@ export function renderViewByDescriptor(
         isMaximized={isMaximized}
       />
     );
+  } else if (view.type === 'grid_maze') {
+    node = (
+      <GridVisualizer
+        key={view.id}
+        viewId={view.id}
+        varName={targetVar}
+        options={view.options}
+        isMaximized={isMaximized}
+      />
+    );
+  } else if (view.type === 'tree_list') {
+    node = (
+      <TreeListVisualizer
+        key={view.id}
+        viewId={view.id}
+        varName={targetVar}
+        options={view.options}
+        isMaximized={isMaximized}
+      />
+    );
+  } else if (view.type === 'trie') {
+    node = (
+      <TrieVisualizer
+        key={view.id}
+        viewId={view.id}
+        varName={targetVar}
+        options={view.options}
+        isMaximized={isMaximized}
+      />
+    );
   }
 
   if (!node) return null;
   return (
-    <Suspense key={view.id} fallback={<VisualizerFallback label={loadingLabel} />}>
-      {node}
-    </Suspense>
+    <ErrorBoundary key={view.id} compact resetKey={view.id}>
+      <Suspense fallback={<VisualizerFallback label={loadingLabel} />}>
+        {node}
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

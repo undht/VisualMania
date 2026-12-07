@@ -280,7 +280,7 @@ export default React.memo(function ArrayPointersVisualizer({
   const headerMeta = isStringTarget
     ? `len=${totalCount}`
     : arrayVal?.originalLength && arrayVal.originalLength > totalCount
-    ? `${totalCount}/${arrayVal.originalLength} · ${locale === 'es' ? 'vista parcial' : 'partial view'}`
+    ? `${totalCount}/${arrayVal.originalLength} · ${t(locale, 'viz.partialView')}`
     : `size=${totalCount} cap=${arrayVal?.capacity ?? totalCount}`;
 
   return (
@@ -326,13 +326,32 @@ export default React.memo(function ArrayPointersVisualizer({
           </div>
         }
       />
-      {isWindowed && <div className="flex items-center gap-2 px-3 py-1 text-xs">
-        <span className="font-mono">[{winStart}…{winEnd - 1}]</span>
-        <input type="range" className="flex-1" min={0} max={totalCount - MAX_RENDERED_ELEMENTS}
-          aria-label={locale === 'es' ? 'Primer índice visible' : 'First visible index'}
-          value={winStart} onChange={e => setManualStart(Number(e.target.value))} />
-        <button onClick={() => setManualStart(null)} aria-pressed={manualStart === null}>Auto</button>
-      </div>}
+      {isWindowed && (
+        <div className="flex items-center gap-2 px-3 py-1 text-xs border-b border-subtle bg-elevated/40">
+          <span className="font-mono text-[11px] text-secondary">[{winStart}…{winEnd - 1}]</span>
+          <input
+            type="range"
+            className="flex-1 h-1 cursor-pointer"
+            min={0}
+            max={totalCount - MAX_RENDERED_ELEMENTS}
+            aria-label={t(locale, 'viz.firstVisibleIdx')}
+            value={winStart}
+            onChange={(e) => setManualStart(Number(e.target.value))}
+          />
+          <button
+            type="button"
+            onClick={() => setManualStart(null)}
+            aria-pressed={manualStart === null}
+            className={`px-1.5 py-0.5 rounded text-[11px] font-medium ${
+              manualStart === null
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
+            }`}
+          >
+            Auto
+          </button>
+        </div>
+      )}
       <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-auto flex items-center">
         {totalCount === 0 ? (
           <div className="w-full text-center text-xs text-muted">{t(locale, 'viz.emptyVector')}</div>

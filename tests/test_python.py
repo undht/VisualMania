@@ -35,3 +35,22 @@ class TraceTests(unittest.TestCase):
     def test_list_preview(self):
         t = run("a=list(range(128))\na.append(128)\nprint(len(a))")
         self.assertTrue(any(v.get("originalLength") == 129 for v in t["valuePool"]))
+
+    def test_sandbox_blocks_dangerous_imports_and_builtins(self):
+        for snippet in ("import js", "import os", "open('x')", "eval('1+1')"):
+            t = run(snippet)
+            self.assertEqual(t["status"], "runtime_error", snippet)
+
+    def test_safe_sys_and_system_exit(self):
+        t = run("import sys\nsys.setrecursionlimit(1500)\nprint(1)\nsys.exit(0)\nprint(2)")
+        self.assertEqual(t["status"], "ok")
+        self.assertEqual(t["fullStdout"], "1\n")
+        t_err = run("import sys\nsys.exit(2)")
+        self.assertEqual(t_err["status"], "runtime_error")
+        t_trace = run("import sys\nsys.settrace(None)")
+        self.assertEqual(t_trace["status"], "runtime_error")
+
+    def test_throwing_repr_does_not_break_tracing(self):
+        t = run("class Bad:\n    def __repr__(self):\n        raise RuntimeError('boom')\nb = Bad()\nprint('ok')")
+        self.assertEqual(t["status"], "ok")
+        self.assertEqual(t["fullStdout"], "ok\n")

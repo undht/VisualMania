@@ -11,6 +11,11 @@ import type {
 } from '../types/trace';
 import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
 
+const MAX_HEAP_NODES = 63;
+const MAX_LINEAR_ITEMS = 128;
+const MAX_ASSOC_ITEMS = 128;
+const MAX_BITSET_BITS = 256;
+
 const HeapTreeView = React.memo(function HeapTreeView({
   val,
   valuePool,
@@ -20,10 +25,12 @@ const HeapTreeView = React.memo(function HeapTreeView({
   valuePool: readonly TraceValue[];
   emptyLabel: string;
 }) {
-  const nodes = val.heapNodeVids;
-  if (nodes.length === 0) {
+  const allNodes = val.heapNodeVids;
+  if (allNodes.length === 0) {
     return <div className="text-xs text-muted py-4 text-center">{emptyLabel}</div>;
   }
+  const nodes = allNodes.slice(0, MAX_HEAP_NODES);
+  const hiddenCount = allNodes.length - nodes.length;
 
   const depth = Math.floor(Math.log2(nodes.length)) + 1;
   const svgW = Math.max(280, Math.pow(2, depth - 1) * 70);
@@ -40,7 +47,13 @@ const HeapTreeView = React.memo(function HeapTreeView({
   });
 
   return (
-    <svg width={svgW} height={svgH} className="mx-auto block select-none">
+    <div>
+      {hiddenCount > 0 && (
+        <div className="text-[11px] font-mono text-muted text-center pb-1">
+          {nodes.length}/{allNodes.length} (+{hiddenCount})
+        </div>
+      )}
+      <svg width={svgW} height={svgH} className="mx-auto block select-none">
       {nodes.map((_, idx) => {
         if (idx === 0) return null;
         const p = Math.floor((idx - 1) / 2);
@@ -76,7 +89,8 @@ const HeapTreeView = React.memo(function HeapTreeView({
           </text>
         </g>
       ))}
-    </svg>
+      </svg>
+    </div>
   );
 });
 
@@ -89,10 +103,15 @@ const LinearContainerView = React.memo(function LinearContainerView({
   valuePool: readonly TraceValue[];
   emptyLabel: string;
 }) {
-  const elems = val.elementVids;
-  if (elems.length === 0) {
+  const allElems = val.elementVids;
+  if (allElems.length === 0) {
     return <div className="text-xs text-muted py-4 text-center">{emptyLabel}</div>;
   }
+  const hiddenCount = Math.max(0, allElems.length - MAX_LINEAR_ITEMS);
+  const elems =
+    val.container === 'stack'
+      ? allElems.slice(-MAX_LINEAR_ITEMS)
+      : allElems.slice(0, MAX_LINEAR_ITEMS);
 
   if (val.container === 'stack') {
     return (
@@ -140,6 +159,9 @@ const LinearContainerView = React.memo(function LinearContainerView({
           {formatTraceValueShort(valuePool, vid)}
         </div>
       ))}
+      {hiddenCount > 0 && (
+        <span className="text-[10px] font-mono text-muted shrink-0">+{hiddenCount}</span>
+      )}
       <span className="text-[10px] font-mono text-muted shrink-0">← BACK</span>
     </div>
   );
@@ -157,10 +179,12 @@ const AssociativeContainerView = React.memo(function AssociativeContainerView({
   if (val.entries.length === 0) {
     return <div className="text-xs text-muted py-4 text-center">{emptyLabel}</div>;
   }
+  const visibleEntries = val.entries.slice(0, MAX_ASSOC_ITEMS);
+  const hiddenCount = val.entries.length - visibleEntries.length;
 
   return (
     <div className="flex flex-wrap gap-1.5 py-1">
-      {val.entries.map((entry, idx) => (
+      {visibleEntries.map((entry, idx) => (
         <div
           key={idx}
           className="rounded border border-subtle bg-panel overflow-hidden flex items-center font-mono text-xs tabular-nums"
@@ -178,16 +202,26 @@ const AssociativeContainerView = React.memo(function AssociativeContainerView({
           )}
         </div>
       ))}
+      {hiddenCount > 0 && (
+        <span className="px-2 py-1 text-[11px] font-mono text-muted">+{hiddenCount}</span>
+      )}
     </div>
   );
 });
 
 const BitsetView = React.memo(function BitsetView({ val }: { val: BitsetValue }) {
-  const chars = val.bits.split('');
+  const truncatedBits = val.bits.slice(-MAX_BITSET_BITS);
+  const chars = truncatedBits.split('');
+  const hiddenBits = val.bits.length - truncatedBits.length;
   return (
     <div className="flex flex-wrap gap-1 py-1">
+      {hiddenBits > 0 && (
+        <span className="w-full text-[10px] font-mono text-muted">
+          LSB {truncatedBits.length}/{val.width} bits
+        </span>
+      )}
       {chars.map((bit, idx) => {
-        const bitIdx = val.width - 1 - idx;
+        const bitIdx = chars.length - 1 - idx;
         const isOne = bit === '1';
         return (
           <div key={bitIdx} className="flex flex-col items-center gap-0.5">

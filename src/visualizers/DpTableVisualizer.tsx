@@ -3,7 +3,7 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TracePayload, TraceValue } from '../types/trace';
-import { readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
 
 const CELL_W = 50;
@@ -14,8 +14,7 @@ const COL_LABEL_H = 22;
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
-  const v = pool[vid];
-  return v?.kind === 'primitive' && typeof v.value === 'number' ? v.value : null;
+  return parseTraceNumber(pool[vid]);
 }
 
 function cellCenter(r: number, c: number): { x: number; y: number } {
@@ -68,11 +67,17 @@ function computeDpFrame(
   const val = vid !== undefined ? pool[vid] : undefined;
   if (!val || val.kind !== 'array') return empty;
 
+  const MAX_DP_DIM = 64;
   const matrix: number[][] = [];
-  for (const rVid of readArrayElements(val)) {
+  const allRows = readArrayElements(val);
+  for (const rVid of allRows.slice(0, MAX_DP_DIM)) {
     const row = pool[rVid];
     if (row?.kind === 'array') {
-      matrix.push(readArrayElements(row).map((cVid) => getNum(pool, cVid) ?? 0));
+      matrix.push(
+        readArrayElements(row)
+          .slice(0, MAX_DP_DIM)
+          .map((cVid) => getNum(pool, cVid) ?? 0)
+      );
     }
   }
   const numRows = matrix.length;

@@ -98,7 +98,7 @@ export class CppParser {
     if (this.typeAliases.has(baseName)) {
       const aliased = this.typeAliases.get(baseName)!;
       let isRef = false;
-      if (this.peek().value === '&') {
+      if (this.peek().value === '&' || this.peek().value === '&&') {
         this.pos++;
         isRef = true;
       }
@@ -132,7 +132,7 @@ export class CppParser {
     }
 
     let isRef = false;
-    if (this.peek().value === '&') {
+    if (this.peek().value === '&' || this.peek().value === '&&') {
       this.pos++;
       isRef = true;
     }
@@ -370,6 +370,31 @@ export class CppParser {
     const tok = this.peek();
 
     if (tok.value === '{') return this.parseBlock();
+
+    if (tok.value === 'using') {
+      this.consume('using');
+      if (this.peek().value === 'namespace') {
+        while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+      } else {
+        const aliasName = String(this.consume().value);
+        if (this.match('=')) {
+          const targetType = this.parseType();
+          this.typeAliases.set(aliasName, targetType);
+        }
+        while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+      }
+      this.match(';');
+      return { kind: 'EmptyStmt', line: tok.line };
+    }
+
+    if (tok.value === 'typedef') {
+      this.consume('typedef');
+      const targetType = this.parseType();
+      const aliasName = String(this.consume().value);
+      this.typeAliases.set(aliasName, targetType);
+      this.match(';');
+      return { kind: 'EmptyStmt', line: tok.line };
+    }
 
     // Fast I/O no-ops: ios_base::sync_with_stdio(0); / ios::sync_with_stdio(false); / cin.tie(0);
     if ((tok.value === 'ios_base' || tok.value === 'ios') && this.peek(1).value === '::') {
@@ -708,6 +733,21 @@ export class CppParser {
 
   private parseUnary(): ExprNode {
     const tok = this.peek();
+    if (tok.value === '(' && this.isTypeStart(1)) {
+      const saved = this.pos;
+      try {
+        this.pos++;
+        const targetType = this.parseType();
+        if (this.peek().value === ')') {
+          this.pos++;
+          const operand = this.parseUnary();
+          return { kind: 'TypeCtorExpr', typeSpec: targetType, args: [operand], initList: null, line: tok.line };
+        }
+      } catch {
+        // fall through to normal parenthesized expression
+      }
+      this.pos = saved;
+    }
     if (
       tok.type === 'OP' &&
       ['!', '-', '+', '~', '*', '++', '--'].includes(String(tok.value))
@@ -810,7 +850,10 @@ export class CppParser {
         }
         this.consume(')');
       }
-      if (this.peek().value === '-' && this.peek(1).value === '>') {
+      if (this.peek().value === '->') {
+        this.pos++;
+        this.parseType();
+      } else if (this.peek().value === '-' && this.peek(1).value === '>') {
         this.pos += 2;
         this.parseType();
       }

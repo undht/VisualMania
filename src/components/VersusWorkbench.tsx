@@ -1,10 +1,24 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { buildOpsProfile, getOpsAtStep } from '../analysis/opsProfiler';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { TracePayload } from '../types/trace';
-import { getStdoutAtStep, resolveStepState } from '../types/traceHelpers';
-import { createTraceRunner } from '../workers/traceClient';
-import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, RotateCcwIcon } from './Icons';
+import type { CallGraphNode, TracePayload } from '../types/trace';
+import {
+  formatTraceValueShort,
+  getStdoutAtStep,
+  parseTraceNumber,
+  readArrayElements,
+  resolveStepState,
+} from '../types/traceHelpers';
+import { type PyodideStatus, createTraceRunner } from '../workers/traceClient';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  StopIcon,
+  TerminalIcon,
+} from './Icons';
 import { PanelHeader } from './PanelHeader';
 
 interface VersusPreset {
@@ -138,12 +152,193 @@ print(best)`,
   },
 ];
 
+const MiniTraceVisual = React.memo(function MiniTraceVisual({
+  trace,
+  stepIndex,
+}: {
+  trace: TracePayload | null;
+  stepIndex: number;
+}) {
+  const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
+
+  const recNodes = useMemo(() => {
+    if (!trace) return null;
+    const all = Object.values(trace.callGraphNodes).filter((n) => n.functionName !== 'main');
+    const hasRec = all.some(
+      (n) => n.parentFrameId && trace.callGraphNodes[n.parentFrameId]?.functionName === n.functionName
+    );
+    if (!hasRec) return null;
+    const visible = all.filter((n) => n.createdAtStep <= stepIndex).slice(0, 64);
+    const byId = new Map<string, CallGraphNode>(visible.map((n) => [n.frameId, n]));
+    const children = new Map<string, string[]>();
+    const roots: string[] = [];
+    for (const n of visible) {
+      if (n.parentFrameId && byId.has(n.parentFrameId)) {
+        const list = children.get(n.parentFrameId) ?? [];
+        list.push(n.frameId);
+        children.set(n.parentFrameId, list);
+      } else {
+        roots.push(n.frameId);
+      }
+    }
+    const coords = new Map<string, { x: number; y: number }>();
+    let leaf = 0;
+    const place = (id: string, depth: number): number => {
+      const kids = children.get(id) ?? [];
+      let x: number;
+      if (kids.length === 0) {
+        x = leaf * 72 + 44;
+        leaf++;
+      } else {
+        const xs = kids.map((k) => place(k, depth + 1));
+        x = (xs[0] + xs[xs.length - 1]) / 2;
+      }
+      coords.set(id, { x, y: depth * 54 + 28 });
+      return x;
+    };
+    roots.forEach((r) => place(r, 0));
+    let w = 360;
+    let h = 160;
+    for (const p of coords.values()) {
+      w = Math.max(w, p.x + 50);
+      h = Math.max(h, p.y + 34);
+    }
+    return { visible, coords, w, h, totalNodes: all.length };
+  }, [trace, stepIndex]);
+
+  if (!trace || !resolved) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-xs text-muted bg-stage">
+        —
+      </div>
+    );
+  }
+
+  if (recNodes && recNodes.visible.length > 0) {
+    const activeFrameId = resolved.callStack[resolved.callStack.length - 1]?.frameId;
+    return (
+      <div className="flex-1 min-h-0 bg-stage overflow-auto flex items-center justify-center p-2">
+        <svg viewBox={`0 0 ${recNodes.w} ${recNodes.h}`} className="w-full h-full max-h-full select-none">
+          {recNodes.visible.map((nd) => {
+            if (!nd.parentFrameId) return null;
+            const from = recNodes.coords.get(nd.parentFrameId);
+            const to = recNodes.coords.get(nd.frameId);
+            if (!from || !to) return null;
+            return (
+              <line
+                key={`e_${nd.frameId}`}
+                x1={from.x}
+                y1={from.y}
+                x2={to.x}
+                y2={to.y}
+                stroke="var(--border-active)"
+                strokeWidth="1.2"
+              />
+            );
+          })}
+          {recNodes.visible.map((nd) => {
+            const p = recNodes.coords.get(nd.frameId);
+            if (!p) return null;
+            const isAct = nd.frameId === activeFrameId;
+            const isRet = nd.returnedAtStep !== null && nd.returnedAtStep <= stepIndex;
+            const stroke = isAct
+              ? '#3B82F6'
+              : isRet && nd.outcome === 'memo_hit'
+              ? '#EAB308'
+              : isRet && nd.outcome === 'base_case'
+              ? '#22C55E'
+              : 'var(--border-subtle)';
+            const fill = isAct
+              ? 'rgba(59,130,246,0.16)'
+              : isRet && nd.outcome === 'memo_hit'
+              ? 'rgba(234,179,8,0.14)'
+              : isRet && nd.outcome === 'base_case'
+              ? 'rgba(34,197,94,0.12)'
+              : 'var(--bg-panel)';
+            return (
+              <g key={nd.frameId} transform={`translate(${p.x}, ${p.y})`}>
+                <rect x={-30} y={-14} width={60} height={28} rx={4} fill={fill} stroke={stroke} strokeWidth={isAct ? 1.8 : 1.2} />
+                <text textAnchor="middle" dy="3.5" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fontWeight="600" fill="var(--text-primary)">
+                  {nd.functionName}({nd.argsSummary.replace(/^[a-zA-Z_]\w*=/, '')})
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+    );
+  }
+
+  // Fallback mini visualizer: primary array + pointer indices (l, r, i, mid) + scalar summary
+  const arrEntry = Object.entries(resolved.activeVarVids).find(
+    ([, vid]) => trace.valuePool[vid]?.kind === 'array'
+  );
+  const lPtr = parseTraceNumber(trace.valuePool[resolved.activeVarVids['l']]);
+  const rPtr = parseTraceNumber(trace.valuePool[resolved.activeVarVids['r']]);
+  const scalars = Object.entries(resolved.activeVarVids)
+    .filter(([, vid]) => trace.valuePool[vid]?.kind === 'primitive')
+    .slice(0, 8);
+
+  return (
+    <div className="flex-1 min-h-0 bg-stage p-3 overflow-auto flex flex-col justify-center gap-3">
+      {arrEntry && (() => {
+        const [name, vid] = arrEntry;
+        const arrVal = trace.valuePool[vid];
+        if (!arrVal || arrVal.kind !== 'array') return null;
+        const elems = readArrayElements(arrVal).slice(0, 24);
+        return (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-mono text-secondary">{name}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {elems.map((eVid, idx) => {
+                const inWin = lPtr !== null && rPtr !== null && idx >= lPtr && idx <= rPtr;
+                const isL = lPtr === idx;
+                const isR = rPtr === idx;
+                return (
+                  <div key={idx} className="flex flex-col items-center gap-0.5">
+                    <span className="text-[9px] font-mono text-muted">[{idx}]</span>
+                    <div
+                      className="min-w-8 h-8 px-1.5 rounded border font-mono text-xs font-semibold flex items-center justify-center"
+                      style={{
+                        backgroundColor: inWin ? 'rgba(59,130,246,0.14)' : 'var(--bg-panel)',
+                        borderColor: isL || isR ? '#3B82F6' : 'var(--border-subtle)',
+                      }}
+                    >
+                      {formatTraceValueShort(trace.valuePool, eVid)}
+                    </div>
+                    <span className="text-[9px] font-mono h-3" style={{ color: '#3B82F6' }}>
+                      {isL && isR ? 'L,R' : isL ? 'L' : isR ? 'R' : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+      <div className="flex flex-wrap gap-1.5">
+        {scalars.map(([k, vid]) => (
+          <span
+            key={k}
+            className="px-2 py-0.5 rounded bg-panel border border-subtle font-mono text-[11px] text-primary"
+          >
+            <span className="text-secondary">{k}=</span>
+            {formatTraceValueShort(trace.valuePool, vid)}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+});
+
 const MiniSidePane = React.memo(function MiniSidePane({
   label,
   code,
   onChangeCode,
   trace,
   stepIndex,
+  maxOpsTotal,
+  viewTab,
   locale,
 }: {
   label: string;
@@ -151,6 +346,8 @@ const MiniSidePane = React.memo(function MiniSidePane({
   onChangeCode: (c: string) => void;
   trace: TracePayload | null;
   stepIndex: number;
+  maxOpsTotal: number;
+  viewTab: 'code' | 'visual';
   locale: 'es' | 'en';
 }) {
   const maxStep = Math.max(0, (trace?.steps.length ?? 1) - 1);
@@ -159,6 +356,10 @@ const MiniSidePane = React.memo(function MiniSidePane({
     () => resolveStepState(trace, clampedStep),
     [trace, clampedStep]
   );
+  const opsProfile = useMemo(() => buildOpsProfile(trace), [trace]);
+  const opsNow = getOpsAtStep(opsProfile, clampedStep);
+  const opsPct = maxOpsTotal > 0 ? Math.min(100, Math.round((opsNow.totalOps / maxOpsTotal) * 100)) : 0;
+
   const stdoutText = getStdoutAtStep(trace, clampedStep);
   const step = resolved?.step ?? null;
   const callCount = trace ? Object.keys(trace.callGraphNodes).length : 0;
@@ -172,15 +373,19 @@ const MiniSidePane = React.memo(function MiniSidePane({
             ? `${trace.steps.length} ${t(locale, 'versus.stepsWord')} · ${callCount} ${t(
                 locale,
                 'versus.callsWord'
-              )}`
+              )} · ${opsNow.totalOps} ${t(locale, 'versus.opsWord')}`
             : undefined
         }
       />
-      {trace && trace.status !== 'ok' && <p role="alert" className="px-2 text-xs text-amber-500">
-        {trace.status === 'memory_limit_exceeded' || trace.status === 'timeout' ? t(locale, 'limits.' + trace.status)
-          : trace.status === 'step_limit_exceeded' ? t(locale, 'diagnostics.truncated', { max: trace.steps.length })
-          : trace.runtimeError?.message ?? trace.compileErrors?.[0]?.message ?? trace.status}
-      </p>}
+      {trace && trace.status !== 'ok' && (
+        <p role="alert" className="px-2.5 py-1 text-xs m-0" style={{ color: '#EAB308' }}>
+          {trace.status === 'memory_limit_exceeded' || trace.status === 'timeout'
+            ? t(locale, 'limits.' + trace.status)
+            : trace.status === 'step_limit_exceeded'
+            ? t(locale, 'diagnostics.truncated', { max: trace.steps.length })
+            : trace.runtimeError?.message ?? trace.compileErrors?.[0]?.message ?? trace.status}
+        </p>
+      )}
       <div className="h-7 shrink-0 bg-elevated border-b border-subtle px-2.5 flex items-center justify-between gap-2 text-xs">
         <span className="font-mono text-[11px] text-accent-primary tabular-nums">
           {step ? `L${step.line}` : '—'}
@@ -193,12 +398,27 @@ const MiniSidePane = React.memo(function MiniSidePane({
         </span>
       </div>
 
-      <textarea
-        value={code}
-        onChange={(e) => onChangeCode(e.target.value)}
-        spellCheck={false}
-        className="flex-1 min-h-0 w-full p-2.5 bg-panel text-primary font-mono text-xs leading-5 outline-none resize-none"
-      />
+      {/* Live cumulative ops bar */}
+      <div className="h-1.5 shrink-0 bg-stage w-full overflow-hidden">
+        <div
+          className="h-full transition-all duration-100"
+          style={{
+            width: `${opsPct}%`,
+            backgroundColor: opsPct > 70 ? '#F67070' : '#3B82F6',
+          }}
+        />
+      </div>
+
+      {viewTab === 'visual' ? (
+        <MiniTraceVisual trace={trace} stepIndex={clampedStep} />
+      ) : (
+        <textarea
+          value={code}
+          onChange={(e) => onChangeCode(e.target.value)}
+          spellCheck={false}
+          className="flex-1 min-h-0 w-full p-2.5 bg-panel text-primary font-mono text-xs leading-5 outline-none resize-none"
+        />
+      )}
 
       <div className="h-14 shrink-0 border-t border-subtle bg-elevated px-2.5 py-1 overflow-y-auto">
         <div className="text-[11px] font-medium text-secondary">
@@ -222,6 +442,8 @@ export default React.memo(function VersusWorkbench() {
 
   const [presetId, setPresetId] = useState(VERSUS_PRESETS[0].id);
   const [sharedStdin, setSharedStdin] = useState(VERSUS_PRESETS[0].stdin);
+  const [stdinOpen, setStdinOpen] = useState(false);
+  const [viewTab, setViewTab] = useState<'code' | 'visual'>('visual');
   const [codeA, setCodeA] = useState(
     language === 'python' ? VERSUS_PRESETS[0].pyA : VERSUS_PRESETS[0].cppA
   );
@@ -233,24 +455,76 @@ export default React.memo(function VersusWorkbench() {
   const [traceB, setTraceB] = useState<TracePayload | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [running, setRunning] = useState(false);
+  const [pyStatus, setPyStatus] = useState<PyodideStatus>('idle');
+  const [pyError, setPyError] = useState<string | null>(null);
 
-  const runner = useMemo(createTraceRunner, []);
-  const generation = React.useRef(0);
+  const runnerA = useMemo(createTraceRunner, []);
+  const runnerB = useMemo(createTraceRunner, []);
+  const generation = useRef(0);
+  const stdinWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!stdinOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (stdinWrapRef.current && !stdinWrapRef.current.contains(e.target as Node)) {
+        setStdinOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setStdinOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [stdinOpen]);
+
+  useEffect(() => {
+    return () => {
+      runnerA.dispose();
+      runnerB.dispose();
+    };
+  }, [runnerA, runnerB]);
+
   const invalidateResults = () => {
     generation.current++;
-    runner.cancel();
+    runnerA.cancel();
+    runnerB.cancel();
     setRunning(false);
     setTraceA(null);
     setTraceB(null);
     setStepIndex(0);
   };
+
   const runBoth = async (cA = codeA, cB = codeB, inp = sharedStdin) => {
     const id = ++generation.current;
-    const { limits } = useWorkbenchStore.getState();
+    const { limits, strictIntOverflow } = useWorkbenchStore.getState();
     setRunning(true);
-    const resA = await runner.run(language, cA, inp, limits);
-    if (id !== generation.current) return;
-    const resB = await runner.run(language, cB, inp, limits);
+    setPyError(null);
+    const onStatus = (st: PyodideStatus, msg?: string) => {
+      if (id !== generation.current) return;
+      setPyStatus(st);
+      if (st === 'error') setPyError(msg ?? 'Python error');
+    };
+
+    let resA: TracePayload;
+    let resB: TracePayload;
+    if (language === 'cpp') {
+      [resA, resB] = await Promise.all([
+        runnerA.run('cpp', cA, inp, limits, undefined, { strictIntOverflow }),
+        runnerB.run('cpp', cB, inp, limits, undefined, { strictIntOverflow }),
+      ]);
+    } else {
+      // Reuse the single warm sandboxed Python worker so Pyodide only loads once
+      resA = await runnerA.run('python', cA, inp, limits, onStatus);
+      if (id !== generation.current) return;
+      resB = await runnerA.run('python', cB, inp, limits, onStatus);
+    }
     if (id !== generation.current) return;
     setTraceA(resA);
     setTraceB(resB);
@@ -266,21 +540,33 @@ export default React.memo(function VersusWorkbench() {
     setCodeB(nextB);
     setSharedStdin(p.stdin);
     void runBoth(nextA, nextB, p.stdin);
-    return () => { generation.current++; runner.cancel(); };
-  }, [presetId, language, runner]);
+    return () => {
+      generation.current++;
+      runnerA.cancel();
+      runnerB.cancel();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetId, language]);
 
   const maxSteps = Math.max(traceA?.steps.length ?? 0, traceB?.steps.length ?? 0);
   const stepsA = traceA?.steps.length ?? 0;
   const stepsB = traceB?.steps.length ?? 0;
-  const ratio =
-    stepsA > 0 && stepsB > 0 ? (stepsA / stepsB).toFixed(1) : null;
+  const ratio = stepsA > 0 && stepsB > 0 ? (stepsA / stepsB).toFixed(1) : null;
+
+  const maxOpsTotal = useMemo(() => {
+    const pA = buildOpsProfile(traceA);
+    const pB = buildOpsProfile(traceB);
+    const aMax = pA.totalOps.length > 0 ? pA.totalOps[pA.totalOps.length - 1] : 0;
+    const bMax = pB.totalOps.length > 0 ? pB.totalOps[pB.totalOps.length - 1] : 0;
+    return Math.max(1, aMax, bMax);
+  }, [traceA, traceB]);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-canvas overflow-hidden">
       {/* Versus Toolbar */}
-      <div className="h-10 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-3">
+      <div className="h-10 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[13px] font-semibold text-primary">
+          <span className="text-[13px] font-semibold text-primary whitespace-nowrap">
             {t(locale, 'versus.title')}
           </span>
           <select
@@ -295,15 +581,58 @@ export default React.memo(function VersusWorkbench() {
             ))}
           </select>
 
-          <label className="hidden md:flex items-center gap-1.5 text-[11px] font-mono text-secondary">
-            <span>stdin:</span>
-            <input
-              type="text"
-              value={sharedStdin.replace(/\n/g, ' | ')}
-              onChange={(e) => { invalidateResults(); setSharedStdin(e.target.value.replace(/\s*\|\s*/g, '\n')); }}
-              className="h-6 w-44 px-1.5 bg-panel border border-subtle rounded font-mono text-[11px] text-primary outline-none"
-            />
-          </label>
+          <div className="flex items-center bg-stage rounded-md p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewTab('visual')}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded ${
+                viewTab === 'visual' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'
+              }`}
+            >
+              {t(locale, 'versus.compareViz')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewTab('code')}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded ${
+                viewTab === 'code' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'
+              }`}
+            >
+              {t(locale, 'versus.compareCode')}
+            </button>
+          </div>
+
+          <div ref={stdinWrapRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setStdinOpen((o) => !o)}
+              className={`h-6 px-2 rounded text-[11px] font-mono inline-flex items-center gap-1 ${
+                stdinOpen
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
+            >
+              <TerminalIcon className="w-3 h-3" />
+              <span>stdin ({sharedStdin.length})</span>
+            </button>
+            {stdinOpen && (
+              <div className="absolute left-0 top-8 z-40 w-64 bg-elevated border border-active rounded-md p-2 flex flex-col gap-1.5">
+                <span className="text-[11px] font-medium text-secondary">
+                  {t(locale, 'panel.stdin')}
+                </span>
+                <textarea
+                  rows={4}
+                  value={sharedStdin}
+                  onChange={(e) => {
+                    invalidateResults();
+                    setSharedStdin(e.target.value);
+                  }}
+                  spellCheck={false}
+                  className="w-full bg-panel border border-subtle focus:border-active rounded p-1.5 font-mono text-xs text-primary outline-none resize-none"
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -316,14 +645,31 @@ export default React.memo(function VersusWorkbench() {
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={() => { if (running) { generation.current++; runner.cancel(); setRunning(false); } else void runBoth(); }}
-            className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md text-xs font-semibold text-white bg-accent-run disabled:opacity-40 hover:opacity-90"
-          >
-            <PlayIcon className="w-3 h-3 fill-current" />
-            <span>{t(locale, running ? 'topbar.stop' : 'versus.runBoth')}</span>
-          </button>
+          {running ? (
+            <button
+              type="button"
+              onClick={() => {
+                generation.current++;
+                runnerA.cancel();
+                runnerB.cancel();
+                setRunning(false);
+              }}
+              className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md text-xs font-semibold text-white hover:opacity-90"
+              style={{ backgroundColor: '#DC2626' }}
+            >
+              <StopIcon className="w-3 h-3 fill-current" />
+              <span>{t(locale, 'topbar.stop')}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void runBoth()}
+              className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md text-xs font-semibold text-white bg-accent-run hover:opacity-90"
+            >
+              <PlayIcon className="w-3 h-3 fill-current" />
+              <span>{t(locale, 'versus.runBoth')}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -335,22 +681,48 @@ export default React.memo(function VersusWorkbench() {
         </div>
       </div>
 
+      {language === 'python' && running && pyStatus === 'loading' && (
+        <div className="h-7 shrink-0 px-3 bg-elevated border-b border-subtle flex items-center gap-2 text-xs text-primary">
+          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#3B82F6' }} />
+          <span>{t(locale, 'diagnostics.pyodideLoading')}</span>
+        </div>
+      )}
+      {language === 'python' && pyStatus === 'error' && pyError && (
+        <div
+          role="alert"
+          className="h-7 shrink-0 px-3 bg-panel border-b border-accent-danger flex items-center gap-2 text-xs font-mono"
+          style={{ color: '#F67070' }}
+        >
+          {t(locale, 'diagnostics.pyodideError', { message: pyError })}
+        </div>
+      )}
+
       {/* Side-by-side Solutions */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row divide-y lg:divide-y-0 lg:divide-x divide-subtle overflow-hidden">
         <MiniSidePane
           label={t(locale, 'versus.solutionA')}
           code={codeA}
-          onChangeCode={value => { invalidateResults(); setCodeA(value); }}
+          onChangeCode={(value) => {
+            invalidateResults();
+            setCodeA(value);
+          }}
           trace={traceA}
           stepIndex={stepIndex}
+          maxOpsTotal={maxOpsTotal}
+          viewTab={viewTab}
           locale={locale}
         />
         <MiniSidePane
           label={t(locale, 'versus.solutionB')}
           code={codeB}
-          onChangeCode={value => { invalidateResults(); setCodeB(value); }}
+          onChangeCode={(value) => {
+            invalidateResults();
+            setCodeB(value);
+          }}
           trace={traceB}
           stepIndex={stepIndex}
+          maxOpsTotal={maxOpsTotal}
+          viewTab={viewTab}
           locale={locale}
         />
       </div>

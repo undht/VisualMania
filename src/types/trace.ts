@@ -183,7 +183,10 @@ export type ViewType =
   | 'ufds'
   | 'bitmask'
   | 'interactive'
-  | 'math_sieve';
+  | 'math_sieve'
+  | 'grid_maze'
+  | 'tree_list'
+  | 'trie';
 
 export interface InteractiveExchange {
   stepIndex: number;

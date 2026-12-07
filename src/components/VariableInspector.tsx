@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { evaluateWatchExpression } from '../analysis/watchEval';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { MutationRecord, TraceValue } from '../types/trace';
@@ -6,12 +7,15 @@ import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
 import {
   BarChartIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   EyeIcon,
   EyeOffIcon,
   FilterIcon,
   PinIcon,
+  PlusIcon,
   VariablesIcon,
+  XIcon,
 } from './Icons';
 import { PanelHeader } from './PanelHeader';
 
@@ -35,6 +39,7 @@ interface VariableRowProps {
   onTogglePin: (name: string) => void;
   onToggleHide: (name: string) => void;
   onToggleBars: (name: string, nextMode: string) => void;
+  onJumpWrite: (name: string, dir: 'prev' | 'next') => void;
 }
 
 const VariableRow = React.memo(function VariableRow({
@@ -49,12 +54,13 @@ const VariableRow = React.memo(function VariableRow({
   onTogglePin,
   onToggleHide,
   onToggleBars,
+  onJumpWrite,
 }: VariableRowProps) {
   const typeLabel = val.typeName;
 
   return (
     <div
-      className="h-7 px-2.5 border-b border-subtle flex items-center justify-between gap-2 text-xs transition-colors duration-100"
+      className="group h-7 px-2.5 border-b border-subtle flex items-center justify-between gap-2 text-xs transition-colors duration-100"
       style={
         mutation
           ? { backgroundColor: 'rgba(246, 112, 112, 0.08)' }
@@ -71,22 +77,41 @@ const VariableRow = React.memo(function VariableRow({
         <span className="text-[10px] font-mono text-muted truncate">{typeLabel}</span>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         {mutation?.oldSummary && (
           <>
-            <span className="text-[11px] font-mono text-muted line-through tabular-nums hidden sm:inline max-w-[80px] truncate">
+            <span className="text-[11px] font-mono text-muted line-through tabular-nums hidden sm:inline max-w-[70px] truncate">
               {mutation.oldSummary}
             </span>
             <span className="text-[10px] text-muted hidden sm:inline">→</span>
           </>
         )}
         <code
-          className="font-mono text-[11px] font-medium tabular-nums max-w-[140px] truncate"
+          className="font-mono text-[11px] font-medium tabular-nums max-w-[130px] truncate"
           style={{ color: mutation ? '#F67070' : 'var(--text-primary)' }}
           title={formattedValue}
         >
           {formattedValue}
         </code>
+
+        <span className="hidden group-hover:inline-flex items-center">
+          <button
+            type="button"
+            onClick={() => onJumpWrite(name, 'prev')}
+            title={t(locale, 'inspector.jumpPrevWrite')}
+            className="p-0.5 text-muted hover:text-primary"
+          >
+            <ChevronLeftIcon className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onJumpWrite(name, 'next')}
+            title={t(locale, 'inspector.jumpNextWrite')}
+            className="p-0.5 text-muted hover:text-primary"
+          >
+            <ChevronRightIcon className="w-3 h-3" />
+          </button>
+        </span>
 
         {val.kind === 'array' && (
           <button
@@ -150,15 +175,22 @@ export const VariableInspector = React.memo(function VariableInspector({
   const pinnedVars = useWorkbenchStore((s) => s.pinnedVars);
   const hiddenVars = useWorkbenchStore((s) => s.hiddenVars);
   const viewOverrides = useWorkbenchStore((s) => s.viewOverrides);
+  const watchExprs = useWorkbenchStore((s) => s.watchExprs);
 
   const toggleFocusMode = useWorkbenchStore((s) => s.toggleFocusMode);
   const togglePin = useWorkbenchStore((s) => s.togglePin);
   const toggleHide = useWorkbenchStore((s) => s.toggleHide);
   const setViewOverride = useWorkbenchStore((s) => s.setViewOverride);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+  const addWatchExpr = useWorkbenchStore((s) => s.addWatchExpr);
+  const removeWatchExpr = useWorkbenchStore((s) => s.removeWatchExpr);
+  const jumpToNextWrite = useWorkbenchStore((s) => s.jumpToNextWrite);
+  const showToast = useWorkbenchStore((s) => s.showToast);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [expandedLimits, setExpandedLimits] = useState<Record<string, boolean>>({});
+  const [watchInput, setWatchInput] = useState('');
+  const [watchOpen, setWatchOpen] = useState(false);
 
   const toggleGroup = (id: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -167,6 +199,22 @@ export const VariableInspector = React.memo(function VariableInspector({
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const pinnedSet = useMemo(() => new Set(pinnedVars), [pinnedVars]);
   const hiddenSet = useMemo(() => new Set(hiddenVars), [hiddenVars]);
+
+  const watchResults = useMemo(
+    () =>
+      watchExprs.map((expr) => ({
+        expr,
+        res: evaluateWatchExpression(expr, trace, resolved),
+      })),
+    [watchExprs, trace, resolved]
+  );
+
+  const handleJumpWrite = (name: string, dir: 'prev' | 'next') => {
+    const moved = jumpToNextWrite(name, dir);
+    if (!moved) {
+      showToast(t(locale, 'inspector.noMoreWrites', { name }), 'info');
+    }
+  };
 
   const grouped = useMemo(() => {
     if (!resolved || !trace) {
@@ -254,6 +302,7 @@ export const VariableInspector = React.memo(function VariableInspector({
                 onTogglePin={togglePin}
                 onToggleHide={toggleHide}
                 onToggleBars={setViewOverride}
+                onJumpWrite={handleJumpWrite}
               />
             ))}
             {remainingCount > 0 && (
@@ -282,21 +331,89 @@ export const VariableInspector = React.memo(function VariableInspector({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('inspector')}
         rightSlot={
-          <button
-            type="button"
-            onClick={toggleFocusMode}
-            title={t(locale, 'topbar.focusModeTip')}
-            className={`h-6 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors duration-100 ${
-              focusMode
-                ? 'bg-control text-primary'
-                : 'text-secondary hover:text-primary hover:bg-hover'
-            }`}
-          >
-            <FilterIcon className="w-3 h-3" />
-            <span>{t(locale, 'topbar.focusMode')}</span>
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setWatchOpen((o) => !o)}
+              title={t(locale, 'inspector.watches')}
+              className={`h-6 w-6 flex items-center justify-center rounded transition-colors duration-100 ${
+                watchOpen || watchExprs.length > 0
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
+            >
+              <PlusIcon className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleFocusMode}
+              title={t(locale, 'topbar.focusModeTip')}
+              className={`h-6 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors duration-100 ${
+                focusMode
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
+            >
+              <FilterIcon className="w-3 h-3" />
+              <span>{t(locale, 'topbar.focusMode')}</span>
+            </button>
+          </div>
         }
       />
+
+      {(watchOpen || watchExprs.length > 0) && (
+        <div className="border-b border-subtle bg-elevated/40">
+          {watchOpen && (
+            <form
+              className="flex items-center gap-1 px-2 py-1.5 border-b border-subtle"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (watchInput.trim()) {
+                  addWatchExpr(watchInput);
+                  setWatchInput('');
+                }
+              }}
+            >
+              <input
+                type="text"
+                value={watchInput}
+                onChange={(e) => setWatchInput(e.target.value)}
+                placeholder={t(locale, 'inspector.addWatchPlaceholder')}
+                className="flex-1 min-w-0 h-6 px-2 bg-panel border border-subtle focus:border-active rounded font-mono text-[11px] text-primary outline-none"
+              />
+              <button
+                type="submit"
+                className="h-6 px-2 rounded bg-control text-primary text-[11px] font-medium hover:bg-hover shrink-0"
+              >
+                +
+              </button>
+            </form>
+          )}
+          {watchResults.map(({ expr, res }) => (
+            <div
+              key={expr}
+              className="h-6 px-2.5 flex items-center justify-between gap-2 text-[11px] font-mono border-b border-subtle last:border-b-0"
+            >
+              <span className="text-secondary truncate" title={expr}>
+                {expr}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className={res.ok ? 'text-primary font-semibold' : 'text-muted'}>
+                  {res.display}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => removeWatchExpr(expr)}
+                  className="text-muted hover:text-accent-danger"
+                  aria-label="Remove watch"
+                >
+                  <XIcon className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto">
         {grouped.total === 0 ? (

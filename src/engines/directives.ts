@@ -19,6 +19,15 @@ const TYPE_MAP: Record<string, ViewType> = {
   sieve: 'math_sieve',
   math: 'math_sieve',
   constructive: 'math_sieve',
+  grid: 'grid_maze',
+  maze: 'grid_maze',
+  grid_maze: 'grid_maze',
+  tree: 'tree_list',
+  btree: 'tree_list',
+  list: 'tree_list',
+  linked_list: 'tree_list',
+  tree_list: 'tree_list',
+  trie: 'trie',
 };
 
 export function parseVizDirectives(sourceCode: string): VizDirective[] {
@@ -87,6 +96,10 @@ export function parseVizDirectives(sourceCode: string): VizDirective[] {
       options.mode = 'fenwick';
     } else if (rawKind === 'sieve' || rawKind === 'math' || rawKind === 'constructive') {
       options.mode = rawKind;
+    } else if (rawKind === 'list' || rawKind === 'linked_list') {
+      options.mode = 'list';
+    } else if (rawKind === 'tree' || rawKind === 'btree') {
+      options.mode = 'tree';
     }
 
     directives.push({

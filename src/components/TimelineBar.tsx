@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import {
@@ -9,6 +9,7 @@ import {
   PlayIcon,
   RotateCcwIcon,
   SkipForwardIcon,
+  ZapIcon,
 } from './Icons';
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
@@ -19,6 +20,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
   const isPlaying = useWorkbenchStore((s) => s.isPlaying);
   const playSpeed = useWorkbenchStore((s) => s.playSpeed);
   const hasBreakpoints = useWorkbenchStore((s) => s.breakpoints.length > 0);
+  const conditionalBreakpoint = useWorkbenchStore((s) => s.conditionalBreakpoint);
 
   const setStepIndex = useWorkbenchStore((s) => s.setStepIndex);
   const stepBackward = useWorkbenchStore((s) => s.stepBackward);
@@ -26,7 +28,13 @@ export const TimelineBar = React.memo(function TimelineBar() {
   const togglePlay = useWorkbenchStore((s) => s.togglePlay);
   const stepOver = useWorkbenchStore((s) => s.stepOver);
   const jumpToNextBreakpoint = useWorkbenchStore((s) => s.jumpToNextBreakpoint);
+  const jumpToCondition = useWorkbenchStore((s) => s.jumpToCondition);
+  const setConditionalBreakpoint = useWorkbenchStore((s) => s.setConditionalBreakpoint);
   const setPlaySpeed = useWorkbenchStore((s) => s.setPlaySpeed);
+  const showToast = useWorkbenchStore((s) => s.showToast);
+
+  const [condOpen, setCondOpen] = useState(false);
+  const condWrapRef = useRef<HTMLDivElement | null>(null);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
@@ -40,6 +48,27 @@ export const TimelineBar = React.memo(function TimelineBar() {
 
   const totalSteps = trace?.steps.length ?? 0;
   const maxIndex = Math.max(0, totalSteps - 1);
+
+  useEffect(() => {
+    if (!condOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (condWrapRef.current && !condWrapRef.current.contains(e.target as Node)) {
+        setCondOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCondOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [condOpen]);
 
   // Imperatively drive playhead transform, step counter & button states with ZERO React re-renders
   useEffect(() => {
@@ -86,7 +115,6 @@ export const TimelineBar = React.memo(function TimelineBar() {
     if (!trace || trace.steps.length <= 1) return [];
     const maxIdx = trace.steps.length - 1;
     const ticks: Array<{ idx: number; pct: number; color: string }> = [];
-    // Cap rendered ticks to prevent DOM bloat on huge traces
     const stride = trace.steps.length > 400 ? Math.ceil(trace.steps.length / 200) : 1;
     for (let i = 0; i < trace.steps.length; i += stride) {
       const m = trace.steps[i].milestone;
@@ -137,6 +165,17 @@ export const TimelineBar = React.memo(function TimelineBar() {
 
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+  };
+
+  const handleRunCondition = (e: React.FormEvent) => {
+    e.preventDefault();
+    const hit = jumpToCondition(conditionalBreakpoint);
+    if (hit !== null) {
+      showToast(t(locale, 'timeline.condBpHit', { step: hit + 1 }), 'info');
+      setCondOpen(false);
+    } else {
+      showToast(t(locale, 'timeline.condBpMiss'), 'warn');
+    }
   };
 
   return (
@@ -210,6 +249,46 @@ export const TimelineBar = React.memo(function TimelineBar() {
           <FastForwardIcon className="w-3.5 h-3.5" />
           <span className="hidden md:inline">{t(locale, 'timeline.breakpoint')}</span>
         </button>
+
+        <div ref={condWrapRef} className="relative">
+          <button
+            type="button"
+            disabled={totalSteps === 0}
+            onClick={() => setCondOpen((o) => !o)}
+            title={t(locale, 'timeline.condBpPlaceholder')}
+            className={`h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium disabled:opacity-35 transition-colors duration-100 ${
+              condOpen || conditionalBreakpoint
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
+            }`}
+          >
+            <ZapIcon className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">{t(locale, 'timeline.condBreakpoint')}</span>
+          </button>
+
+          {condOpen && (
+            <form
+              onSubmit={handleRunCondition}
+              className="absolute left-0 bottom-9 z-40 w-72 bg-elevated border border-active rounded-md p-2 flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={conditionalBreakpoint}
+                onChange={(e) => setConditionalBreakpoint(e.target.value)}
+                placeholder={t(locale, 'timeline.condBpPlaceholder')}
+                className="flex-1 min-w-0 h-7 px-2 bg-panel border border-subtle focus:border-active rounded font-mono text-[11px] text-primary outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!conditionalBreakpoint.trim()}
+                className="h-7 px-2.5 rounded bg-accent-run text-white text-[11px] font-semibold disabled:opacity-40"
+              >
+                →
+              </button>
+            </form>
+          )}
+        </div>
       </div>
 
       {/* Center: Step counter + Scrubber track with GPU-composited transform fill & playhead */}
@@ -224,7 +303,6 @@ export const TimelineBar = React.memo(function TimelineBar() {
           className="relative flex-1 h-6 flex items-center cursor-pointer group"
         >
           <div className="w-full h-[3px] bg-subtle rounded-full relative overflow-visible">
-            {/* Milestone ticks */}
             {milestoneTicks.map((tick) => (
               <span
                 key={tick.idx}
@@ -232,13 +310,11 @@ export const TimelineBar = React.memo(function TimelineBar() {
                 className="absolute -top-[3px] w-px h-[9px] opacity-60 pointer-events-none"
               />
             ))}
-            {/* Active fill (compositor transform scaleX) */}
             <div
               ref={fillRef}
               className="w-full h-full bg-primary/70 rounded-full origin-left pointer-events-none"
               style={{ transform: 'scaleX(0)' }}
             />
-            {/* Playhead thumb wrapper (compositor transform translateX) */}
             <div
               ref={thumbWrapRef}
               className="absolute inset-0 pointer-events-none"

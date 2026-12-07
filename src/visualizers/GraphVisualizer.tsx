@@ -4,7 +4,7 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
-import { readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 
 interface ParsedEdge {
   id: string;
@@ -21,9 +21,7 @@ interface NodePos {
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
-  const v = pool[vid];
-  if (v?.kind === 'primitive' && typeof v.value === 'number') return v.value;
-  return null;
+  return parseTraceNumber(pool[vid]);
 }
 
 function getNumArray(
@@ -357,9 +355,10 @@ export default React.memo(function GraphVisualizer({
           if (parsedEdges.length > 5000) return;
           const item = pool[itemVid];
           if (!item) return;
-          if (item.kind === 'primitive' && typeof item.value === 'number') {
-            nodesSet.add(item.value);
-            parsedEdges.push({ id: `a_${u}_${j}`, u, v: item.value, w: null, edgeIndex: parsedEdges.length });
+          const numItem = getNum(pool, itemVid);
+          if (numItem !== null) {
+            nodesSet.add(numItem);
+            parsedEdges.push({ id: `a_${u}_${j}`, u, v: numItem, w: null, edgeIndex: parsedEdges.length });
           } else if (item.kind === 'pair') {
             const v = getNum(pool, item.firstVid);
             const w = getNum(pool, item.secondVid);
@@ -516,9 +515,25 @@ export default React.memo(function GraphVisualizer({
     return s;
   }, [resolved, distVar]);
 
-  if (oversized) return <p role="status" className="p-3 text-xs">{locale === 'es'
-    ? 'El grafo supera el límite visual de 2000 nodos o 5000 aristas.'
-    : 'Graph exceeds the display limit of 2000 nodes or 5000 edges.'}</p>;
+  if (oversized) {
+    return (
+      <div
+        className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+          isMaximized ? 'rounded-lg border border-subtle' : ''
+        }`}
+      >
+        <PanelHeader
+          title={`${t(locale, 'viz.graphTitle')} · ${varName}`}
+          meta={directed ? t(locale, 'viz.directed') : t(locale, 'viz.undirected')}
+          isMaximized={isMaximized}
+          onToggleMaximize={() => toggleMaximize(viewId)}
+        />
+        <div role="status" className="flex-1 flex items-center justify-center p-4 text-xs text-secondary text-center">
+          {t(locale, 'viz.oversizedGraph')}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

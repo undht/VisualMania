@@ -3,18 +3,24 @@
     "title": "Limits",
     "steps": "Maximum steps",
     "memory": "Trace memory (MiB)",
+    "strictOverflow": "Strict 32/64-bit integer wrap (C++)",
+    "strictOverflowHelp": "Wrap int / long long modulo 2^32 and 2^64 like real C++ compilers.",
     "help": "Saved in this browser for the next C++ or Python run and each side of Versus. Memory is an estimate for trace data. The browser, Pyodide and your program can use additional RAM.",
     "save": "Save",
     "reset": "Reset defaults",
     "cancel": "Cancel",
     "memory_limit_exceeded": "Estimated trace memory limit reached. Completed steps are available.",
     "timeout": "Execution or loading timed out.",
-    "shared": "Temporary preview. Review the code before running it. Python can access browser resources. Your draft is safe. Copy any edits you want to keep before leaving.",
+    "shared": "Temporary preview. Review the code before running it. Python runs in an isolated sandbox. Your draft is safe; copy any edits you want to keep before leaving.",
     "back": "Return to my draft",
     "storage": "Could not save in this browser. Copy your code before leaving.",
     "copy": "Copy this link manually",
     "invalid": "Invalid or oversized link.",
+    "shareTooLarge": "Code and input exceed the maximum share link size.",
     "dirty": "Run the program to generate a new trace.",
+    "staleBadge": "Outdated",
+    "staleTip": "Code or input changed — click to re-run (Ctrl+Enter)",
+    "dismiss": "Dismiss",
     "exportError": "Could not export this visualization."
   },
   "topbar": {
@@ -30,10 +36,13 @@
     "versus": "Versus",
     "share": "Share",
     "copied": "Link copied",
+    "shareModalTitle": "Shareable link",
+    "copy": "Copy",
     "export": "Export",
     "exporting": "Exporting...",
     "exportSvg": "Export SVG",
-    "exportGif": "Export GIF"
+    "exportGif": "Export GIF",
+    "exportWebm": "Export WebM"
   },
   "panel": {
     "maximize": "Maximize panel",
@@ -73,7 +82,12 @@
     "genTree": "Random Tree",
     "newTestCase": "Add test case",
     "showAll": "Show all ({count})",
-    "showMore": "Show more (+{count})"
+    "showMore": "Show more (+{count})",
+    "expectedOutput": "Expected",
+    "expectedPlaceholder": "Expected stdout (optional)",
+    "runAllTests": "Run all",
+    "runningTests": "Running...",
+    "diffTitle": "Expected vs Actual"
   },
   "narration": {
     "empty": "Press Run & Trace to execute.",
@@ -91,7 +105,12 @@
     "unpin": "Unpin variable",
     "showViz": "Show visualizer",
     "hideViz": "Hide visualizer",
-    "toggleBars": "Toggle Bars / Cells"
+    "toggleBars": "Toggle Bars / Cells",
+    "watches": "Watch Expressions",
+    "addWatchPlaceholder": "Watch expr (e.g. dp[i], r - l + 1)",
+    "jumpNextWrite": "Jump to next write",
+    "jumpPrevWrite": "Jump to previous write",
+    "noMoreWrites": "No further writes to {name}"
   },
   "timeline": {
     "reset": "Reset to Step 1",
@@ -105,6 +124,10 @@
     "stepOverTip": "Step over current function call",
     "breakpoint": "Breakpoint",
     "breakpointTip": "Jump to next breakpoint",
+    "condBreakpoint": "Cond. BP",
+    "condBpPlaceholder": "Condition (e.g. i == 5 && sum > 10)",
+    "condBpHit": "Matched condition at step {step}",
+    "condBpMiss": "Condition did not match ahead",
     "speed": "Speed",
     "spaceKey": "Space"
   },
@@ -162,7 +185,17 @@
     "stateConsoleTitle": "State & Output",
     "rangeLabel": "Search Range",
     "liveOutput": "Live Output",
-    "stateVars": "Active Variables"
+    "stateVars": "Active Variables",
+    "oversizedGraph": "Graph exceeds the display limit of 2000 nodes or 5000 edges.",
+    "oversizedSegtree": "Structure exceeds the display limit ({max} elements).",
+    "oversizedUfds": "UFDS exceeds the display limit ({max} nodes).",
+    "partialView": "partial view",
+    "firstVisibleIdx": "First visible index",
+    "treeListTitle": "Binary Tree / List",
+    "gridTitle": "2D Grid / Maze",
+    "trieTitle": "Trie Prefix Tree",
+    "nodesCount": "{count} nodes",
+    "cellsCount": "{rows}×{cols}"
   },
   "diagnostics": {
     "compileError": "Compile Error (Line {line}): {message}",
@@ -198,7 +231,13 @@
     "interactive_guess_title": "[Interactive] Number Guess",
     "interactive_guess_desc": "? x / ! x judge protocol with flush verification and query budget.",
     "sieve_primes_title": "[Sieve] Prime Sieve",
-    "sieve_primes_desc": "Sieve of Eratosthenes crossing out composite multiples from p*p."
+    "sieve_primes_desc": "Sieve of Eratosthenes crossing out composite multiples from p*p.",
+    "grid_bfs_title": "[2D Grid] Maze BFS Shortest Path",
+    "grid_bfs_desc": "Breadth-first search expanding frontier cells across a 2D maze grid with distance tracking.",
+    "binary_tree_title": "[Binary Tree] Inorder DFS & Node Links",
+    "binary_tree_desc": "Visualizes tree nodes with left/right child indices as a hierarchical binary tree.",
+    "trie_words_title": "[Trie] Prefix Tree Insert & Search",
+    "trie_words_desc": "Character-labeled prefix tree showing word insertions and end-of-word markers."
   },
   "narr": {
     "fastIo": "Configured fast C++ I/O",
@@ -262,6 +301,9 @@
     "solutionA": "Solution A",
     "solutionB": "Solution B",
     "stepsWord": "steps",
-    "callsWord": "calls"
+    "callsWord": "calls",
+    "opsWord": "ops",
+    "compareViz": "Visual",
+    "compareCode": "Code"
   }
 }

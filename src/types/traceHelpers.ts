@@ -21,6 +21,38 @@ import type {
 export const KEYFRAME_INTERVAL = 32;
 export const ARRAY_CHUNK_SIZE = 32;
 
+export function parseTraceBigInt(val: TraceValue | undefined): bigint | null {
+  if (!val) return null;
+  if (val.kind === 'bitset') {
+    return BigInt('0b' + (val.bits || '0'));
+  }
+  if (val.kind !== 'primitive') return null;
+  if (typeof val.value === 'boolean') return val.value ? 1n : 0n;
+  if (typeof val.value === 'number') {
+    return Number.isFinite(val.value) ? BigInt(Math.trunc(val.value)) : null;
+  }
+  const s = String(val.value).trim();
+  if (/^[+-]?\d+$/.test(s)) return BigInt(s);
+  return null;
+}
+
+export function parseTraceNumber(
+  val: TraceValue | undefined,
+  allowBool = false
+): number | null {
+  if (!val || val.kind !== 'primitive') return null;
+  if (typeof val.value === 'number') return Number.isFinite(val.value) ? val.value : null;
+  if (allowBool && typeof val.value === 'boolean') return val.value ? 1 : 0;
+  if (typeof val.value === 'string') {
+    const s = val.value.trim();
+    if (/^[+-]?\d+$/.test(s)) {
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    }
+  }
+  return null;
+}
+
 export function getArrayLength(arr: ArrayValue): number {
   if (arr.chunks) return arr.length ?? 0;
   return arr.elementVids.length;
@@ -458,19 +490,17 @@ export function applyStepDiff(
   }
 }
 
-let cachedTraceRef: TracePayload | null = null;
 let lastResolvedTrace: TracePayload | null = null;
 let lastResolvedIdx = -1;
 let lastResolvedState: ResolvedStepState | null = null;
-const stepCache = new Map<number, ResolvedStepState>();
+let stepCacheByTrace = new WeakMap<TracePayload, Map<number, ResolvedStepState>>();
 const MAX_STEP_CACHE_SIZE = 24;
 
 export function clearStepCache(): void {
-  cachedTraceRef = null;
   lastResolvedTrace = null;
   lastResolvedIdx = -1;
   lastResolvedState = null;
-  stepCache.clear();
+  stepCacheByTrace = new WeakMap<TracePayload, Map<number, ResolvedStepState>>();
 }
 
 export function getStdoutAtStep(trace: TracePayload | null, stepIndex: number): string {
@@ -481,7 +511,8 @@ export function getStdoutAtStep(trace: TracePayload | null, stepIndex: number): 
 
 /**
  * Reconstructs the immutable variable environment at `stepIndex` using the nearest
- * keyframe + sequential diffs, with a strictly bounded LRU cache for O(1) playback.
+ * keyframe + sequential diffs, with a per-trace bounded LRU cache (WeakMap) so
+ * multiple traces (e.g. Versus Mode) never thrash each other.
  */
 export function resolveStepState(
   trace: TracePayload | null,
@@ -494,9 +525,10 @@ export function resolveStepState(
     return lastResolvedState;
   }
 
-  if (cachedTraceRef !== trace) {
-    cachedTraceRef = trace;
-    stepCache.clear();
+  let stepCache = stepCacheByTrace.get(trace);
+  if (!stepCache) {
+    stepCache = new Map<number, ResolvedStepState>();
+    stepCacheByTrace.set(trace, stepCache);
   }
 
   const cached = stepCache.get(clamped);

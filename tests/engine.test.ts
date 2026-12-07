@@ -6,8 +6,10 @@ import { normalizeLimits } from '../src/engines/limits';
 import { parseVizDirectives } from '../src/engines/directives';
 import { CPP_PRESETS } from '../src/presets/cppPresets';
 import { PYTHON_PRESETS } from '../src/presets/pythonPresets';
-import { clearStepCache, resolveStepState, getStdoutAtStep } from '../src/types/traceHelpers';
+import { clearStepCache, resolveStepState, getStdoutAtStep, parseTraceNumber } from '../src/types/traceHelpers';
 import { buildOpsProfile } from '../src/analysis/opsProfiler';
+import { detectCpTraps } from '../src/analysis/cpTraps';
+import { evaluateWatchExpression } from '../src/analysis/watchEval';
 import { escapeXml } from '../src/utils/exportVisualizer';
 import type { TracePayload } from '../src/types/trace';
 
@@ -20,13 +22,18 @@ function replay(trace: TracePayload) {
   assert.equal(getStdoutAtStep(trace, forward.length - 1), trace.fullStdout);
 }
 
+const PYTHON_BIN =
+  [process.env.PYTHON, 'python3', 'python']
+    .filter((c): c is string => Boolean(c))
+    .find((cmd) => spawnSync(cmd, ['--version'], { stdio: 'ignore' }).status === 0) ?? 'python3';
+
 for (const p of CPP_PRESETS) test('C++ ' + p.id, () => replay(run(p.code, p.stdin)));
 for (const p of PYTHON_PRESETS) test('Python ' + p.id, () => {
-  const result = spawnSync('python', ['-B', '-X', 'utf8', 'tests/trace_bridge.py'], {
+  const result = spawnSync(PYTHON_BIN, ['-B', '-X', 'utf8', 'tests/trace_bridge.py'], {
     input: JSON.stringify([p.code, p.stdin, 5000, JSON.stringify(parseVizDirectives(p.code))]),
     encoding: 'utf8', maxBuffer: 16 * 1024 * 1024
   });
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, result.stderr || String(result.error ?? 'Python process failed'));
   replay(JSON.parse(result.stdout));
 });
 
@@ -65,5 +72,67 @@ test('ordinary calls are not recursive', () => {
 });
 test('directives and XML', () => {
   assert.equal(parseVizDirectives('# @viz graph(adj, directed=False)')[0].options.directed, false);
-  assert.equal(escapeXml('a<b & c>'), 'a&lt;b &amp; c&gt;');
+  assert.equal(parseVizDirectives('// @viz grid(maze, dist=dist)')[0].type, 'grid_maze');
+  assert.equal(parseVizDirectives('// @viz tree(nodes)')[0].type, 'tree_list');
+  assert.equal(parseVizDirectives('// @viz trie(trie, end=is_end)')[0].type, 'trie');
+  assert.equal(escapeXml(`a<b & "c">'d'`), 'a&lt;b &amp; &quot;c&quot;&gt;&#39;d&#39;');
+});
+
+test('C++ scientific literals, digit separators, macros, casts, and lambdas', () => {
+  assert.equal(cpp('const int MOD = 1e9 + 7; int x = 1\'000\'000; cout << MOD << "," << x;').fullStdout, '1000000007,1000000');
+  assert.equal(cpp('long long INF = 1e18; cout << INF;').fullStdout, '1000000000000000000');
+  assert.equal(cpp('int x = 0x; cout << x;').fullStdout, '0');
+  const macroCode = `#define ll long long
+#define pb push_back
+#define MOD 1000000007
+#include <bits/stdc++.h>
+using namespace std;
+int main() {
+  using vi = vector<int>;
+  vi a;
+  a.pb(5); a.pb(2); a.pb(9);
+  auto cmp = [&](int x, int y) -> bool { return x > y; };
+  sort(a.begin(), a.end(), cmp);
+  int sum = 0;
+  auto acc = [&](int v) -> void { sum += v; };
+  for (int i = 0; i < (int)a.size(); i++) acc(a[i]);
+  auto fact = [&](auto&& self, int n) -> ll {
+    if (n <= 1) return 1;
+    return n * self(self, n - 1);
+  };
+  cout << a[0] << "," << sum << "," << fact(fact, 5) << "," << MOD;
+  return 0;
+}`;
+  const res = run(macroCode);
+  assert.equal(res.status, 'ok', JSON.stringify(res.compileErrors ?? res.runtimeError));
+  assert.equal(res.fullStdout, '9,16,120,1000000007');
+});
+
+test('C++ strict overflow wrap, 256-bit guard, BigInt trap & visualizer parsing', () => {
+  const wrapped = run('int main(){ int x = 2147483647; x++; cout << x; }', '', { strictIntOverflow: true });
+  assert.equal(wrapped.status, 'ok');
+  assert.equal(wrapped.fullStdout, '-2147483648');
+
+  const bounded = run('int main(){ long long x = 2; for (int i = 0; i < 40; i++) x = x * x; cout << x; }');
+  assert.equal(bounded.status, 'runtime_error');
+
+  const bigOverflow = cpp('int a = 1000000000; int b = a * a; cout << b;');
+  const traps = detectCpTraps('int a = 1000000000; int b = a * a;', 'cpp', bigOverflow);
+  assert.ok(traps.some((tr) => tr.key === 'traps.int32Overflow'));
+  assert.equal(parseTraceNumber({ kind: 'primitive', typeName: 'long long', value: '1000000000000000000', role: 'general' }), 1e18);
+});
+
+test('watch expression evaluator & multi-trace WeakMap cache', () => {
+  const t1 = cpp('vector<int> a = {3, 7, 11}; int i = 1; int s = a[i] + 4; cout << s;');
+  const t2 = cpp('int x = 42; cout << x;');
+  const s1 = t1.steps.findIndex((st) => st.eventType === 'io_write');
+  const s2 = t2.steps.findIndex((st) => st.eventType === 'io_write');
+  const st1 = resolveStepState(t1, s1);
+  const st2 = resolveStepState(t2, s2);
+  assert.equal(evaluateWatchExpression('a[i] + 4', t1, st1).display, '11');
+  assert.equal(evaluateWatchExpression('a.size() == 3 && s == 11', t1, st1).truthy, true);
+  assert.equal(evaluateWatchExpression('len(a) == 3 and s > 20', t1, st1).truthy, false);
+  assert.equal(evaluateWatchExpression('x == 42', t2, st2).truthy, true);
+  // Resolving t1 again should still match cleanly with WeakMap cache
+  assert.deepEqual(resolveStepState(t1, s1), st1);
 });

@@ -11,7 +11,10 @@ export function detectVisualizationViews(
   const views: DetectedView[] = [];
   const usedTargets = new Set<string>();
 
-  const AUXILIARY_OPTION_KEYS = ['dist', 'visited', 'lazy', 'rank', 'size', 'mst', 'indeg', 'rows', 'cols'];
+  const AUXILIARY_OPTION_KEYS = [
+    'dist', 'visited', 'vis', 'lazy', 'rank', 'size', 'mst', 'indeg',
+    'rows', 'cols', 'left', 'right', 'next', 'end', 'is_end',
+  ];
 
   for (const dir of directives) {
     views.push({
@@ -30,7 +33,13 @@ export function detectVisualizationViews(
   }
 
   const hasHeroDirective = directives.some((d) =>
-    d.type === 'graph' || d.type === 'dp_table' || d.type === 'segment_tree' || d.type === 'ufds'
+    d.type === 'graph' ||
+    d.type === 'dp_table' ||
+    d.type === 'segment_tree' ||
+    d.type === 'ufds' ||
+    d.type === 'grid_maze' ||
+    d.type === 'tree_list' ||
+    d.type === 'trie'
   );
 
   if (!hasHeroDirective) {
@@ -60,7 +69,25 @@ export function detectVisualizationViews(
     const val = pool.get(vid);
     if (!val) continue;
     if (val.kind === 'array') {
-      if (val.is2D && /^(dp|lcs|grid)$/i.test(name)) {
+      if (val.is2D && /^(trie)$/i.test(name)) {
+        views.push({
+          id: `auto_trie_${name}`,
+          type: 'trie',
+          confidence: 0.94,
+          primaryVars: [name],
+          options: {},
+          title: name,
+        });
+      } else if (/^(maze|board)$/i.test(name)) {
+        views.push({
+          id: `auto_grid_${name}`,
+          type: 'grid_maze',
+          confidence: 0.93,
+          primaryVars: [name],
+          options: {},
+          title: name,
+        });
+      } else if (val.is2D && /^(dp|lcs|grid)$/i.test(name)) {
         views.push({
           id: `auto_dp_${name}`,
           type: 'dp_table',
