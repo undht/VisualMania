@@ -21,20 +21,20 @@
     "maximize": "Maximize panel",
     "restore": "Restore split layout (Esc)",
     "dragResize": "Drag to resize · Double-click to reset",
-    "stdin": "stdin",
+    "stdin": "Testcase",
     "stdinChars": "{consumed}/{total} chars",
-    "stdout": "stdout",
+    "stdout": "Output",
     "stdoutEmpty": "(output appears here as cout executes)",
     "stdoutEmptyPy": "(output appears here as print executes)",
     "noStdin": "No stdin",
     "edit": "Edit",
     "done": "Done",
     "stepsCount": "{count} steps",
-    "modeAll": "Todo",
+    "modeAll": "Full",
     "modeAllTip": "Show full source file",
-    "modeFunction": "Función",
+    "modeFunction": "Function",
     "modeFunctionTip": "Show only the active function",
-    "modeStep": "Paso a paso",
+    "modeStep": "Step",
     "modeStepTip": "Show executed lines + next line inside active function",
     "focusingFn": "Focusing",
     "isolatedFn": "isolated function",
@@ -51,15 +51,17 @@
     "genArray": "Random Array",
     "genGraph": "Random Graph",
     "genTree": "Random Tree",
-    "newTestCase": "Add test case"
+    "newTestCase": "Add test case",
+    "showAll": "Show all ({count})",
+    "showMore": "Show more (+{count})"
   },
   "narration": {
     "empty": "Press Run & Trace to execute.",
     "stepCounter": "Step {current} / {total}"
   },
   "inspector": {
-    "title": "Variable Inspector",
-    "loopsHidden": "Focus: loops hidden",
+    "title": "Variables",
+    "loopsHidden": "Loops hidden",
     "empty": "No active variables on this step yet.",
     "groupPinned": "Pinned / Key State",
     "groupStructures": "Data Structures",
@@ -81,7 +83,8 @@
     "stepOverTip": "Step over current function call",
     "breakpoint": "Breakpoint",
     "breakpointTip": "Jump to next breakpoint",
-    "speed": "Speed"
+    "speed": "Speed",
+    "spaceKey": "Space"
   },
   "viz": {
     "recursionTitle": "Recursion Tree",
@@ -132,7 +135,8 @@
     "judgeLabel": "Judge",
     "mathClockTitle": "Modular Arithmetic",
     "constructiveTitle": "Constructive",
-    "sieveTitle": "Sieve of Eratosthenes"
+    "sieveTitle": "Sieve of Eratosthenes",
+    "primesCount": "{count} primes"
   },
   "diagnostics": {
     "compileError": "Compile Error (Line {line}): {message}",
@@ -206,6 +210,7 @@
     "infiniteOrBase": "Step limit reached: possible infinite loop or missing recursion base case."
   },
   "ops": {
+    "label": "Ops",
     "tooltip": "Cumulative operations profiler (comparisons, calls, array accesses)"
   },
   "predict": {

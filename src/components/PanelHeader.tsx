@@ -5,6 +5,7 @@ import { Maximize2Icon, Minimize2Icon } from './Icons';
 
 interface PanelHeaderProps {
   title: React.ReactNode;
+  icon?: React.ReactNode;
   meta?: React.ReactNode;
   rightSlot?: React.ReactNode;
   isMaximized?: boolean;
@@ -13,6 +14,7 @@ interface PanelHeaderProps {
 
 export const PanelHeader = React.memo(function PanelHeader({
   title,
+  icon,
   meta,
   rightSlot,
   isMaximized = false,
@@ -21,9 +23,10 @@ export const PanelHeader = React.memo(function PanelHeader({
   const locale = useWorkbenchStore((s) => s.locale);
 
   return (
-    <div className="h-8 shrink-0 bg-elevated border-b border-subtle px-2.5 flex items-center justify-between gap-2 select-none">
+    <div className="h-9 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
       <div className="flex items-center gap-2 min-w-0">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary truncate">
+        {icon && <span className="text-secondary shrink-0 flex items-center">{icon}</span>}
+        <span className="text-[12.5px] font-medium text-primary truncate">
           {title}
         </span>
         {meta && (
@@ -40,19 +43,19 @@ export const PanelHeader = React.memo(function PanelHeader({
             type="button"
             onClick={onToggleMaximize}
             title={isMaximized ? t(locale, 'panel.restore') : t(locale, 'panel.maximize')}
-            className={`h-5 px-1.5 inline-flex items-center gap-1 rounded border text-[10px] font-medium transition-colors duration-100 ${
+            className={`h-6 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors duration-100 ${
               isMaximized
-                ? 'border-accent-primary text-accent-primary bg-panel'
-                : 'border-subtle text-secondary hover:text-primary hover:border-active bg-panel'
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
             }`}
           >
             {isMaximized ? (
               <>
-                <Minimize2Icon className="w-3 h-3" />
+                <Minimize2Icon className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Esc</span>
               </>
             ) : (
-              <Maximize2Icon className="w-3 h-3" />
+              <Maximize2Icon className="w-3.5 h-3.5" />
             )}
           </button>
         )}

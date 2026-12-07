@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import {
@@ -16,7 +16,6 @@ const SPEEDS = [0.5, 1, 2, 4] as const;
 export const TimelineBar = React.memo(function TimelineBar() {
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
-  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const isPlaying = useWorkbenchStore((s) => s.isPlaying);
   const playSpeed = useWorkbenchStore((s) => s.playSpeed);
   const hasBreakpoints = useWorkbenchStore((s) => s.breakpoints.length > 0);
@@ -30,11 +29,53 @@ export const TimelineBar = React.memo(function TimelineBar() {
   const setPlaySpeed = useWorkbenchStore((s) => s.setPlaySpeed);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const fillRef = useRef<HTMLDivElement | null>(null);
+  const thumbWrapRef = useRef<HTMLDivElement | null>(null);
+  const backBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fwdBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stepOverBtnRef = useRef<HTMLButtonElement | null>(null);
   const scrubRafRef = useRef<number | null>(null);
   const latestScrubXRef = useRef<number | null>(null);
+
   const totalSteps = trace?.steps.length ?? 0;
   const maxIndex = Math.max(0, totalSteps - 1);
-  const progressPct = maxIndex > 0 ? (stepIndex / maxIndex) * 100 : 0;
+
+  // Imperatively drive playhead transform & step button states with ZERO React re-renders
+  useEffect(() => {
+    const syncUi = (idx: number, total: number) => {
+      const maxIdx = Math.max(0, total - 1);
+      const ratio = maxIdx > 0 ? Math.max(0, Math.min(1, idx / maxIdx)) : 0;
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${ratio})`;
+      }
+      if (thumbWrapRef.current) {
+        thumbWrapRef.current.style.transform = `translateX(${ratio * 100}%)`;
+      }
+      if (backBtnRef.current) {
+        backBtnRef.current.disabled = total === 0 || idx <= 0;
+      }
+      if (fwdBtnRef.current) {
+        fwdBtnRef.current.disabled = total === 0 || idx >= maxIdx;
+      }
+      if (stepOverBtnRef.current) {
+        stepOverBtnRef.current.disabled = total === 0 || idx >= maxIdx;
+      }
+    };
+
+    const st0 = useWorkbenchStore.getState();
+    syncUi(st0.stepIndex, st0.trace?.steps.length ?? 0);
+
+    let prevIdx = st0.stepIndex;
+    let prevTotal = st0.trace?.steps.length ?? 0;
+
+    return useWorkbenchStore.subscribe((st) => {
+      const curTotal = st.trace?.steps.length ?? 0;
+      if (st.stepIndex === prevIdx && curTotal === prevTotal) return;
+      prevIdx = st.stepIndex;
+      prevTotal = curTotal;
+      syncUi(st.stepIndex, curTotal);
+    });
+  }, [trace]);
 
   const milestoneTicks = useMemo(() => {
     if (!trace || trace.steps.length <= 1) return [];
@@ -96,23 +137,23 @@ export const TimelineBar = React.memo(function TimelineBar() {
   return (
     <footer className="h-12 shrink-0 bg-elevated border-t border-subtle px-3 flex items-center justify-between gap-4 select-none">
       {/* Left: Transport controls */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-0.5 shrink-0">
         <button
           type="button"
           onClick={() => setStepIndex(0)}
           disabled={totalSteps === 0}
           title={t(locale, 'timeline.reset')}
-          className="h-7 w-7 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary disabled:opacity-35 transition-colors duration-100"
+          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
         >
           <RotateCcwIcon className="w-3.5 h-3.5" />
         </button>
 
         <button
+          ref={backBtnRef}
           type="button"
           onClick={stepBackward}
-          disabled={stepIndex <= 0}
           title={t(locale, 'timeline.stepBack')}
-          className="h-7 w-7 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary disabled:opacity-35 transition-colors duration-100"
+          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
         >
           <ChevronLeftIcon className="w-3.5 h-3.5" />
         </button>
@@ -122,8 +163,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           onClick={togglePlay}
           disabled={totalSteps <= 1}
           title={isPlaying ? t(locale, 'timeline.pause') : t(locale, 'timeline.play')}
-          className="h-7 px-3 inline-flex items-center gap-1.5 rounded text-xs font-semibold text-white disabled:opacity-35 transition-opacity duration-100 hover:opacity-90"
-          style={{ backgroundColor: '#3B82F6' }}
+          className="mx-1 h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold bg-primary text-canvas disabled:opacity-35 transition-opacity duration-100 hover:opacity-90"
         >
           {isPlaying ? (
             <PauseIcon className="w-3.5 h-3.5" />
@@ -134,21 +174,21 @@ export const TimelineBar = React.memo(function TimelineBar() {
         </button>
 
         <button
+          ref={fwdBtnRef}
           type="button"
           onClick={stepForward}
-          disabled={stepIndex >= maxIndex}
           title={t(locale, 'timeline.stepForward')}
-          className="h-7 w-7 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary disabled:opacity-35 transition-colors duration-100"
+          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
         >
           <ChevronRightIcon className="w-3.5 h-3.5" />
         </button>
 
         <button
+          ref={stepOverBtnRef}
           type="button"
           onClick={stepOver}
-          disabled={stepIndex >= maxIndex}
           title={t(locale, 'timeline.stepOverTip')}
-          className="h-7 px-2 inline-flex items-center gap-1 rounded border border-subtle hover:border-active bg-panel text-[11px] font-medium text-secondary hover:text-primary disabled:opacity-35 transition-colors duration-100"
+          className="h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
         >
           <SkipForwardIcon className="w-3.5 h-3.5" />
           <span className="hidden md:inline">{t(locale, 'timeline.stepOver')}</span>
@@ -159,7 +199,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           onClick={jumpToNextBreakpoint}
           disabled={!hasBreakpoints || totalSteps === 0}
           title={t(locale, 'timeline.breakpointTip')}
-          className="h-7 px-2 inline-flex items-center gap-1 rounded border border-subtle hover:border-active bg-panel text-[11px] font-medium disabled:opacity-35 transition-colors duration-100"
+          className="h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium hover:bg-hover disabled:opacity-35 transition-colors duration-100"
           style={{ color: '#F67070' }}
         >
           <FastForwardIcon className="w-3.5 h-3.5" />
@@ -167,14 +207,14 @@ export const TimelineBar = React.memo(function TimelineBar() {
         </button>
       </div>
 
-      {/* Center: 3px DAW scrubber track with subtle vertical milestone ticks */}
+      {/* Center: Scrubber track with GPU-composited transform fill & playhead */}
       <div className="flex-1 min-w-[120px] flex items-center gap-3">
         <div
           ref={trackRef}
           onMouseDown={handleTrackMouseDown}
           className="relative flex-1 h-6 flex items-center cursor-pointer group"
         >
-          <div className="w-full h-[3px] bg-subtle relative overflow-visible">
+          <div className="w-full h-[3px] bg-subtle rounded-full relative overflow-visible">
             {/* Milestone ticks */}
             {milestoneTicks.map((tick) => (
               <span
@@ -183,23 +223,27 @@ export const TimelineBar = React.memo(function TimelineBar() {
                 className="absolute -top-[3px] w-px h-[9px] opacity-60 pointer-events-none"
               />
             ))}
-            {/* Active fill */}
+            {/* Active fill (compositor transform scaleX) */}
             <div
-              className="h-full pointer-events-none"
-              style={{ width: `${progressPct}%`, backgroundColor: '#3B82F6' }}
+              ref={fillRef}
+              className="w-full h-full bg-primary/70 rounded-full origin-left pointer-events-none"
+              style={{ transform: 'scaleX(0)' }}
             />
-            {/* Playhead thumb */}
+            {/* Playhead thumb wrapper (compositor transform translateX) */}
             <div
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-sm border border-panel pointer-events-none"
-              style={{ left: `${progressPct}%`, backgroundColor: '#3B82F6' }}
-            />
+              ref={thumbWrapRef}
+              className="absolute inset-0 pointer-events-none"
+              style={{ transform: 'translateX(0%)' }}
+            >
+              <div className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-primary border border-elevated pointer-events-none" />
+            </div>
           </div>
         </div>
 
         <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-mono text-muted shrink-0">
-          <kbd className="px-1 py-0.5 border border-subtle bg-panel rounded-sm">←</kbd>
-          <kbd className="px-1 py-0.5 border border-subtle bg-panel rounded-sm">→</kbd>
-          <kbd className="px-1 py-0.5 border border-subtle bg-panel rounded-sm">Space</kbd>
+          <kbd className="px-1.5 py-0.5 bg-control/60 rounded">←</kbd>
+          <kbd className="px-1.5 py-0.5 bg-control/60 rounded">→</kbd>
+          <kbd className="px-1.5 py-0.5 bg-control/60 rounded">{t(locale, 'timeline.spaceKey')}</kbd>
         </span>
       </div>
 
@@ -208,20 +252,22 @@ export const TimelineBar = React.memo(function TimelineBar() {
         <span className="text-[11px] text-secondary mr-1 hidden sm:inline">
           {t(locale, 'timeline.speed')}
         </span>
-        {SPEEDS.map((sp) => (
-          <button
-            key={sp}
-            type="button"
-            onClick={() => setPlaySpeed(sp)}
-            className={`h-6 px-1.5 font-mono text-[11px] tabular-nums rounded border transition-colors duration-100 ${
-              playSpeed === sp
-                ? 'bg-accent-primary border-accent-primary text-white font-semibold'
-                : 'bg-panel border-subtle text-secondary hover:text-primary hover:border-active'
-            }`}
-          >
-            {sp}x
-          </button>
-        ))}
+        <div className="flex items-center bg-stage rounded-md p-0.5">
+          {SPEEDS.map((sp) => (
+            <button
+              key={sp}
+              type="button"
+              onClick={() => setPlaySpeed(sp)}
+              className={`h-6 px-2 font-mono text-[11px] tabular-nums rounded transition-colors duration-100 ${
+                playSpeed === sp
+                  ? 'bg-control text-primary font-semibold'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              {sp}x
+            </button>
+          ))}
+        </div>
       </div>
     </footer>
   );

@@ -4,7 +4,7 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
-import { resolveStepState } from '../types/traceHelpers';
+import { readArrayElements, resolveStepState } from '../types/traceHelpers';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
@@ -19,7 +19,7 @@ function getNumArray(
   if (vid === undefined) return null;
   const v = pool[vid];
   if (v?.kind !== 'array') return null;
-  return v.elementVids.map((id) => getNum(pool, id) ?? 0);
+  return readArrayElements(v).map((id) => getNum(pool, id) ?? 0);
 }
 
 interface SegNodeLayout {
@@ -332,7 +332,11 @@ export default React.memo(function SegmentTreeVisualizer({
         : null;
 
     return (
-      <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+      <div
+        className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+          isMaximized ? 'rounded-lg border border-subtle' : ''
+        }`}
+      >
         <PanelHeader
           title={`${t(locale, 'viz.fenwickTitle')} · ${varName}`}
           meta={`n=${n}`}
@@ -364,7 +368,11 @@ export default React.memo(function SegmentTreeVisualizer({
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
+    >
       <PanelHeader
         title={`${t(locale, 'viz.segtreeTitle')} · ${varName}`}
         meta={`n=${n}`}
@@ -384,9 +392,9 @@ export default React.memo(function SegmentTreeVisualizer({
                 scheduleApplyTransform();
               }}
               title={t(locale, 'viz.zoomOut')}
-              className="h-5 w-5 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary"
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
             >
-              <ZoomOutIcon className="w-3 h-3" />
+              <ZoomOutIcon className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -395,9 +403,9 @@ export default React.memo(function SegmentTreeVisualizer({
                 scheduleApplyTransform();
               }}
               title={t(locale, 'viz.zoomIn')}
-              className="h-5 w-5 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary"
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
             >
-              <ZoomInIcon className="w-3 h-3" />
+              <ZoomInIcon className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -407,9 +415,9 @@ export default React.memo(function SegmentTreeVisualizer({
                 scheduleApplyTransform();
               }}
               title={t(locale, 'viz.resetView')}
-              className="h-5 w-5 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary"
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
             >
-              <RotateCcwIcon className="w-3 h-3" />
+              <RotateCcwIcon className="w-3.5 h-3.5" />
             </button>
           </div>
         }

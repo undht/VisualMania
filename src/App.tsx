@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CodeEditorPanel } from './components/CodeEditorPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { NarrationBar } from './components/NarrationBar';
@@ -19,35 +19,73 @@ function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+function PredictOverlayHost() {
+  const locale = useWorkbenchStore((s) => s.locale);
+  const trace = useWorkbenchStore((s) => s.trace);
+  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const predictMode = useWorkbenchStore((s) => s.predictMode);
+  const pendingPredictionStep = useWorkbenchStore((s) => s.pendingPredictionStep);
+  const predictStats = useWorkbenchStore((s) => s.predictStats);
+  const recordPredictionResult = useWorkbenchStore((s) => s.recordPredictionResult);
+  const clearPendingPrediction = useWorkbenchStore((s) => s.clearPendingPrediction);
+
+  const activePrompt = useMemo(() => {
+    if (!predictMode || pendingPredictionStep !== stepIndex) return null;
+    return buildPredictionPrompt(trace, stepIndex, locale);
+  }, [predictMode, pendingPredictionStep, trace, stepIndex, locale]);
+
+  if (!activePrompt) return null;
+  return (
+    <PredictOverlay
+      prompt={activePrompt}
+      locale={locale}
+      stats={predictStats}
+      onResolve={recordPredictionResult}
+      onSkip={clearPendingPrediction}
+    />
+  );
+}
+
+function NotInitializedFallback() {
+  const locale = useWorkbenchStore((s) => s.locale);
+  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+
+  return (
+    <div className="h-full flex flex-col items-center justify-center gap-3 bg-panel rounded-lg border border-subtle p-6 text-xs text-secondary">
+      <p>{t(locale, 'panel.notInitialized', { step: stepIndex + 1 })}</p>
+      <button
+        type="button"
+        onClick={() => toggleMaximize(null)}
+        className="h-7 px-3 rounded-md text-xs font-medium bg-control text-primary hover:bg-hover"
+      >
+        {t(locale, 'panel.restoreLayout')}
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
   const theme = useWorkbenchStore((s) => s.theme);
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
-  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const isPlaying = useWorkbenchStore((s) => s.isPlaying);
   const playSpeed = useWorkbenchStore((s) => s.playSpeed);
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
   const maximizedPanel = useWorkbenchStore((s) => s.maximizedPanel);
   const versusMode = useWorkbenchStore((s) => s.versusMode);
-  const predictMode = useWorkbenchStore((s) => s.predictMode);
-  const pendingPredictionStep = useWorkbenchStore((s) => s.pendingPredictionStep);
-  const predictStats = useWorkbenchStore((s) => s.predictStats);
   const leftPanePct = useWorkbenchStore((s) => s.layout.leftPanePct);
   const codePanePct = useWorkbenchStore((s) => s.layout.codePanePct);
   const stdinPanePct = useWorkbenchStore((s) => s.layout.stdinPanePct);
 
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const restoreSharedState = useWorkbenchStore((s) => s.restoreSharedState);
-  const setStepIndex = useWorkbenchStore((s) => s.setStepIndex);
-  const setIsPlaying = useWorkbenchStore((s) => s.setIsPlaying);
   const togglePlay = useWorkbenchStore((s) => s.togglePlay);
   const stepForward = useWorkbenchStore((s) => s.stepForward);
   const stepBackward = useWorkbenchStore((s) => s.stepBackward);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
   const setLayoutPct = useWorkbenchStore((s) => s.setLayoutPct);
   const resetLayoutPct = useWorkbenchStore((s) => s.resetLayoutPct);
-  const clearPendingPrediction = useWorkbenchStore((s) => s.clearPendingPrediction);
-  const recordPredictionResult = useWorkbenchStore((s) => s.recordPredictionResult);
 
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -57,8 +95,8 @@ export default function App() {
   const leftColRef = useRef<HTMLElement | null>(null);
   const ioRowRef = useRef<HTMLDivElement | null>(null);
 
-  // Apply Carbon Ink / Technical Paper theme attribute
-  useEffect(() => {
+  // Apply Carbon Ink / Technical Paper theme attribute synchronously before child paint/effects
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
@@ -98,26 +136,15 @@ export default function App() {
 
   const bpSet = useMemo(() => new Set(breakpoints), [breakpoints]);
 
-  // Playback timer
+  // Playback timer — runs without re-rendering <App /> per step
   useEffect(() => {
     if (!isPlaying || !trace || versusMode) return;
-    if (stepIndex >= trace.steps.length - 1) {
-      setIsPlaying(false);
-      return;
-    }
     const delay = Math.max(110, Math.round(680 / playSpeed));
-    const timer = setTimeout(() => {
-      const next = Math.min(trace.steps.length - 1, stepIndex + 1);
-      setStepIndex(next);
-      const nextLine = trace.steps[next]?.line;
-      if (nextLine && bpSet.has(nextLine)) {
-        setIsPlaying(false);
-      } else if (next < trace.steps.length - 1) {
-        setIsPlaying(true);
-      }
+    const intervalId = setInterval(() => {
+      useWorkbenchStore.getState().advancePlaybackStep(bpSet);
     }, delay);
-    return () => clearTimeout(timer);
-  }, [isPlaying, stepIndex, playSpeed, trace, bpSet, versusMode, setStepIndex, setIsPlaying]);
+    return () => clearInterval(intervalId);
+  }, [isPlaying, playSpeed, trace, bpSet, versusMode]);
 
   // Global keyboard shortcuts (Esc, Left, Right, Space, Ctrl/Cmd+Enter)
   useEffect(() => {
@@ -164,11 +191,6 @@ export default function App() {
     togglePlay,
   ]);
 
-  const activePrompt = useMemo(() => {
-    if (!predictMode || pendingPredictionStep !== stepIndex) return null;
-    return buildPredictionPrompt(trace, stepIndex, locale);
-  }, [predictMode, pendingPredictionStep, trace, stepIndex, locale]);
-
   const renderMaximizedContent = () => {
     if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized />;
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
@@ -181,19 +203,7 @@ export default function App() {
       if (rendered) return rendered;
     }
 
-    return (
-      <div className="h-full flex flex-col items-center justify-center gap-3 bg-panel p-6 text-xs text-secondary">
-        <p>{t(locale, 'panel.notInitialized', { step: stepIndex + 1 })}</p>
-        <button
-          type="button"
-          onClick={() => toggleMaximize(null)}
-          className="h-7 px-3 rounded text-xs font-semibold text-white"
-          style={{ backgroundColor: '#3B82F6' }}
-        >
-          {t(locale, 'panel.restoreLayout')}
-        </button>
-      </div>
-    );
+    return <NotInitializedFallback />;
   };
 
   return (
@@ -214,19 +224,22 @@ export default function App() {
       ) : (
         <>
           {maximizedPanel ? (
-            <main className="flex-1 min-h-0 flex flex-col overflow-hidden" data-viz-stage="primary">
+            <main
+              className="flex-1 min-h-0 flex flex-col p-1.5 overflow-hidden"
+              data-viz-stage="primary"
+            >
               {renderMaximizedContent()}
             </main>
           ) : (
             <main
               ref={mainRef}
-              className="flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden"
+              className="flex-1 min-h-0 p-1.5 flex flex-col gap-1.5 lg:gap-0 lg:flex-row lg:overflow-hidden"
             >
               {/* LEFT WORKBENCH COLUMN: CodeMirror 6 + STDIN/STDOUT */}
               <section
                 ref={leftColRef}
                 style={isDesktop ? { width: `${leftPanePct}%` } : undefined}
-                className="shrink-0 flex flex-col min-h-[420px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+                className="shrink-0 flex flex-col gap-1.5 lg:gap-0 min-h-[420px] lg:min-h-0 lg:h-full lg:overflow-hidden"
               >
                 <div
                   style={isDesktop ? { height: `${codePanePct}%` } : undefined}
@@ -235,7 +248,7 @@ export default function App() {
                   <CodeEditorPanel isMaximized={false} />
                 </div>
 
-                {isDesktop ? (
+                {isDesktop && (
                   <ResizeDivider
                     direction="horizontal"
                     onReset={() => resetLayoutPct('codePanePct')}
@@ -248,13 +261,11 @@ export default function App() {
                       );
                     }}
                   />
-                ) : (
-                  <div className="h-px bg-subtle shrink-0" />
                 )}
 
                 <div
                   ref={ioRowRef}
-                  className="flex-1 min-h-[110px] lg:min-h-0 flex flex-col sm:flex-row overflow-hidden"
+                  className="flex-1 min-h-[110px] lg:min-h-0 flex flex-col gap-1.5 sm:gap-0 sm:flex-row overflow-hidden"
                 >
                   <div
                     style={isDesktop ? { width: `${stdinPanePct}%` } : undefined}
@@ -277,7 +288,7 @@ export default function App() {
                       }}
                     />
                   ) : (
-                    <div className="h-px sm:h-auto sm:w-px bg-subtle shrink-0" />
+                    <div className="hidden sm:block w-1.5 shrink-0" />
                   )}
 
                   <div className="flex-1 min-w-0 min-h-[96px] lg:min-h-0 h-full">
@@ -286,7 +297,7 @@ export default function App() {
                 </div>
               </section>
 
-              {isDesktop ? (
+              {isDesktop && (
                 <ResizeDivider
                   direction="vertical"
                   onReset={() => resetLayoutPct('leftPanePct')}
@@ -299,23 +310,19 @@ export default function App() {
                     );
                   }}
                 />
-              ) : (
-                <div className="h-px bg-subtle shrink-0" />
               )}
 
-              {/* RIGHT WORKBENCH COLUMN: Narration Bar + Predict + Visualizer Stage & Inspector */}
+              {/* RIGHT WORKBENCH COLUMN: Visualizer Stage (with Narration + Predict inside top card) & Inspector */}
               <section className="flex-1 min-w-0 flex flex-col min-h-[480px] lg:min-h-0 lg:h-full lg:overflow-hidden">
-                <NarrationBar />
-                {activePrompt && (
-                  <PredictOverlay
-                    prompt={activePrompt}
-                    locale={locale}
-                    stats={predictStats}
-                    onResolve={recordPredictionResult}
-                    onSkip={clearPendingPrediction}
-                  />
-                )}
-                <VisualizerStage isDesktop={isDesktop} />
+                <VisualizerStage
+                  isDesktop={isDesktop}
+                  topBarSlot={
+                    <>
+                      <NarrationBar />
+                      <PredictOverlayHost />
+                    </>
+                  }
+                />
               </section>
             </main>
           )}

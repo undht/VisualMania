@@ -1,5 +1,10 @@
+import {
+  buildOpsProfile,
+  buildStepMeta,
+  unpackOpsProfileBuffer,
+} from '../analysis/opsProfiler';
 import type { Language, TracePayload } from '../types/trace';
-import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
+import { KEYFRAME_INTERVAL, clearStepCache } from '../types/traceHelpers';
 import type { WorkerTraceRequest, WorkerTraceResponse } from './cppTrace.worker';
 import type {
   PythonWorkerRequest,
@@ -9,7 +14,7 @@ import type {
 const CPP_TIMEOUT_MS = 6000;
 const PYODIDE_COLD_LOAD_TIMEOUT_MS = 45000;
 const PYTHON_EXEC_TIMEOUT_MS = 8000;
-const PYODIDE_IDLE_RELEASE_MS = 180000;
+const PYODIDE_IDLE_RELEASE_MS = 120000;
 
 export type PyodideStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -17,6 +22,7 @@ let cppWorker: Worker | null = null;
 let pythonWorker: Worker | null = null;
 let pythonReady = false;
 let pyodideIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let pyodideSwitchTimer: ReturnType<typeof setTimeout> | null = null;
 let activeMode: Language | null = null;
 let activeTimer: ReturnType<typeof setTimeout> | null = null;
 let activeReject: (() => void) | null = null;
@@ -36,6 +42,13 @@ function clearPyodideIdleTimer(): void {
   }
 }
 
+function clearPyodideSwitchTimer(): void {
+  if (pyodideSwitchTimer !== null) {
+    clearTimeout(pyodideSwitchTimer);
+    pyodideSwitchTimer = null;
+  }
+}
+
 function schedulePyodideIdleRelease(): void {
   clearPyodideIdleTimer();
   if (!pythonWorker) return;
@@ -47,6 +60,23 @@ function schedulePyodideIdleRelease(): void {
       pythonReady = false;
     }
   }, PYODIDE_IDLE_RELEASE_MS);
+}
+
+export function schedulePythonReleaseOnSwitch(
+  onReleased?: () => void,
+  delayMs = 3000
+): void {
+  clearPyodideSwitchTimer();
+  if (!pythonWorker) return;
+  pyodideSwitchTimer = setTimeout(() => {
+    pyodideSwitchTimer = null;
+    if (activeMode !== 'python' && pythonWorker) {
+      pythonWorker.terminate();
+      pythonWorker = null;
+      pythonReady = false;
+      onReleased?.();
+    }
+  }, delayMs);
 }
 
 function terminateCppWorker(): void {
@@ -151,7 +181,15 @@ export function runCppTraceInWorker(
       clearTimer();
       activeMode = null;
       activeReject = null;
-      resolve(event.data.payload);
+      const { payload, opsBuf, opsComplexity, stepCount, stepMetaBuf } = event.data;
+      if (opsBuf && stepCount > 0) {
+        payload.opsProfileData = unpackOpsProfileBuffer(opsBuf, stepCount, opsComplexity);
+      }
+      if (stepMetaBuf && stepCount > 0) {
+        payload.stepMeta = new Int32Array(stepMetaBuf);
+      }
+      clearStepCache();
+      resolve(payload);
     };
 
     worker.onerror = (err) => {
@@ -201,6 +239,7 @@ export function runPythonTraceInWorker(
 ): Promise<TracePayload> {
   cancelActiveTrace();
   clearPyodideIdleTimer();
+  clearPyodideSwitchTimer();
 
   const requestId = ++requestCounter;
   activeMode = 'python';
@@ -254,7 +293,18 @@ export function runPythonTraceInWorker(
         clearTimer();
         activeMode = null;
         activeReject = null;
-        resolve(msg.payload);
+        let payload: TracePayload;
+        if (msg.payloadBuffer) {
+          const jsonText = new TextDecoder().decode(msg.payloadBuffer);
+          payload = JSON.parse(jsonText) as TracePayload;
+        } else {
+          payload = msg.payload ?? buildAbortedPayload(sourceCode, stdin, 'python');
+        }
+        payload.opsProfileData = buildOpsProfile(payload);
+        payload.stepMeta = buildStepMeta(payload);
+        clearStepCache();
+        schedulePyodideIdleRelease();
+        resolve(payload);
       }
     };
 

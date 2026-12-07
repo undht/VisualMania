@@ -115,7 +115,11 @@ export default React.memo(function InteractiveJudgeVisualizer({
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
+    >
       <PanelHeader
         title={t(locale, 'viz.interactiveTitle')}
         meta={`${queriesUsed}/${maxQueries}`}
@@ -131,20 +135,19 @@ export default React.memo(function InteractiveJudgeVisualizer({
                 {t(locale, 'viz.missingFlush')}
               </span>
             )}
-            <label className="text-[10px] font-mono text-secondary flex items-center gap-1">
+            <label className="text-[11px] font-mono text-secondary flex items-center gap-1">
               <span>{t(locale, 'viz.secretLabel')}:</span>
               <input
                 type="number"
                 value={secretInput}
                 onChange={(e) => setSecretInput(e.target.value)}
-                className="w-12 h-5 px-1 bg-panel border border-subtle rounded text-[11px] font-mono text-primary outline-none"
+                className="w-12 h-6 px-1.5 bg-stage border border-subtle rounded text-[11px] font-mono text-primary outline-none"
               />
             </label>
             <button
               type="button"
               onClick={handleApplySecret}
-              className="h-5 px-2 rounded text-[10px] font-semibold text-white"
-              style={{ backgroundColor: '#3B82F6' }}
+              className="h-6 px-2 rounded text-[11px] font-medium bg-control text-primary hover:bg-hover transition-colors duration-100"
             >
               {t(locale, 'viz.applySecret')}
             </button>

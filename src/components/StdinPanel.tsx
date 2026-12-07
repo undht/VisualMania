@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { resolveStepState } from '../types/traceHelpers';
 import type { TestCaseKind } from '../utils/testCaseGen';
+import { TerminalIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
 
 interface StdinPanelProps {
@@ -32,10 +33,15 @@ export const StdinPanel = React.memo(function StdinPanel({
   const consumed = resolved?.step.io.stdinCharsConsumed ?? 0;
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
       <PanelHeader
+        icon={<TerminalIcon className="w-3.5 h-3.5" />}
         title={t(locale, 'panel.stdin')}
-        meta={t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
+        meta={
+          <span className="hidden 2xl:inline">
+            {t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
+          </span>
+        }
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('stdin')}
         rightSlot={
@@ -47,7 +53,7 @@ export const StdinPanel = React.memo(function StdinPanel({
                 const v = e.target.value as TestCaseKind | '';
                 if (v) applyGeneratedTestCase(v);
               }}
-              className="h-5 px-1 bg-panel border border-subtle hover:border-active rounded text-[10px] font-medium text-secondary outline-none"
+              className="h-6 px-1.5 bg-stage border border-subtle hover:border-active rounded text-[11px] font-medium text-secondary hover:text-primary outline-none"
             >
               <option value="">{t(locale, 'panel.genLabel')}</option>
               <option value="sorted_array">{t(locale, 'panel.genSorted')}</option>
@@ -59,7 +65,11 @@ export const StdinPanel = React.memo(function StdinPanel({
             <button
               type="button"
               onClick={() => setEditing((e) => !e)}
-              className="h-5 px-2 rounded border border-subtle hover:border-active bg-panel text-[10px] font-medium text-accent-primary"
+              className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+                editing
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
             >
               {editing ? t(locale, 'panel.done') : t(locale, 'panel.edit')}
             </button>
@@ -68,16 +78,16 @@ export const StdinPanel = React.memo(function StdinPanel({
       />
 
       {/* Test Case Tabs */}
-      <div className="h-6 shrink-0 bg-elevated border-b border-subtle px-1.5 flex items-center gap-1 overflow-x-auto select-none">
+      <div className="h-7 shrink-0 bg-elevated/60 border-b border-subtle px-2 flex items-center gap-1 overflow-x-auto select-none">
         {testCases.map((tc) => {
           const isActive = tc.id === activeTestCaseId;
           return (
             <div
               key={tc.id}
-              className={`h-4 px-1.5 rounded-sm inline-flex items-center gap-1 text-[10px] font-mono shrink-0 ${
+              className={`h-5 px-2 rounded inline-flex items-center gap-1 text-[11px] font-mono shrink-0 transition-colors duration-100 ${
                 isActive
-                  ? 'bg-panel text-primary border border-active'
-                  : 'text-secondary hover:text-primary'
+                  ? 'bg-control text-primary font-medium'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
               }`}
             >
               <button
@@ -103,7 +113,7 @@ export const StdinPanel = React.memo(function StdinPanel({
         <button
           type="button"
           onClick={addTestCase}
-          className="h-4 px-1.5 rounded-sm text-[10px] font-mono text-accent-primary hover:bg-panel shrink-0"
+          className="h-5 px-1.5 rounded text-[11px] font-mono text-secondary hover:text-primary hover:bg-hover shrink-0"
           title={t(locale, 'panel.newTestCase')}
         >
           +

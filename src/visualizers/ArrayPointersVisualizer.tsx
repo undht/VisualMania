@@ -1,9 +1,15 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { ArrayValue, TraceValue } from '../types/trace';
-import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
+import {
+  formatTraceValueShort,
+  readArrayElements,
+  resolveStepState,
+} from '../types/traceHelpers';
+
+const MAX_RENDERED_ELEMENTS = 80;
 
 const POINTER_COLOR_MAP: Record<string, string> = {
   l: '#3B82F6',
@@ -146,6 +152,7 @@ export default React.memo(function ArrayPointersVisualizer({
   const viewOverrides = useWorkbenchStore((s) => s.viewOverrides);
   const setViewOverride = useWorkbenchStore((s) => s.setViewOverride);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+  const [showAllElements, setShowAllElements] = useState(false);
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const arrayVid = resolved?.activeVarVids[varName];
@@ -189,7 +196,7 @@ export default React.memo(function ArrayPointersVisualizer({
     return null;
   }
 
-  const elementVids = arrayVal.elementVids;
+  const elementVids = readArrayElements(arrayVal);
   const pointersByIndex: Record<number, string[]> = {};
   for (const pName of pointerNames) {
     const num = getNumericVar(pName);
@@ -234,8 +241,31 @@ export default React.memo(function ArrayPointersVisualizer({
   const firstChild = elementVids.length > 0 ? trace.valuePool[elementVids[0]] : undefined;
   const isMatrix = arrayVal.is2D || firstChild?.kind === 'array';
 
+  const isWindowed = !isMatrix && !showAllElements && elementVids.length > MAX_RENDERED_ELEMENTS;
+  let winStart = 0;
+  let winEnd = elementVids.length;
+  if (isWindowed) {
+    const focusIdx =
+      Array.from(mutatedIndices)[0] ??
+      Object.keys(pointersByIndex).map(Number)[0] ??
+      0;
+    winStart = Math.max(
+      0,
+      Math.min(
+        elementVids.length - MAX_RENDERED_ELEMENTS,
+        focusIdx - Math.floor(MAX_RENDERED_ELEMENTS / 2)
+      )
+    );
+    winEnd = Math.min(elementVids.length, winStart + MAX_RENDERED_ELEMENTS);
+  }
+  const visibleSlice = elementVids.slice(winStart, winEnd);
+
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
+    >
       <PanelHeader
         title={headerTitle}
         meta={`size=${elementVids.length} cap=${arrayVal.capacity}`}
@@ -244,12 +274,20 @@ export default React.memo(function ArrayPointersVisualizer({
         rightSlot={
           <div className="flex items-center gap-1.5">
             {rangeStart !== null && rangeEnd !== null && rangeStart <= rangeEnd && (
-              <span
-                className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded border border-subtle bg-panel"
-                style={{ color: '#3B82F6' }}
-              >
+              <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-control text-primary">
                 [{rangeStart}..{rangeEnd}] len={rangeEnd - rangeStart + 1}
               </span>
+            )}
+            {elementVids.length > MAX_RENDERED_ELEMENTS && !isMatrix && (
+              <button
+                type="button"
+                onClick={() => setShowAllElements((s) => !s)}
+                className="h-6 px-2 rounded text-[11px] font-medium text-secondary hover:text-primary hover:bg-hover"
+              >
+                {showAllElements
+                  ? `${MAX_RENDERED_ELEMENTS}`
+                  : t(locale, 'panel.showAll', { count: elementVids.length })}
+              </button>
             )}
             {!isMatrix && (
               <button
@@ -257,7 +295,7 @@ export default React.memo(function ArrayPointersVisualizer({
                 onClick={() =>
                   setViewOverride(varName, isBars ? 'array_pointers' : 'monotonic_bars')
                 }
-                className="h-5 px-2 rounded border border-subtle hover:border-active bg-panel text-[10px] font-medium text-secondary hover:text-primary"
+                className="h-6 px-2 rounded text-[11px] font-medium text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
               >
                 {isBars ? t(locale, 'viz.cells') : t(locale, 'viz.bars')}
               </button>
@@ -279,7 +317,7 @@ export default React.memo(function ArrayPointersVisualizer({
                   <span className="w-7 text-right pr-1 text-[10px] font-mono text-muted tabular-nums">
                     [{rIdx}]
                   </span>
-                  {rowVal.elementVids.map((cellVid, cIdx) => {
+                  {readArrayElements(rowVal).map((cellVid, cIdx) => {
                     const isMut = resolved.step.mutations.some(
                       (m) =>
                         m.variableName === varName &&
@@ -308,7 +346,8 @@ export default React.memo(function ArrayPointersVisualizer({
           </div>
         ) : isBars ? (
           <div className="flex items-end gap-2 pt-3 pb-1 min-w-max mx-auto">
-            {elementVids.map((vid, idx) => {
+            {visibleSlice.map((vid, offset) => {
+              const idx = winStart + offset;
               const barH = Math.max(
                 16,
                 Math.round((Math.abs(numericValues[idx]) / maxAbsVal) * (isMaximized ? 160 : 88))
@@ -327,7 +366,8 @@ export default React.memo(function ArrayPointersVisualizer({
           </div>
         ) : (
           <div className="flex items-start gap-1.5 min-w-max mx-auto">
-            {elementVids.map((vid, idx) => {
+            {visibleSlice.map((vid, offset) => {
+              const idx = winStart + offset;
               const inRange =
                 rangeStart !== null &&
                 rangeEnd !== null &&

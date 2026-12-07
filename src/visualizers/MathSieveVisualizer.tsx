@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { TraceValue } from '../types/trace';
-import { resolveStepState } from '../types/traceHelpers';
+import type { TracePayload, TraceValue } from '../types/trace';
+import { readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { registerCanvasSvgExporter } from '../utils/exportVisualizer';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
@@ -15,49 +16,240 @@ function getNum(pool: readonly TraceValue[], vid: number | undefined): number | 
   return null;
 }
 
-const SieveCell = React.memo(function SieveCell({
-  num,
-  isPrime,
-  isActiveP,
-  isMarkedNow,
-}: {
-  num: number;
-  isPrime: boolean;
-  isActiveP: boolean;
-  isMarkedNow: boolean;
-}) {
-  let bg = 'var(--bg-panel)';
-  let border = 'var(--border-subtle)';
-  let color = 'var(--text-muted)';
+interface MathSieveFrame {
+  mode: 'sieve' | 'math' | 'constructive';
+  mod: number;
+  rawNum: number;
+  rem: number;
+  elements: number[];
+  mutatedIndices: Set<number>;
+  activeP: number | null;
+  activeIdx: number | null;
+  primeCount: number;
+  sum: number;
+}
 
-  if (isMarkedNow) {
-    bg = 'rgba(246, 112, 112, 0.14)';
-    border = '#F67070';
-    color = '#F67070';
-  } else if (isActiveP) {
-    bg = 'rgba(59, 130, 246, 0.14)';
-    border = '#3B82F6';
-    color = '#3B82F6';
-  } else if (isPrime) {
-    bg = 'rgba(34, 197, 94, 0.1)';
-    border = '#22C55E';
-    color = '#22C55E';
+function computeMathSieveFrame(
+  trace: TracePayload | null,
+  stepIndex: number,
+  varName: string,
+  options: Record<string, string | number | boolean | string[]>
+): MathSieveFrame | null {
+  if (!trace) return null;
+  const resolved = resolveStepState(trace, stepIndex);
+  if (!resolved) return null;
+
+  const targetVal = trace.valuePool[resolved.activeVarVids[varName]];
+  if (!targetVal) return null;
+
+  const modeRaw = String(options.mode || 'sieve');
+  const mode: MathSieveFrame['mode'] =
+    modeRaw === 'math' ? 'math' : modeRaw === 'constructive' ? 'constructive' : 'sieve';
+
+  const mutatedIndices = new Set<number>();
+  for (const m of resolved.step.mutations) {
+    if (m.variableName === varName && m.indices.length > 0) {
+      mutatedIndices.add(m.indices[0]);
+    }
   }
 
-  return (
-    <div
-      className="w-9 h-8 rounded border font-mono text-xs font-semibold tabular-nums flex items-center justify-center transition-colors duration-100"
-      style={{
-        backgroundColor: bg,
-        borderColor: border,
-        color,
-        opacity: !isPrime && !isMarkedNow && !isActiveP ? 0.45 : 1,
-      }}
-    >
-      {num}
-    </div>
-  );
-});
+  if (mode === 'math') {
+    const mod = Number(options.mod ?? 12);
+    const rawNum = getNum(trace.valuePool, resolved.activeVarVids[varName]) ?? 0;
+    const rem = ((rawNum % mod) + mod) % mod;
+    return {
+      mode,
+      mod,
+      rawNum,
+      rem,
+      elements: [],
+      mutatedIndices,
+      activeP: null,
+      activeIdx: null,
+      primeCount: 0,
+      sum: 0,
+    };
+  }
+
+  if (targetVal.kind !== 'array') return null;
+  const elements = readArrayElements(targetVal).map((id) => getNum(trace.valuePool, id) ?? 0);
+
+  if (mode === 'constructive') {
+    const activeIdx =
+      getNum(trace.valuePool, resolved.activeVarVids['i']) ??
+      getNum(trace.valuePool, resolved.activeVarVids['idx']);
+    const sum = elements.reduce((a, b) => a + b, 0);
+    return {
+      mode,
+      mod: 12,
+      rawNum: 0,
+      rem: 0,
+      elements,
+      mutatedIndices,
+      activeP: null,
+      activeIdx,
+      primeCount: 0,
+      sum,
+    };
+  }
+
+  const activeP =
+    getNum(trace.valuePool, resolved.activeVarVids['p']) ??
+    getNum(trace.valuePool, resolved.activeVarVids['i']);
+  const primeCount = elements.slice(2).filter((v) => v !== 0).length;
+
+  return {
+    mode: 'sieve',
+    mod: 12,
+    rawNum: 0,
+    rem: 0,
+    elements,
+    mutatedIndices,
+    activeP,
+    activeIdx: null,
+    primeCount,
+    sum: 0,
+  };
+}
+
+function readPalette() {
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    bgStage: styles.getPropertyValue('--bg-stage').trim() || '#141416',
+    bgPanel: styles.getPropertyValue('--bg-panel').trim() || '#1A1A1C',
+    borderSubtle: styles.getPropertyValue('--border-subtle').trim() || '#27272A',
+    textPrimary: styles.getPropertyValue('--text-primary').trim() || '#F4F4F5',
+    textSecondary: styles.getPropertyValue('--text-secondary').trim() || '#A1A1AA',
+    textMuted: styles.getPropertyValue('--text-muted').trim() || '#71717A',
+  };
+}
+
+function buildMathSieveSvg(frame: MathSieveFrame | null): string {
+  const pal = readPalette();
+  if (!frame) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="${pal.bgStage}"/></svg>`;
+  }
+
+  if (frame.mode === 'math') {
+    const cx = 140;
+    const cy = 110;
+    const radius = 82;
+    const parts = [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="280" height="220" viewBox="0 0 280 220">`,
+      `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
+      `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${pal.bgPanel}" stroke="${pal.borderSubtle}" stroke-width="1.5"/>`,
+    ];
+    for (let k = 0; k < frame.mod; k++) {
+      const angle = (2 * Math.PI * k) / frame.mod - Math.PI / 2;
+      const x = cx + (radius - 16) * Math.cos(angle);
+      const y = cy + (radius - 16) * Math.sin(angle);
+      const isSel = k === frame.rem;
+      if (isSel) {
+        parts.push(
+          `<circle cx="${x}" cy="${y}" r="11" fill="rgba(59,130,246,0.16)" stroke="#3B82F6" stroke-width="1.5"/>`
+        );
+      }
+      parts.push(
+        `<text x="${x}" y="${y + 3.5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? '#3B82F6' : pal.textSecondary}">${k}</text>`
+      );
+    }
+    parts.push(
+      `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#3B82F6">${frame.rem}</text>`,
+      `</svg>`
+    );
+    return parts.join('');
+  }
+
+  if (frame.mode === 'constructive') {
+    const cellW = 40;
+    const cellH = 36;
+    const gap = 6;
+    const cols = Math.min(12, Math.max(1, frame.elements.length));
+    const rows = Math.ceil(frame.elements.length / cols);
+    const w = cols * (cellW + gap) + 24;
+    const h = rows * (cellH + 18) + 24;
+    const parts = [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
+      `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
+    ];
+    frame.elements.forEach((val, idx) => {
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      const x = 12 + c * (cellW + gap);
+      const y = 12 + r * (cellH + 18);
+      const isMut = frame.mutatedIndices.has(idx);
+      const isCur = frame.activeIdx === idx;
+      const fill = isMut
+        ? 'rgba(246,112,112,0.14)'
+        : isCur
+        ? 'rgba(59,130,246,0.14)'
+        : pal.bgPanel;
+      const stroke = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.borderSubtle;
+      const color = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.textPrimary;
+      parts.push(
+        `<text x="${x + cellW / 2}" y="${y + 9}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="${pal.textMuted}">[${idx}]</text>`,
+        `<rect x="${x}" y="${y + 13}" width="${cellW}" height="${cellH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
+        `<text x="${x + cellW / 2}" y="${y + 13 + cellH / 2 + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="${color}">${val}</text>`
+      );
+    });
+    parts.push('</svg>');
+    return parts.join('');
+  }
+
+  // Sieve SVG
+  const items = frame.elements.slice(2);
+  const cellW = 36;
+  const cellH = 32;
+  const gap = 6;
+  const cols = Math.min(10, Math.max(5, Math.ceil(Math.sqrt(Math.max(1, items.length)))));
+  const rows = Math.max(1, Math.ceil(items.length / cols));
+  const w = cols * (cellW + gap) + 24;
+  const h = rows * (cellH + gap) + 24;
+  const parts = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
+    `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
+  ];
+  items.forEach((val, idx) => {
+    const num = idx + 2;
+    const r = Math.floor(idx / cols);
+    const c = idx % cols;
+    const x = 12 + c * (cellW + gap);
+    const y = 12 + r * (cellH + gap);
+    const isPrime = val !== 0;
+    const isActiveP = frame.activeP === num;
+    const isMarkedNow = frame.mutatedIndices.has(num);
+    const fill = isMarkedNow
+      ? 'rgba(246,112,112,0.14)'
+      : isActiveP
+      ? 'rgba(59,130,246,0.14)'
+      : isPrime
+      ? 'rgba(34,197,94,0.1)'
+      : pal.bgPanel;
+    const stroke = isMarkedNow
+      ? '#F67070'
+      : isActiveP
+      ? '#3B82F6'
+      : isPrime
+      ? '#22C55E'
+      : pal.borderSubtle;
+    const color = isMarkedNow
+      ? '#F67070'
+      : isActiveP
+      ? '#3B82F6'
+      : isPrime
+      ? '#22C55E'
+      : pal.textMuted;
+    const opacity = !isPrime && !isMarkedNow && !isActiveP ? 0.45 : 1;
+    parts.push(
+      `<g opacity="${opacity}">`,
+      `<rect x="${x}" y="${y}" width="${cellW}" height="${cellH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
+      `<text x="${x + cellW / 2}" y="${y + cellH / 2 + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="${color}">${num}</text>`,
+      `</g>`
+    );
+  });
+  parts.push('</svg>');
+  return parts.join('');
+}
 
 export interface MathSieveVisualizerProps {
   viewId: string;
@@ -73,180 +265,302 @@ export default React.memo(function MathSieveVisualizer({
   isMaximized = false,
 }: MathSieveVisualizerProps) {
   const locale = useWorkbenchStore((s) => s.locale);
-  const trace = useWorkbenchStore((s) => s.trace);
-  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const theme = useWorkbenchStore((s) => s.theme);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
-  const mode = String(options.mode || 'sieve');
-  const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
+  const modeRaw = String(options.mode || 'sieve');
+  const modOpt = Number(options.mod ?? 12);
 
-  const targetVal =
-    resolved && trace ? trace.valuePool[resolved.activeVarVids[varName]] : undefined;
+  const [metaText, setMetaText] = useState<string>('');
+  const metaRef = useRef(metaText);
+  metaRef.current = metaText;
 
-  const mutatedIndices = useMemo(() => {
-    const s = new Set<number>();
-    if (!resolved) return s;
-    for (const m of resolved.step.mutations) {
-      if (m.variableName === varName && m.indices.length > 0) {
-        s.add(m.indices[0]);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastFrameRef = useRef<MathSieveFrame | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
+
+  const drawRef = useRef<() => void>(() => {});
+
+  drawRef.current = () => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+
+    const st = useWorkbenchStore.getState();
+    const frame = computeMathSieveFrame(st.trace, st.stepIndex, varName, optionsRef.current);
+    lastFrameRef.current = frame;
+
+    let nextMeta = '';
+    if (frame) {
+      if (frame.mode === 'math') {
+        nextMeta = `${frame.rawNum} ≡ ${frame.rem} (mod ${frame.mod})`;
+      } else if (frame.mode === 'constructive') {
+        nextMeta = `len=${frame.elements.length} sum=${frame.sum}`;
+      } else {
+        nextMeta = t(localeRef.current, 'viz.primesCount', { count: frame.primeCount });
       }
     }
-    return s;
-  }, [resolved, varName]);
+    if (nextMeta !== metaRef.current) {
+      setMetaText(nextMeta);
+    }
 
-  if (!trace || !resolved || !targetVal) return null;
+    const rect = container.getBoundingClientRect();
+    const cssW = Math.max(160, Math.floor(rect.width));
+    const cssH = Math.max(120, Math.floor(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
 
-  if (mode === 'math') {
-    const mod = Number(options.mod ?? 12);
-    const rawNum = getNum(trace.valuePool, resolved.activeVarVids[varName]) ?? 0;
-    const rem = ((rawNum % mod) + mod) % mod;
-    const cx = 140;
-    const cy = 110;
-    const radius = 82;
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
 
-    return (
-      <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
-        <PanelHeader
-          title={`${t(locale, 'viz.mathClockTitle')} · ${varName} mod ${mod}`}
-          meta={`${rawNum} ≡ ${rem} (mod ${mod})`}
-          isMaximized={isMaximized}
-          onToggleMaximize={() => toggleMaximize(viewId)}
-        />
-        <div className="viz-dot-grid flex-1 min-h-0 p-2 flex items-center justify-center">
-          <svg width="280" height="220" viewBox="0 0 280 220" className="select-none">
-            <circle
-              cx={cx}
-              cy={cy}
-              r={radius}
-              fill="var(--bg-panel)"
-              stroke="var(--border-subtle)"
-              strokeWidth="1.5"
-            />
-            {Array.from({ length: mod }, (_, k) => {
-              const angle = (2 * Math.PI * k) / mod - Math.PI / 2;
-              const x = cx + (radius - 16) * Math.cos(angle);
-              const y = cy + (radius - 16) * Math.sin(angle);
-              const isSel = k === rem;
-              return (
-                <g key={k} transform={`translate(${x}, ${y})`}>
-                  <circle
-                    r={11}
-                    fill={isSel ? 'rgba(59, 130, 246, 0.16)' : 'transparent'}
-                    stroke={isSel ? '#3B82F6' : 'transparent'}
-                    strokeWidth="1.5"
-                  />
-                  <text
-                    textAnchor="middle"
-                    dy="3.5"
-                    fontSize="10"
-                    fontFamily="JetBrains Mono, monospace"
-                    fontWeight={isSel ? '700' : '500'}
-                    fill={isSel ? '#3B82F6' : 'var(--text-secondary)'}
-                  >
-                    {k}
-                  </text>
-                </g>
-              );
-            })}
-            <text
-              x={cx}
-              y={cy + 4}
-              textAnchor="middle"
-              fontSize="15"
-              fontFamily="JetBrains Mono, monospace"
-              fontWeight="700"
-              fill="#3B82F6"
-            >
-              {rem}
-            </text>
-          </svg>
-        </div>
-      </div>
-    );
-  }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-  if (targetVal.kind !== 'array') return null;
-  const elements = targetVal.elementVids.map((id) => getNum(trace.valuePool, id) ?? 0);
+    const pal = readPalette();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = pal.bgStage;
+    ctx.fillRect(0, 0, cssW, cssH);
 
-  if (mode === 'constructive') {
-    const activeIdx =
-      getNum(trace.valuePool, resolved.activeVarVids['i']) ??
-      getNum(trace.valuePool, resolved.activeVarVids['idx']);
-    const sum = elements.reduce((a, b) => a + b, 0);
+    if (!frame) return;
 
-    return (
-      <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
-        <PanelHeader
-          title={`${t(locale, 'viz.constructiveTitle')} · ${varName}`}
-          meta={`len=${elements.length} sum=${sum}`}
-          isMaximized={isMaximized}
-          onToggleMaximize={() => toggleMaximize(viewId)}
-        />
-        <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-auto flex items-center justify-center">
-          <div className="flex flex-wrap gap-1.5">
-            {elements.map((val, idx) => {
-              const isMut = mutatedIndices.has(idx);
-              const isCur = activeIdx === idx;
-              return (
-                <div key={idx} className="flex flex-col items-center gap-0.5">
-                  <span className="text-[10px] font-mono text-muted tabular-nums">[{idx}]</span>
-                  <div
-                    className="w-10 h-9 rounded border font-mono text-xs font-semibold tabular-nums flex items-center justify-center"
-                    style={{
-                      backgroundColor: isMut
-                        ? 'rgba(246, 112, 112, 0.14)'
-                        : isCur
-                        ? 'rgba(59, 130, 246, 0.14)'
-                        : 'var(--bg-panel)',
-                      borderColor: isMut
-                        ? '#F67070'
-                        : isCur
-                        ? '#3B82F6'
-                        : 'var(--border-subtle)',
-                      color: isMut ? '#F67070' : isCur ? '#3B82F6' : 'var(--text-primary)',
-                    }}
-                  >
-                    {val}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    );
-  }
+    if (frame.mode === 'math') {
+      const logicalW = 280;
+      const logicalH = 220;
+      const scale = Math.min(1, (cssW - 16) / logicalW, (cssH - 16) / logicalH);
+      const offX = (cssW - logicalW * scale) / 2;
+      const offY = (cssH - logicalH * scale) / 2;
+      ctx.save();
+      ctx.translate(offX, offY);
+      ctx.scale(scale, scale);
 
-  // Default mode: Sieve of Eratosthenes
-  const activeP =
-    getNum(trace.valuePool, resolved.activeVarVids['p']) ??
-    getNum(trace.valuePool, resolved.activeVarVids['i']);
-  const primeCount = elements.slice(2).filter((v) => v !== 0).length;
+      const cx = 140;
+      const cy = 110;
+      const radius = 82;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fillStyle = pal.bgPanel;
+      ctx.fill();
+      ctx.strokeStyle = pal.borderSubtle;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let k = 0; k < frame.mod; k++) {
+        const angle = (2 * Math.PI * k) / frame.mod - Math.PI / 2;
+        const x = cx + (radius - 16) * Math.cos(angle);
+        const y = cy + (radius - 16) * Math.sin(angle);
+        const isSel = k === frame.rem;
+        if (isSel) {
+          ctx.beginPath();
+          ctx.arc(x, y, 11, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(59, 130, 246, 0.16)';
+          ctx.fill();
+          ctx.strokeStyle = '#3B82F6';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        ctx.font = `${isSel ? '700' : '500'} 10px "JetBrains Mono", monospace`;
+        ctx.fillStyle = isSel ? '#3B82F6' : pal.textSecondary;
+        ctx.fillText(String(k), x, y);
+      }
+
+      ctx.font = '700 15px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#3B82F6';
+      ctx.fillText(String(frame.rem), cx, cy);
+      ctx.restore();
+      return;
+    }
+
+    if (frame.mode === 'constructive') {
+      const cellW = 40;
+      const cellH = 36;
+      const gap = 6;
+      const cols = Math.min(12, Math.max(1, frame.elements.length));
+      const rows = Math.max(1, Math.ceil(frame.elements.length / cols));
+      const totalW = cols * cellW + (cols - 1) * gap;
+      const totalH = rows * (cellH + 18) - 4;
+      const scale = Math.min(1, (cssW - 24) / Math.max(1, totalW), (cssH - 24) / Math.max(1, totalH));
+      const offX = (cssW - totalW * scale) / 2;
+      const offY = (cssH - totalH * scale) / 2;
+
+      ctx.save();
+      ctx.translate(offX, offY);
+      ctx.scale(scale, scale);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      frame.elements.forEach((val, idx) => {
+        const r = Math.floor(idx / cols);
+        const c = idx % cols;
+        const x = c * (cellW + gap);
+        const y = r * (cellH + 18);
+        const isMut = frame.mutatedIndices.has(idx);
+        const isCur = frame.activeIdx === idx;
+
+        ctx.font = '500 9.5px "JetBrains Mono", monospace';
+        ctx.fillStyle = pal.textMuted;
+        ctx.fillText(`[${idx}]`, x + cellW / 2, y + 6);
+
+        ctx.beginPath();
+        ctx.roundRect(x, y + 14, cellW, cellH, 4);
+        ctx.fillStyle = isMut
+          ? 'rgba(246, 112, 112, 0.14)'
+          : isCur
+          ? 'rgba(59, 130, 246, 0.14)'
+          : pal.bgPanel;
+        ctx.fill();
+        ctx.lineWidth = isMut || isCur ? 1.25 : 1;
+        ctx.strokeStyle = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.borderSubtle;
+        ctx.stroke();
+
+        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.fillStyle = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.textPrimary;
+        ctx.fillText(String(val), x + cellW / 2, y + 14 + cellH / 2 + 0.5);
+      });
+      ctx.restore();
+      return;
+    }
+
+    // Default: Sieve of Eratosthenes grid (2..N)
+    const count = Math.max(0, frame.elements.length - 2);
+    if (count === 0) return;
+
+    const cellW = 36;
+    const cellH = 32;
+    const gap = 6;
+    const cols = Math.min(10, Math.max(5, Math.ceil(Math.sqrt(count))));
+    const rows = Math.ceil(count / cols);
+    const totalW = cols * cellW + (cols - 1) * gap;
+    const totalH = rows * cellH + (rows - 1) * gap;
+    const scale = Math.min(1, (cssW - 24) / totalW, (cssH - 24) / totalH);
+    const offX = (cssW - totalW * scale) / 2;
+    const offY = (cssH - totalH * scale) / 2;
+
+    ctx.save();
+    ctx.translate(offX, offY);
+    ctx.scale(scale, scale);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 12px "JetBrains Mono", monospace';
+
+    for (let idx = 0; idx < count; idx++) {
+      const num = idx + 2;
+      const val = frame.elements[num];
+      const r = Math.floor(idx / cols);
+      const c = idx % cols;
+      const x = c * (cellW + gap);
+      const y = r * (cellH + gap);
+
+      const isPrime = val !== 0;
+      const isActiveP = frame.activeP === num;
+      const isMarkedNow = frame.mutatedIndices.has(num);
+
+      let bg = pal.bgPanel;
+      let border = pal.borderSubtle;
+      let color = pal.textMuted;
+
+      if (isMarkedNow) {
+        bg = 'rgba(246, 112, 112, 0.14)';
+        border = '#F67070';
+        color = '#F67070';
+      } else if (isActiveP) {
+        bg = 'rgba(59, 130, 246, 0.14)';
+        border = '#3B82F6';
+        color = '#3B82F6';
+      } else if (isPrime) {
+        bg = 'rgba(34, 197, 94, 0.1)';
+        border = '#22C55E';
+        color = '#22C55E';
+      }
+
+      ctx.save();
+      ctx.globalAlpha = !isPrime && !isMarkedNow && !isActiveP ? 0.45 : 1;
+      ctx.beginPath();
+      ctx.roundRect(x, y, cellW, cellH, 4);
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.lineWidth = isMarkedNow || isActiveP ? 1.25 : 1;
+      ctx.strokeStyle = border;
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.fillText(String(num), x + cellW / 2, y + cellH / 2 + 0.5);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  };
+
+  useEffect(() => {
+    if (canvasRef.current) {
+      registerCanvasSvgExporter(canvasRef.current, () =>
+        buildMathSieveSvg(lastFrameRef.current)
+      );
+    }
+
+    let rafId: number | null = null;
+    const scheduleDraw = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        drawRef.current();
+      });
+    };
+
+    scheduleDraw();
+
+    let prevTrace = useWorkbenchStore.getState().trace;
+    let prevStep = useWorkbenchStore.getState().stepIndex;
+    const unsub = useWorkbenchStore.subscribe((s) => {
+      if (s.trace === prevTrace && s.stepIndex === prevStep) return;
+      prevTrace = s.trace;
+      prevStep = s.stepIndex;
+      scheduleDraw();
+    });
+
+    const ro = new ResizeObserver(scheduleDraw);
+    if (containerRef.current) ro.observe(containerRef.current);
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      unsub();
+      ro.disconnect();
+    };
+  }, [varName]);
+
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => drawRef.current());
+    return () => cancelAnimationFrame(rafId);
+  }, [theme, locale, options]);
+
+  const titleText =
+    modeRaw === 'math'
+      ? `${t(locale, 'viz.mathClockTitle')} · ${varName} mod ${modOpt}`
+      : modeRaw === 'constructive'
+      ? `${t(locale, 'viz.constructiveTitle')} · ${varName}`
+      : `${t(locale, 'viz.sieveTitle')} · ${varName}`;
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
+    >
       <PanelHeader
-        title={`${t(locale, 'viz.sieveTitle')} · ${varName}`}
-        meta={`${primeCount} primes`}
+        title={titleText}
+        meta={metaText}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
       />
 
-      <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-auto flex items-center justify-center">
-        <div className="flex flex-wrap gap-1.5 max-w-[540px] justify-center">
-          {elements.map((val, num) => {
-            if (num < 2) return null;
-            return (
-              <SieveCell
-                key={num}
-                num={num}
-                isPrime={val !== 0}
-                isActiveP={activeP === num}
-                isMarkedNow={mutatedIndices.has(num)}
-              />
-            );
-          })}
-        </div>
+      <div ref={containerRef} className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden">
+        <canvas ref={canvasRef} className="block w-full h-full" />
       </div>
     </div>
   );

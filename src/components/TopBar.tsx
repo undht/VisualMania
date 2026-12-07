@@ -3,25 +3,28 @@ import { t } from '../i18n';
 import { CPP_PRESETS } from '../presets/cppPresets';
 import { PYTHON_PRESETS } from '../presets/pythonPresets';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import { MoonIcon, PlayIcon, StopIcon, SunIcon } from './Icons';
+import {
+  CheckIcon,
+  ColumnsIcon,
+  DownloadIcon,
+  MoonIcon,
+  PlayIcon,
+  ShareIcon,
+  StopIcon,
+  SunIcon,
+} from './Icons';
 
 export const TopBar = React.memo(function TopBar() {
   const language = useWorkbenchStore((s) => s.language);
   const locale = useWorkbenchStore((s) => s.locale);
   const theme = useWorkbenchStore((s) => s.theme);
   const selectedPresetId = useWorkbenchStore((s) => s.selectedPresetId);
-  const focusMode = useWorkbenchStore((s) => s.focusMode);
   const versusMode = useWorkbenchStore((s) => s.versusMode);
   const isRunning = useWorkbenchStore((s) => s.isRunning);
-  const code = useWorkbenchStore((s) => s.code);
-  const stdin = useWorkbenchStore((s) => s.stdin);
-  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
-  const trace = useWorkbenchStore((s) => s.trace);
 
   const setLanguage = useWorkbenchStore((s) => s.setLanguage);
   const setLocale = useWorkbenchStore((s) => s.setLocale);
   const selectPreset = useWorkbenchStore((s) => s.selectPreset);
-  const toggleFocusMode = useWorkbenchStore((s) => s.toggleFocusMode);
   const toggleVersusMode = useWorkbenchStore((s) => s.toggleVersusMode);
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const runTrace = useWorkbenchStore((s) => s.runTrace);
@@ -33,13 +36,14 @@ export const TopBar = React.memo(function TopBar() {
   const [exportingGif, setExportingGif] = useState(false);
 
   const handleShare = async () => {
+    const st = useWorkbenchStore.getState();
     const { shareWorkspaceToUrl } = await import('../utils/urlShare');
     await shareWorkspaceToUrl({
-      l: language,
-      c: code,
-      i: stdin,
-      s: stepIndex,
-      p: selectedPresetId,
+      l: st.language,
+      c: st.code,
+      i: st.stdin,
+      s: st.stepIndex,
+      p: st.selectedPresetId,
     });
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
@@ -54,15 +58,16 @@ export const TopBar = React.memo(function TopBar() {
 
   const handleExportGif = async () => {
     setExportOpen(false);
+    const st = useWorkbenchStore.getState();
     const stageEl = document.querySelector<HTMLElement>('[data-viz-stage="primary"]');
-    if (!stageEl || !trace) return;
+    if (!stageEl || !st.trace) return;
     setExportingGif(true);
     try {
       const { exportActiveVisualizerGif } = await import('../utils/exportVisualizer');
       await exportActiveVisualizerGif({
         stageEl,
-        totalSteps: trace.steps.length,
-        currentStepIndex: stepIndex,
+        totalSteps: st.trace.steps.length,
+        currentStepIndex: st.stepIndex,
         setStepIndex,
       });
     } finally {
@@ -72,21 +77,35 @@ export const TopBar = React.memo(function TopBar() {
 
   return (
     <header className="h-11 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
-      {/* Left: ONLY VisualMania typographic wordmark + Language & Preset */}
+      {/* Left: Monochrome VisualMania mark + Language & Preset */}
       <div className="flex items-center gap-3 min-w-0">
-        <span className="text-[17px] font-extrabold tracking-tight leading-none whitespace-nowrap">
-          <span style={{ color: '#3B82F6' }}>Visual</span>
-          <span style={{ color: '#F67070' }}>Mania</span>
-        </span>
+        <div className="inline-flex items-center gap-2 whitespace-nowrap">
+          <svg
+            viewBox="0 0 18 18"
+            className="w-4 h-4 text-primary shrink-0"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="5 5 2 9 5 13" />
+            <polyline points="13 5 16 9 13 13" />
+            <circle cx="9" cy="9" r="1.5" fill="currentColor" stroke="none" />
+          </svg>
+          <span className="text-[15px] font-semibold tracking-tight leading-none text-primary">
+            VisualMania
+          </span>
+        </div>
 
         <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-center border border-subtle bg-panel rounded p-0.5 shrink-0">
+          <div className="flex items-center bg-stage rounded-md p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => setLanguage('cpp')}
-              className={`px-2 py-0.5 text-[11px] font-medium rounded-sm transition-colors duration-100 ${
+              className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
                 language === 'cpp'
-                  ? 'bg-accent-primary text-white'
+                  ? 'bg-control text-primary'
                   : 'text-secondary hover:text-primary'
               }`}
             >
@@ -95,9 +114,9 @@ export const TopBar = React.memo(function TopBar() {
             <button
               type="button"
               onClick={() => setLanguage('python')}
-              className={`px-2 py-0.5 text-[11px] font-medium rounded-sm transition-colors duration-100 ${
+              className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
                 language === 'python'
-                  ? 'bg-accent-primary text-white'
+                  ? 'bg-control text-primary'
                   : 'text-secondary hover:text-primary'
               }`}
             >
@@ -109,7 +128,7 @@ export const TopBar = React.memo(function TopBar() {
             aria-label={t(locale, 'topbar.presetLabel')}
             value={selectedPresetId}
             onChange={(e) => selectPreset(e.target.value)}
-            className="h-7 px-2 text-xs font-medium bg-panel border border-subtle hover:border-active focus:border-accent-primary text-primary rounded outline-none max-w-[205px] truncate transition-colors duration-100"
+            className="h-7 px-2 text-xs font-medium bg-stage border border-subtle hover:border-active focus:border-active text-primary rounded-md outline-none max-w-[215px] truncate transition-colors duration-100"
           >
             {(language === 'python' ? PYTHON_PRESETS : CPP_PRESETS).map((p) => (
               <option key={p.id} value={p.id}>
@@ -120,15 +139,15 @@ export const TopBar = React.memo(function TopBar() {
         </div>
       </div>
 
-      {/* Right: ES | EN, Versus, Focus Mode, Share, Export, Theme, Run & Trace */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        <div className="flex items-center border border-subtle bg-panel rounded p-0.5">
+      {/* Right: ES | EN, Versus, Share, Export, Theme, Run */}
+      <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center bg-stage rounded-md p-0.5 mr-1">
           <button
             type="button"
             onClick={() => setLocale('es')}
-            className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded-sm transition-colors duration-100 ${
+            className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded transition-colors duration-100 ${
               locale === 'es'
-                ? 'bg-accent-primary text-white'
+                ? 'bg-control text-primary'
                 : 'text-secondary hover:text-primary'
             }`}
           >
@@ -137,9 +156,9 @@ export const TopBar = React.memo(function TopBar() {
           <button
             type="button"
             onClick={() => setLocale('en')}
-            className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded-sm transition-colors duration-100 ${
+            className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded transition-colors duration-100 ${
               locale === 'en'
-                ? 'bg-accent-primary text-white'
+                ? 'bg-control text-primary'
                 : 'text-secondary hover:text-primary'
             }`}
           >
@@ -150,35 +169,24 @@ export const TopBar = React.memo(function TopBar() {
         <button
           type="button"
           onClick={toggleVersusMode}
-          className={`h-7 px-2 text-[11px] font-medium rounded border transition-colors duration-100 ${
+          className={`h-7 px-2 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors duration-100 ${
             versusMode
-              ? 'border-accent-primary text-accent-primary bg-panel'
-              : 'border-subtle text-secondary hover:text-primary hover:border-active bg-panel'
+              ? 'bg-control text-primary'
+              : 'text-secondary hover:text-primary hover:bg-hover'
           }`}
         >
-          {t(locale, 'topbar.versus')}
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleFocusMode}
-          title={t(locale, 'topbar.focusModeTip')}
-          className={`h-7 px-2 text-[11px] font-medium rounded border transition-colors duration-100 ${
-            focusMode
-              ? 'border-accent-primary text-accent-primary bg-panel'
-              : 'border-subtle text-secondary hover:text-primary hover:border-active bg-panel'
-          }`}
-        >
-          {t(locale, 'topbar.focusMode')}
+          <ColumnsIcon className="w-3.5 h-3.5" />
+          <span>{t(locale, 'topbar.versus')}</span>
         </button>
 
         <button
           type="button"
           onClick={() => void handleShare()}
-          className="h-7 px-2 text-[11px] font-medium rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary transition-colors duration-100"
-          style={copied ? { borderColor: '#22C55E', color: '#22C55E' } : undefined}
+          className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1.5 transition-colors duration-100"
+          style={copied ? { color: 'var(--accent-success)' } : undefined}
         >
-          {copied ? t(locale, 'topbar.copied') : t(locale, 'topbar.share')}
+          {copied ? <CheckIcon className="w-3.5 h-3.5" /> : <ShareIcon className="w-3.5 h-3.5" />}
+          <span>{copied ? t(locale, 'topbar.copied') : t(locale, 'topbar.share')}</span>
         </button>
 
         <div className="relative">
@@ -186,23 +194,24 @@ export const TopBar = React.memo(function TopBar() {
             type="button"
             disabled={exportingGif}
             onClick={() => setExportOpen((o) => !o)}
-            className="h-7 px-2 text-[11px] font-medium rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary disabled:opacity-40 transition-colors duration-100"
+            className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 inline-flex items-center gap-1.5 transition-colors duration-100"
           >
-            {exportingGif ? t(locale, 'topbar.exporting') : t(locale, 'topbar.export')}
+            <DownloadIcon className="w-3.5 h-3.5" />
+            <span>{exportingGif ? t(locale, 'topbar.exporting') : t(locale, 'topbar.export')}</span>
           </button>
           {exportOpen && (
-            <div className="absolute right-0 top-8 z-40 w-28 bg-elevated border border-active rounded py-1 flex flex-col text-xs">
+            <div className="absolute right-0 top-8 z-40 w-32 bg-elevated border border-active rounded-md py-1 flex flex-col text-xs">
               <button
                 type="button"
                 onClick={() => void handleExportSvg()}
-                className="px-2.5 py-1 text-left text-primary hover:bg-panel"
+                className="px-2.5 py-1.5 text-left text-primary hover:bg-hover"
               >
                 {t(locale, 'topbar.exportSvg')}
               </button>
               <button
                 type="button"
                 onClick={() => void handleExportGif()}
-                className="px-2.5 py-1 text-left text-primary hover:bg-panel"
+                className="px-2.5 py-1.5 text-left text-primary hover:bg-hover"
               >
                 {t(locale, 'topbar.exportGif')}
               </button>
@@ -215,7 +224,7 @@ export const TopBar = React.memo(function TopBar() {
           onClick={toggleTheme}
           title={t(locale, 'topbar.themeToggle')}
           aria-label={t(locale, 'topbar.themeToggle')}
-          className="h-7 w-7 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary transition-colors duration-100"
+          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
         >
           {theme === 'dark' ? (
             <SunIcon className="w-3.5 h-3.5" />
@@ -228,8 +237,8 @@ export const TopBar = React.memo(function TopBar() {
           <button
             type="button"
             onClick={stopTrace}
-            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded text-xs font-semibold text-white transition-opacity duration-100 hover:opacity-90"
-            style={{ backgroundColor: '#F67070' }}
+            className="ml-1 h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-white transition-opacity duration-100 hover:opacity-90"
+            style={{ backgroundColor: '#DC2626' }}
           >
             <StopIcon className="w-3 h-3 fill-current" />
             <span>{t(locale, 'topbar.stop')}</span>
@@ -238,8 +247,7 @@ export const TopBar = React.memo(function TopBar() {
           <button
             type="button"
             onClick={() => void runTrace()}
-            className="h-7 px-2.5 inline-flex items-center gap-1.5 rounded text-xs font-semibold text-white transition-opacity duration-100 hover:opacity-90"
-            style={{ backgroundColor: '#3B82F6' }}
+            className="ml-1 h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-white bg-accent-run transition-opacity duration-100 hover:opacity-90"
           >
             <PlayIcon className="w-3 h-3 fill-current" />
             <span>{t(locale, 'topbar.runTrace')}</span>

@@ -42,7 +42,8 @@ import { tags } from '@lezer/highlight';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
-import type { TraceValue } from '../types/trace';
+import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
+import { CodeIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
 
 // Effects for execution line & breakpoint gutter sync
@@ -163,6 +164,202 @@ function buildEditorTheme(isDark: boolean) {
   );
 }
 
+interface FocusedCodeSliceProps {
+  code: string;
+  codeViewMode: CodeViewMode;
+  trace: TracePayload | null;
+  breakpoints: number[];
+  locale: Locale;
+  toggleBreakpoint: (lineNum: number) => void;
+  setCodeViewMode: (mode: CodeViewMode) => void;
+}
+
+const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
+  code,
+  codeViewMode,
+  trace,
+  breakpoints,
+  locale,
+  toggleBreakpoint,
+  setCodeViewMode,
+}: FocusedCodeSliceProps) {
+  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const activeLineSliceRef = useRef<HTMLDivElement | null>(null);
+
+  const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
+  const currentStep = resolved?.step ?? null;
+
+  const sliceState = useMemo(() => {
+    if (codeViewMode === 'full' || !trace || !currentStep || !resolved) {
+      return { activeFnName: null as string | null, items: [], hiddenAheadCount: 0 };
+    }
+    const codeLines = code.split('\n');
+    const topFrame = resolved.callStack[resolved.callStack.length - 1];
+    const activeFnName = topFrame?.functionName ?? null;
+    const range = activeFnName ? trace.functionRanges[activeFnName] : undefined;
+    if (!range) {
+      return {
+        activeFnName,
+        items: codeLines.map((text, idx) => ({ type: 'line' as const, lineNum: idx + 1, text })),
+        hiddenAheadCount: 0,
+      };
+    }
+
+    if (codeViewMode === 'active_fn') {
+      const items: Array<{ type: 'line'; lineNum: number; text: string }> = [];
+      for (let ln = range.startLine; ln <= Math.min(range.endLine, codeLines.length); ln++) {
+        items.push({ type: 'line', lineNum: ln, text: codeLines[ln - 1] ?? '' });
+      }
+      return { activeFnName, items, hiddenAheadCount: 0 };
+    }
+
+    const shownLines = new Set<number>([range.startLine]);
+    let curDepth = 0;
+    const frameDepthMap = new Map<string, number>();
+    for (let i = 0; i <= stepIndex; i++) {
+      const st = trace.steps[i];
+      if (!st) break;
+      if (st.diff.stackPopCount) {
+        curDepth = Math.max(0, curDepth - st.diff.stackPopCount);
+      }
+      if (st.diff.stackPushedFrames) {
+        for (const f of st.diff.stackPushedFrames) {
+          curDepth++;
+          frameDepthMap.set(f.frameId, curDepth);
+        }
+      }
+      if (st.line >= range.startLine && st.line <= range.endLine) {
+        if (st.eventType !== 'call' || i === stepIndex) {
+          shownLines.add(st.line);
+        }
+      }
+    }
+
+    if (currentStep.line >= range.startLine && currentStep.line <= range.endLine) {
+      shownLines.add(currentStep.line);
+    }
+    if (
+      currentStep.nextLine &&
+      currentStep.nextLine >= range.startLine &&
+      currentStep.nextLine <= range.endLine
+    ) {
+      shownLines.add(currentStep.nextLine);
+    }
+
+    const sorted = Array.from(shownLines).sort((a, b) => a - b);
+    const items: Array<
+      | { type: 'line'; lineNum: number; text: string }
+      | { type: 'gap'; from: number; to: number }
+    > = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const ln = sorted[i];
+      if (i > 0 && ln - sorted[i - 1] > 1) {
+        items.push({ type: 'gap', from: sorted[i - 1] + 1, to: ln - 1 });
+      }
+      items.push({ type: 'line', lineNum: ln, text: codeLines[ln - 1] ?? '' });
+    }
+    const maxShown = sorted[sorted.length - 1] || range.startLine;
+    const hiddenAheadCount = Math.max(0, Math.min(range.endLine, codeLines.length) - maxShown);
+    return { activeFnName, items, hiddenAheadCount };
+  }, [code, codeViewMode, trace, currentStep, resolved, stepIndex]);
+
+  useEffect(() => {
+    if (codeViewMode !== 'full' && activeLineSliceRef.current) {
+      activeLineSliceRef.current.scrollIntoView({ block: 'nearest' });
+    }
+  }, [stepIndex, codeViewMode]);
+
+  const bpSet = useMemo(() => new Set(breakpoints), [breakpoints]);
+
+  return (
+    <div className="flex-1 min-h-0 overflow-auto font-mono text-[13px] leading-[22px] py-1.5">
+      {sliceState.activeFnName && (
+        <div className="mx-2.5 mb-1.5 px-2.5 py-1 border border-subtle bg-elevated rounded-md text-[11px] font-sans flex items-center justify-between gap-2">
+          <span className="text-secondary truncate">
+            {t(locale, 'panel.focusingFn')}{' '}
+            <code className="font-mono font-semibold text-primary">
+              {sliceState.activeFnName}()
+            </code>{' '}
+            ·{' '}
+            {codeViewMode === 'progressive'
+              ? t(locale, 'panel.executedPlusNext')
+              : t(locale, 'panel.isolatedFn')}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCodeViewMode('full')}
+            className="text-[11px] text-secondary hover:text-primary hover:underline shrink-0"
+          >
+            {t(locale, 'panel.viewAll')}
+          </button>
+        </div>
+      )}
+
+      {sliceState.items.map((item) => {
+        if (item.type === 'gap') {
+          const count = item.to - item.from + 1;
+          return (
+            <div
+              key={`gap_${item.from}_${item.to}`}
+              className="flex items-center px-3 py-0.5 text-[11px] font-sans text-muted select-none"
+            >
+              <span className="w-10 shrink-0 text-right pr-3 font-mono">:</span>
+              <span className="px-1.5 py-0.5 bg-elevated border border-subtle rounded text-[10px]">
+                {count === 1
+                  ? t(locale, 'panel.omittedLine', { from: item.from })
+                  : t(locale, 'panel.omittedLines', { from: item.from, to: item.to })}
+              </span>
+            </div>
+          );
+        }
+
+        const isCurrent = currentStep?.line === item.lineNum;
+        const isNext = currentStep?.nextLine === item.lineNum && !isCurrent;
+        const hasBp = bpSet.has(item.lineNum);
+
+        return (
+          <div
+            key={item.lineNum}
+            ref={isCurrent ? activeLineSliceRef : null}
+            className={`flex items-center px-2 ${
+              isCurrent ? 'cm-exec-current' : isNext ? 'cm-exec-next' : ''
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => toggleBreakpoint(item.lineNum)}
+              title={t(locale, 'panel.breakpointTip')}
+              className="w-10 shrink-0 flex items-center justify-end gap-1.5 pr-2.5 select-none text-[11px] text-muted hover:text-accent-danger tabular-nums"
+            >
+              <span
+                className="w-[7px] h-[7px] rounded-full"
+                style={{ backgroundColor: hasBp ? '#F67070' : 'transparent' }}
+              />
+              <span>{item.lineNum}</span>
+            </button>
+            <pre className="whitespace-pre pr-4 text-primary">{item.text || ' '}</pre>
+          </div>
+        );
+      })}
+
+      {codeViewMode === 'progressive' && sliceState.hiddenAheadCount > 0 && (
+        <div className="px-3 pt-1.5">
+          <button
+            type="button"
+            onClick={() => setCodeViewMode('active_fn')}
+            className="text-[11px] font-sans px-2.5 py-1 bg-control hover:bg-hover text-primary rounded-md"
+          >
+            {t(locale, 'panel.remainingLines', {
+              count: sliceState.hiddenAheadCount,
+              fn: sliceState.activeFnName ?? '',
+            })}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+
 interface CodeEditorPanelProps {
   isMaximized?: boolean;
 }
@@ -175,7 +372,6 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const locale = useWorkbenchStore((s) => s.locale);
   const theme = useWorkbenchStore((s) => s.theme);
   const trace = useWorkbenchStore((s) => s.trace);
-  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const codeViewMode = useWorkbenchStore((s) => s.codeViewMode);
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
 
@@ -190,23 +386,12 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const themeCompartmentRef = useRef(new Compartment());
   const langCompartmentRef = useRef(new Compartment());
   const syncingDocRef = useRef(false);
-  const activeLineSliceRef = useRef<HTMLDivElement | null>(null);
-
-  const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
-  const currentStep = resolved?.step ?? null;
 
   // Keep live variable context in a ref for hoverTooltip without recreating editor
   const liveVarsRef = useRef<{
     activeVarVids: Record<string, number>;
     valuePool: readonly TraceValue[];
   }>({ activeVarVids: {}, valuePool: [] });
-
-  useEffect(() => {
-    liveVarsRef.current = {
-      activeVarVids: resolved?.activeVarVids ?? {},
-      valuePool: trace?.valuePool ?? [],
-    };
-  }, [resolved, trace?.valuePool]);
 
   const toggleBpRef = useRef(toggleBreakpoint);
   toggleBpRef.current = toggleBreakpoint;
@@ -365,26 +550,59 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
     }
   }, [code]);
 
-  // Sync active / next line highlights
+  // Imperatively sync active / next line highlights & hover context without React re-renders
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const currentLine = currentStep?.line ?? null;
-    const nextLine = currentStep?.nextLine ?? null;
-    const effects: StateEffect<unknown>[] = [
-      setExecLinesEffect.of({ currentLine, nextLine }),
-    ];
-    if (
-      codeViewMode === 'full' &&
-      currentLine &&
-      currentLine >= 1 &&
-      currentLine <= view.state.doc.lines
-    ) {
-      const lineObj = view.state.doc.line(currentLine);
-      effects.push(EditorView.scrollIntoView(lineObj.from, { y: 'nearest' }));
-    }
-    view.dispatch({ effects });
-  }, [currentStep?.line, currentStep?.nextLine, codeViewMode]);
+    const applyStepHighlight = (
+      activeTrace: TracePayload | null,
+      idx: number,
+      mode: CodeViewMode
+    ) => {
+      const resolvedStep = resolveStepState(activeTrace, idx);
+      liveVarsRef.current = {
+        activeVarVids: resolvedStep?.activeVarVids ?? {},
+        valuePool: activeTrace?.valuePool ?? [],
+      };
+      const view = viewRef.current;
+      if (!view) return;
+      const st = resolvedStep?.step ?? null;
+      const currentLine = st?.line ?? null;
+      const nextLine = st?.nextLine ?? null;
+      const effects: StateEffect<unknown>[] = [
+        setExecLinesEffect.of({ currentLine, nextLine }),
+      ];
+      if (
+        mode === 'full' &&
+        currentLine &&
+        currentLine >= 1 &&
+        currentLine <= view.state.doc.lines
+      ) {
+        const lineObj = view.state.doc.line(currentLine);
+        effects.push(EditorView.scrollIntoView(lineObj.from, { y: 'nearest' }));
+      }
+      view.dispatch({ effects });
+    };
+
+    const initial = useWorkbenchStore.getState();
+    applyStepHighlight(initial.trace, initial.stepIndex, initial.codeViewMode);
+
+    let prevTrace = initial.trace;
+    let prevIdx = initial.stepIndex;
+    let prevMode = initial.codeViewMode;
+
+    return useWorkbenchStore.subscribe((state) => {
+      if (
+        state.trace === prevTrace &&
+        state.stepIndex === prevIdx &&
+        state.codeViewMode === prevMode
+      ) {
+        return;
+      }
+      prevTrace = state.trace;
+      prevIdx = state.stepIndex;
+      prevMode = state.codeViewMode;
+      applyStepHighlight(state.trace, state.stepIndex, state.codeViewMode);
+    });
+  }, []);
 
   // Sync breakpoints gutter
   useEffect(() => {
@@ -422,103 +640,12 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
     view.dispatch(setDiagnostics(view.state, diags));
   }, [trace]);
 
-  // Compute focused slice for 'active_fn' and 'progressive' modes
-  const sliceState = useMemo(() => {
-    if (codeViewMode === 'full' || !trace || !currentStep || !resolved) {
-      return { activeFnName: null as string | null, items: [], hiddenAheadCount: 0 };
-    }
-    const codeLines = code.split('\n');
-    const topFrame = resolved.callStack[resolved.callStack.length - 1];
-    const activeFnName = topFrame?.functionName ?? null;
-    const range = activeFnName ? trace.functionRanges[activeFnName] : undefined;
-    if (!range) {
-      return {
-        activeFnName,
-        items: codeLines.map((text, idx) => ({ type: 'line' as const, lineNum: idx + 1, text })),
-        hiddenAheadCount: 0,
-      };
-    }
-
-    if (codeViewMode === 'active_fn') {
-      const items: Array<{ type: 'line'; lineNum: number; text: string }> = [];
-      for (let ln = range.startLine; ln <= Math.min(range.endLine, codeLines.length); ln++) {
-        items.push({ type: 'line', lineNum: ln, text: codeLines[ln - 1] ?? '' });
-      }
-      return { activeFnName, items, hiddenAheadCount: 0 };
-    }
-
-    // Progressive mode: only lines executed inside the current frame up to stepIndex + nextLine
-    const shownLines = new Set<number>([range.startLine]);
-    let curDepth = 0;
-    const frameDepthMap = new Map<string, number>();
-    for (let i = 0; i <= stepIndex; i++) {
-      const st = trace.steps[i];
-      if (!st) break;
-      if (st.diff.stackPopCount) {
-        curDepth = Math.max(0, curDepth - st.diff.stackPopCount);
-      }
-      if (st.diff.stackPushedFrames) {
-        for (const f of st.diff.stackPushedFrames) {
-          curDepth++;
-          frameDepthMap.set(f.frameId, curDepth);
-        }
-      }
-      if (st.line >= range.startLine && st.line <= range.endLine) {
-        // Track lines executed while active function was at top
-        if (st.eventType !== 'call' || i === stepIndex) {
-          shownLines.add(st.line);
-        }
-      }
-    }
-
-    if (currentStep.line >= range.startLine && currentStep.line <= range.endLine) {
-      shownLines.add(currentStep.line);
-    }
-    if (
-      currentStep.nextLine &&
-      currentStep.nextLine >= range.startLine &&
-      currentStep.nextLine <= range.endLine
-    ) {
-      shownLines.add(currentStep.nextLine);
-    }
-
-    const sorted = Array.from(shownLines).sort((a, b) => a - b);
-    const items: Array<
-      | { type: 'line'; lineNum: number; text: string }
-      | { type: 'gap'; from: number; to: number }
-    > = [];
-    for (let i = 0; i < sorted.length; i++) {
-      const ln = sorted[i];
-      if (i > 0 && ln - sorted[i - 1] > 1) {
-        items.push({ type: 'gap', from: sorted[i - 1] + 1, to: ln - 1 });
-      }
-      items.push({ type: 'line', lineNum: ln, text: codeLines[ln - 1] ?? '' });
-    }
-    const maxShown = sorted[sorted.length - 1] || range.startLine;
-    const hiddenAheadCount = Math.max(0, Math.min(range.endLine, codeLines.length) - maxShown);
-    return { activeFnName, items, hiddenAheadCount };
-  }, [code, codeViewMode, trace, currentStep, resolved, stepIndex]);
-
-  useEffect(() => {
-    if (codeViewMode !== 'full' && activeLineSliceRef.current) {
-      activeLineSliceRef.current.scrollIntoView({ block: 'nearest' });
-    }
-  }, [stepIndex, codeViewMode]);
-
-  const fileLabel =
-    codeViewMode !== 'full' &&
-    sliceState.activeFnName &&
-    sliceState.activeFnName !== '<module>'
-      ? `${sliceState.activeFnName}()`
-      : language === 'python'
-      ? 'solution.py'
-      : 'solution.cpp';
-
-  const bpSet = useMemo(() => new Set(breakpoints), [breakpoints]);
+  const fileLabel = language === 'python' ? 'Solution.py' : 'Solution.cpp';
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
       <PanelHeader
+        icon={<CodeIcon className="w-3.5 h-3.5" />}
         title={fileLabel}
         meta={
           trace ? t(locale, 'panel.stepsCount', { count: trace.metadata.totalSteps }) : undefined
@@ -526,7 +653,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('code')}
         rightSlot={
-          <div className="flex items-center border border-subtle bg-panel rounded p-0.5">
+          <div className="flex items-center bg-stage rounded-md p-0.5">
             {(
               [
                 { id: 'full', label: t(locale, 'panel.modeAll'), tip: t(locale, 'panel.modeAllTip') },
@@ -547,9 +674,9 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
                 type="button"
                 title={opt.tip}
                 onClick={() => setCodeViewMode(opt.id)}
-                className={`px-2 py-0.5 text-[10px] font-medium rounded-sm transition-colors duration-100 ${
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
                   codeViewMode === opt.id
-                    ? 'bg-accent-primary text-white'
+                    ? 'bg-control text-primary'
                     : 'text-secondary hover:text-primary'
                 }`}
               >
@@ -570,91 +697,15 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
 
       {/* Focused Function / Step-by-step read-only slice */}
       {codeViewMode !== 'full' && (
-        <div className="flex-1 min-h-0 overflow-auto font-mono text-[13px] leading-[22px] py-1.5">
-          {sliceState.activeFnName && (
-            <div className="mx-2.5 mb-1.5 px-2 py-1 border border-subtle bg-elevated text-[11px] font-sans flex items-center justify-between gap-2">
-              <span className="text-secondary truncate">
-                {t(locale, 'panel.focusingFn')}{' '}
-                <code className="font-mono font-semibold text-primary">
-                  {sliceState.activeFnName}()
-                </code>{' '}
-                ·{' '}
-                {codeViewMode === 'progressive'
-                  ? t(locale, 'panel.executedPlusNext')
-                  : t(locale, 'panel.isolatedFn')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setCodeViewMode('full')}
-                className="text-[10px] text-accent-primary hover:underline shrink-0"
-              >
-                {t(locale, 'panel.viewAll')}
-              </button>
-            </div>
-          )}
-
-          {sliceState.items.map((item) => {
-            if (item.type === 'gap') {
-              const count = item.to - item.from + 1;
-              return (
-                <div
-                  key={`gap_${item.from}_${item.to}`}
-                  className="flex items-center px-3 py-0.5 text-[11px] font-sans text-muted select-none"
-                >
-                  <span className="w-10 shrink-0 text-right pr-3 font-mono">:</span>
-                  <span className="px-1.5 py-0.5 bg-elevated border border-subtle text-[10px]">
-                    {count === 1
-                      ? t(locale, 'panel.omittedLine', { from: item.from })
-                      : t(locale, 'panel.omittedLines', { from: item.from, to: item.to })}
-                  </span>
-                </div>
-              );
-            }
-
-            const isCurrent = currentStep?.line === item.lineNum;
-            const isNext = currentStep?.nextLine === item.lineNum && !isCurrent;
-            const hasBp = bpSet.has(item.lineNum);
-
-            return (
-              <div
-                key={item.lineNum}
-                ref={isCurrent ? activeLineSliceRef : null}
-                className={`flex items-center px-2 ${
-                  isCurrent ? 'cm-exec-current' : isNext ? 'cm-exec-next' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => toggleBreakpoint(item.lineNum)}
-                  title={t(locale, 'panel.breakpointTip')}
-                  className="w-10 shrink-0 flex items-center justify-end gap-1.5 pr-2.5 select-none text-[11px] text-muted hover:text-accent-danger tabular-nums"
-                >
-                  <span
-                    className="w-[7px] h-[7px] rounded-full"
-                    style={{ backgroundColor: hasBp ? '#F67070' : 'transparent' }}
-                  />
-                  <span>{item.lineNum}</span>
-                </button>
-                <pre className="whitespace-pre pr-4 text-primary">{item.text || ' '}</pre>
-              </div>
-            );
-          })}
-
-          {codeViewMode === 'progressive' && sliceState.hiddenAheadCount > 0 && (
-            <div className="px-3 pt-1.5">
-              <button
-                type="button"
-                onClick={() => setCodeViewMode('active_fn')}
-                className="text-[11px] font-sans px-2 py-1 border border-subtle bg-elevated text-secondary hover:text-primary hover:border-active rounded"
-              >
-                {t(locale, 'panel.remainingLines', {
-                  count: sliceState.hiddenAheadCount,
-                  fn: sliceState.activeFnName ?? '',
-                })}
-              </button>
-            </div>
-          )}
-        </div>
+        <FocusedCodeSlice
+          code={code}
+          codeViewMode={codeViewMode}
+          trace={trace}
+          breakpoints={breakpoints}
+          locale={locale}
+          toggleBreakpoint={toggleBreakpoint}
+          setCodeViewMode={setCodeViewMode}
+        />
       )}
     </div>
   );

@@ -243,7 +243,9 @@ export default React.memo(function StlContainerVisualizer({
 
   return (
     <div
-      className="h-full min-h-0 flex flex-col bg-panel overflow-hidden"
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
       style={isMutated ? { boxShadow: 'inset 0 0 0 1px #F67070' } : undefined}
     >
       <PanelHeader

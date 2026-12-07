@@ -4,7 +4,7 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
-import { resolveStepState } from '../types/traceHelpers';
+import { readArrayElements, resolveStepState } from '../types/traceHelpers';
 
 interface ParsedEdge {
   id: string;
@@ -33,7 +33,7 @@ function getNumArray(
   if (vid === undefined) return null;
   const v = pool[vid];
   if (v?.kind !== 'array') return null;
-  return v.elementVids.map((id) => getNum(pool, id) ?? 0);
+  return readArrayElements(v).map((id) => getNum(pool, id) ?? 0);
 }
 
 interface GraphEdgeSvgProps {
@@ -295,8 +295,9 @@ export default React.memo(function GraphVisualizer({
         : 0;
     for (let i = 0; i < explicitN; i++) nodesSet.add(i);
 
+    const targetElems = readArrayElements(target);
     if (format === 'edges') {
-      target.elementVids.forEach((eVid, idx) => {
+      targetElems.forEach((eVid, idx) => {
         const ev = pool[eVid];
         if (!ev) return;
         let u: number | null = null;
@@ -306,14 +307,15 @@ export default React.memo(function GraphVisualizer({
           u = getNum(pool, ev.fields.u ?? ev.fields.a ?? ev.fields.from);
           v = getNum(pool, ev.fields.v ?? ev.fields.b ?? ev.fields.to);
           w = getNum(pool, ev.fields.w ?? ev.fields.weight ?? ev.fields.cost);
-        } else if (ev.kind === 'array' && ev.elementVids.length >= 2) {
-          if (ev.elementVids.length >= 3) {
-            u = getNum(pool, ev.elementVids[0]);
-            v = getNum(pool, ev.elementVids[1]);
-            w = getNum(pool, ev.elementVids[2]);
-          } else {
-            u = getNum(pool, ev.elementVids[0]);
-            v = getNum(pool, ev.elementVids[1]);
+        } else if (ev.kind === 'array') {
+          const evElems = readArrayElements(ev);
+          if (evElems.length >= 3) {
+            u = getNum(pool, evElems[0]);
+            v = getNum(pool, evElems[1]);
+            w = getNum(pool, evElems[2]);
+          } else if (evElems.length >= 2) {
+            u = getNum(pool, evElems[0]);
+            v = getNum(pool, evElems[1]);
           }
         }
         if (u !== null && v !== null) {
@@ -323,12 +325,12 @@ export default React.memo(function GraphVisualizer({
         }
       });
     } else if (format === 'matrix') {
-      const n = target.elementVids.length;
+      const n = targetElems.length;
       for (let u = 0; u < n; u++) nodesSet.add(u);
-      target.elementVids.forEach((rowVid, u) => {
+      targetElems.forEach((rowVid, u) => {
         const row = pool[rowVid];
         if (row?.kind !== 'array') return;
-        row.elementVids.forEach((cellVid, v) => {
+        readArrayElements(row).forEach((cellVid, v) => {
           const w = getNum(pool, cellVid);
           if (w !== null && w > 0 && w < 1e8) {
             parsedEdges.push({ id: `m_${u}_${v}`, u, v, w, edgeIndex: parsedEdges.length });
@@ -337,12 +339,12 @@ export default React.memo(function GraphVisualizer({
       });
     } else {
       // Adjacency list: adj[u] contains v or pair(v, w) or [v, w]
-      const n = target.elementVids.length;
+      const n = targetElems.length;
       for (let u = 0; u < n; u++) nodesSet.add(u);
-      target.elementVids.forEach((rowVid, u) => {
+      targetElems.forEach((rowVid, u) => {
         const row = pool[rowVid];
         if (row?.kind !== 'array') return;
-        row.elementVids.forEach((itemVid, j) => {
+        readArrayElements(row).forEach((itemVid, j) => {
           const item = pool[itemVid];
           if (!item) return;
           if (item.kind === 'primitive' && typeof item.value === 'number') {
@@ -355,12 +357,15 @@ export default React.memo(function GraphVisualizer({
               nodesSet.add(v);
               parsedEdges.push({ id: `a_${u}_${j}`, u, v, w, edgeIndex: parsedEdges.length });
             }
-          } else if (item.kind === 'array' && item.elementVids.length >= 1) {
-            const v = getNum(pool, item.elementVids[0]);
-            const w = item.elementVids.length >= 2 ? getNum(pool, item.elementVids[1]) : null;
-            if (v !== null) {
-              nodesSet.add(v);
-              parsedEdges.push({ id: `a_${u}_${j}`, u, v, w, edgeIndex: parsedEdges.length });
+          } else if (item.kind === 'array') {
+            const itemElems = readArrayElements(item);
+            if (itemElems.length >= 1) {
+              const v = getNum(pool, itemElems[0]);
+              const w = itemElems.length >= 2 ? getNum(pool, itemElems[1]) : null;
+              if (v !== null) {
+                nodesSet.add(v);
+                parsedEdges.push({ id: `a_${u}_${j}`, u, v, w, edgeIndex: parsedEdges.length });
+              }
             }
           } else if (item.kind === 'struct') {
             const v = getNum(pool, item.fields.v ?? item.fields.to ?? item.fields.node);
@@ -501,7 +506,11 @@ export default React.memo(function GraphVisualizer({
   }, [resolved, distVar]);
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
+    >
       <PanelHeader
         title={`${t(locale, 'viz.graphTitle')} · ${varName}`}
         meta={directed ? t(locale, 'viz.directed') : t(locale, 'viz.undirected')}
@@ -531,9 +540,9 @@ export default React.memo(function GraphVisualizer({
                 scheduleApplyTransform();
               }}
               title={t(locale, 'viz.zoomOut')}
-              className="h-5 w-5 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary"
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
             >
-              <ZoomOutIcon className="w-3 h-3" />
+              <ZoomOutIcon className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -542,9 +551,9 @@ export default React.memo(function GraphVisualizer({
                 scheduleApplyTransform();
               }}
               title={t(locale, 'viz.zoomIn')}
-              className="h-5 w-5 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary"
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
             >
-              <ZoomInIcon className="w-3 h-3" />
+              <ZoomInIcon className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -555,9 +564,9 @@ export default React.memo(function GraphVisualizer({
                 scheduleApplyTransform();
               }}
               title={t(locale, 'viz.resetLayout')}
-              className="h-5 w-5 flex items-center justify-center rounded border border-subtle hover:border-active bg-panel text-secondary hover:text-primary"
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
             >
-              <RotateCcwIcon className="w-3 h-3" />
+              <RotateCcwIcon className="w-3.5 h-3.5" />
             </button>
           </div>
         }

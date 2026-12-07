@@ -1,14 +1,24 @@
+const canvasSvgExporters = new WeakMap<HTMLCanvasElement, () => string>();
+
+export function registerCanvasSvgExporter(
+  canvas: HTMLCanvasElement,
+  buildSvg: () => string
+): void {
+  canvasSvgExporters.set(canvas, buildSvg);
+}
+
 function resolveCssVariables(svgMarkup: string): string {
   const styles = getComputedStyle(document.documentElement);
   const vars: Record<string, string> = {
-    '--bg-canvas': styles.getPropertyValue('--bg-canvas').trim() || '#0B0C0E',
-    '--bg-panel': styles.getPropertyValue('--bg-panel').trim() || '#111215',
-    '--bg-elevated': styles.getPropertyValue('--bg-elevated').trim() || '#16181D',
-    '--border-subtle': styles.getPropertyValue('--border-subtle').trim() || '#23262E',
-    '--border-active': styles.getPropertyValue('--border-active').trim() || '#343946',
-    '--text-primary': styles.getPropertyValue('--text-primary').trim() || '#EDEDEF',
-    '--text-secondary': styles.getPropertyValue('--text-secondary').trim() || '#8B909E',
-    '--text-muted': styles.getPropertyValue('--text-muted').trim() || '#525766',
+    '--bg-canvas': styles.getPropertyValue('--bg-canvas').trim() || '#0F0F0F',
+    '--bg-stage': styles.getPropertyValue('--bg-stage').trim() || '#141416',
+    '--bg-panel': styles.getPropertyValue('--bg-panel').trim() || '#1A1A1C',
+    '--bg-elevated': styles.getPropertyValue('--bg-elevated').trim() || '#222226',
+    '--border-subtle': styles.getPropertyValue('--border-subtle').trim() || '#27272A',
+    '--border-active': styles.getPropertyValue('--border-active').trim() || '#3A3A40',
+    '--text-primary': styles.getPropertyValue('--text-primary').trim() || '#F4F4F5',
+    '--text-secondary': styles.getPropertyValue('--text-secondary').trim() || '#A1A1AA',
+    '--text-muted': styles.getPropertyValue('--text-muted').trim() || '#71717A',
   };
 
   let out = svgMarkup;
@@ -18,11 +28,30 @@ function resolveCssVariables(svgMarkup: string): string {
   return out;
 }
 
+function findPrimaryCanvas(stageEl: HTMLElement): HTMLCanvasElement | null {
+  const canvases = Array.from(stageEl.querySelectorAll('canvas'));
+  return canvases.reduce<HTMLCanvasElement | null>((best, cur) => {
+    if (cur.width === 0 || cur.height === 0) return best;
+    const r = cur.getBoundingClientRect();
+    const br = best?.getBoundingClientRect();
+    if (!best) return cur;
+    return r.width * r.height > (br?.width ?? 0) * (br?.height ?? 0) ? cur : best;
+  }, null);
+}
+
 function buildStandaloneSvgString(stageEl: HTMLElement): string {
   const styles = getComputedStyle(document.documentElement);
-  const bgCanvas = styles.getPropertyValue('--bg-canvas').trim() || '#0B0C0E';
-  const textPrimary = styles.getPropertyValue('--text-primary').trim() || '#EDEDEF';
-  const borderSubtle = styles.getPropertyValue('--border-subtle').trim() || '#23262E';
+  const bgCanvas = styles.getPropertyValue('--bg-stage').trim() || '#141416';
+  const textPrimary = styles.getPropertyValue('--text-primary').trim() || '#F4F4F5';
+  const borderSubtle = styles.getPropertyValue('--border-subtle').trim() || '#27272A';
+
+  const canvas = findPrimaryCanvas(stageEl);
+  if (canvas) {
+    const exporter = canvasSvgExporters.get(canvas);
+    if (exporter) {
+      return resolveCssVariables(exporter());
+    }
+  }
 
   const svgs = Array.from(stageEl.querySelectorAll('svg'));
   const targetSvg = svgs.reduce<SVGSVGElement | null>((best, cur) => {
@@ -276,11 +305,27 @@ export async function exportActiveVisualizerGif(options: {
   }
 
   const frames: Uint8Array[] = [];
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = width;
+  offCanvas.height = height;
+  const offCtx = offCanvas.getContext('2d');
+  const stageBg =
+    getComputedStyle(document.documentElement).getPropertyValue('--bg-stage').trim() || '#141416';
+
   for (const idx of indices) {
     setStepIndex(idx);
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
-    const svgStr = buildStandaloneSvgString(stageEl);
-    frames.push(await svgStringToPixels(svgStr, width, height));
+    const liveCanvas = findPrimaryCanvas(stageEl);
+    if (liveCanvas && offCtx) {
+      offCtx.fillStyle = stageBg;
+      offCtx.fillRect(0, 0, width, height);
+      offCtx.drawImage(liveCanvas, 0, 0, width, height);
+      const data = offCtx.getImageData(0, 0, width, height).data;
+      frames.push(quantizeRgbaToPalette64(data));
+    } else {
+      const svgStr = buildStandaloneSvgString(stageEl);
+      frames.push(await svgStringToPixels(svgStr, width, height));
+    }
   }
 
   setStepIndex(currentStepIndex);

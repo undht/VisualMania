@@ -18,6 +18,42 @@ import type {
 } from './trace';
 
 export const KEYFRAME_INTERVAL = 32;
+export const ARRAY_CHUNK_SIZE = 32;
+
+export function getArrayLength(arr: ArrayValue): number {
+  if (arr.chunks) return arr.length ?? 0;
+  return arr.elementVids.length;
+}
+
+export function getArrayElementAt(arr: ArrayValue, index: number): number | undefined {
+  if (index < 0) return undefined;
+  if (arr.chunks) {
+    const len = arr.length ?? 0;
+    if (index >= len) return undefined;
+    const cIdx = Math.floor(index / ARRAY_CHUNK_SIZE);
+    const offset = index % ARRAY_CHUNK_SIZE;
+    return arr.chunks[cIdx]?.[offset];
+  }
+  return arr.elementVids[index];
+}
+
+export function readArrayElements(arr: ArrayValue): readonly number[] {
+  if (!arr.chunks) return arr.elementVids;
+  const out: number[] = [];
+  for (let i = 0; i < arr.chunks.length; i++) {
+    const ch = arr.chunks[i];
+    for (let j = 0; j < ch.length; j++) out.push(ch[j]);
+  }
+  return out;
+}
+
+function buildArrayChunks(elements: readonly number[]): number[][] {
+  const chunks: number[][] = [];
+  for (let i = 0; i < elements.length; i += ARRAY_CHUNK_SIZE) {
+    chunks.push(elements.slice(i, i + ARRAY_CHUNK_SIZE));
+  }
+  return chunks;
+}
 
 /**
  * Allocates immutable TraceValue entries with deduplication for small primitives
@@ -60,11 +96,46 @@ export class ValuePoolBuilder {
     is2D?: boolean
   ): number {
     const vid = this.pool.length;
+    const cap = capacity ?? elementVids.length;
+    if (elementVids.length > ARRAY_CHUNK_SIZE) {
+      const node: ArrayValue = {
+        kind: 'array',
+        typeName,
+        elementVids: [],
+        chunks: buildArrayChunks(elementVids),
+        length: elementVids.length,
+        capacity: cap,
+        is2D,
+      };
+      this.pool.push(node);
+      return vid;
+    }
     const node: ArrayValue = {
       kind: 'array',
       typeName,
       elementVids: [...elementVids],
-      capacity: capacity ?? elementVids.length,
+      capacity: cap,
+      is2D,
+    };
+    this.pool.push(node);
+    return vid;
+  }
+
+  private allocChunkedArray(
+    typeName: string,
+    chunks: readonly (readonly number[])[],
+    length: number,
+    capacity: number,
+    is2D?: boolean
+  ): number {
+    const vid = this.pool.length;
+    const node: ArrayValue = {
+      kind: 'array',
+      typeName,
+      elementVids: [],
+      chunks,
+      length,
+      capacity,
       is2D,
     };
     this.pool.push(node);
@@ -152,6 +223,16 @@ export class ValuePoolBuilder {
     if (arr.kind !== 'array') {
       throw new Error(`Expected array at vid ${arrayVid}`);
     }
+    if (arr.chunks) {
+      const len = arr.length ?? 0;
+      const chunkIdx = Math.floor(index / ARRAY_CHUNK_SIZE);
+      const offset = index % ARRAY_CHUNK_SIZE;
+      const nextChunks = [...arr.chunks];
+      const modifiedChunk = [...(nextChunks[chunkIdx] ?? [])];
+      modifiedChunk[offset] = valueVid;
+      nextChunks[chunkIdx] = modifiedChunk;
+      return this.allocChunkedArray(arr.typeName, nextChunks, len, arr.capacity, arr.is2D);
+    }
     const nextElems = [...arr.elementVids];
     nextElems[index] = valueVid;
     return this.allocArray(arr.typeName, nextElems, arr.capacity, arr.is2D);
@@ -162,13 +243,27 @@ export class ValuePoolBuilder {
     if (arr.kind !== 'array') {
       throw new Error(`Expected array at vid ${arrayVid}`);
     }
-    const nextElems = [...arr.elementVids, valueVid];
+    const curLen = getArrayLength(arr);
+    const nextLen = curLen + 1;
     const nextCap =
-      arr.capacity < nextElems.length
+      arr.capacity < nextLen
         ? arr.capacity === 0
           ? 1
           : arr.capacity * 2
         : arr.capacity;
+
+    if (arr.chunks) {
+      const nextChunks = [...arr.chunks];
+      const lastChunk = nextChunks[nextChunks.length - 1];
+      if (lastChunk && lastChunk.length < ARRAY_CHUNK_SIZE) {
+        nextChunks[nextChunks.length - 1] = [...lastChunk, valueVid];
+      } else {
+        nextChunks.push([valueVid]);
+      }
+      return this.allocChunkedArray(arr.typeName, nextChunks, nextLen, nextCap, arr.is2D);
+    }
+
+    const nextElems = [...arr.elementVids, valueVid];
     return this.allocArray(arr.typeName, nextElems, nextCap, arr.is2D);
   }
 
@@ -176,6 +271,21 @@ export class ValuePoolBuilder {
     const arr = this.get(arrayVid);
     if (arr.kind !== 'array') {
       throw new Error(`Expected array at vid ${arrayVid}`);
+    }
+    if (arr.chunks) {
+      const nextLen = Math.max(0, (arr.length ?? 0) - 1);
+      if (nextLen <= ARRAY_CHUNK_SIZE) {
+        const flat = readArrayElements(arr).slice(0, nextLen);
+        return this.allocArray(arr.typeName, flat, arr.capacity, arr.is2D);
+      }
+      const nextChunks = [...arr.chunks];
+      const lastChunk = nextChunks[nextChunks.length - 1] ?? [];
+      if (lastChunk.length <= 1) {
+        nextChunks.pop();
+      } else {
+        nextChunks[nextChunks.length - 1] = lastChunk.slice(0, -1);
+      }
+      return this.allocChunkedArray(arr.typeName, nextChunks, nextLen, arr.capacity, arr.is2D);
     }
     const nextElems = arr.elementVids.slice(0, -1);
     return this.allocArray(arr.typeName, nextElems, arr.capacity, arr.is2D);
@@ -331,6 +441,15 @@ let lastResolvedTrace: TracePayload | null = null;
 let lastResolvedIdx = -1;
 let lastResolvedState: ResolvedStepState | null = null;
 const stepCache = new Map<number, ResolvedStepState>();
+const MAX_STEP_CACHE_SIZE = 24;
+
+export function clearStepCache(): void {
+  cachedTraceRef = null;
+  lastResolvedTrace = null;
+  lastResolvedIdx = -1;
+  lastResolvedState = null;
+  stepCache.clear();
+}
 
 export function getStdoutAtStep(trace: TracePayload | null, stepIndex: number): string {
   if (!trace || trace.steps.length === 0) return '';
@@ -340,7 +459,7 @@ export function getStdoutAtStep(trace: TracePayload | null, stepIndex: number): 
 
 /**
  * Reconstructs the immutable variable environment at `stepIndex` using the nearest
- * keyframe + sequential diffs, with a tiny sliding cache for O(1) playback.
+ * keyframe + sequential diffs, with a strictly bounded LRU cache for O(1) playback.
  */
 export function resolveStepState(
   trace: TracePayload | null,
@@ -360,6 +479,9 @@ export function resolveStepState(
 
   const cached = stepCache.get(clamped);
   if (cached) {
+    // Refresh LRU recency
+    stepCache.delete(clamped);
+    stepCache.set(clamped, cached);
     lastResolvedTrace = trace;
     lastResolvedIdx = clamped;
     lastResolvedState = cached;
@@ -409,7 +531,7 @@ export function resolveStepState(
     activeVarVids,
   };
 
-  if (stepCache.size > 16) {
+  if (stepCache.size >= MAX_STEP_CACHE_SIZE) {
     const oldestKey = stepCache.keys().next().value;
     if (oldestKey !== undefined) stepCache.delete(oldestKey);
   }
@@ -438,11 +560,13 @@ export function formatTraceValueShort(
     }
     case 'array': {
       const limit = depth > 0 ? 4 : 5;
-      const preview = val.elementVids
-        .slice(0, limit)
-        .map((id) => formatTraceValueShort(valuePool, id, depth + 1))
-        .join(', ');
-      return `[${preview}${val.elementVids.length > limit ? ', …' : ''}]`;
+      const len = getArrayLength(val);
+      const count = Math.min(limit, len);
+      const parts: string[] = [];
+      for (let i = 0; i < count; i++) {
+        parts.push(formatTraceValueShort(valuePool, getArrayElementAt(val, i), depth + 1));
+      }
+      return `[${parts.join(', ')}${len > limit ? ', …' : ''}]`;
     }
     case 'stl_linear': {
       const preview = val.elementVids

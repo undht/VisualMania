@@ -163,8 +163,10 @@ function clampPct(val: number, min: number, max: number): number {
 
 export const VisualizerStage = React.memo(function VisualizerStage({
   isDesktop,
+  topBarSlot,
 }: {
   isDesktop: boolean;
+  topBarSlot?: React.ReactNode;
 }) {
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
@@ -218,27 +220,30 @@ export const VisualizerStage = React.memo(function VisualizerStage({
   return (
     <div
       ref={stageSplitRef}
-      className="flex-1 min-h-0 flex flex-col overflow-hidden"
+      className="flex-1 min-h-0 flex flex-col gap-1.5 lg:gap-0 overflow-hidden"
     >
-      {/* Top Primary Visual Stage */}
+      {/* Top Primary Visual Card (NarrationBar + PredictOverlay + Primary Visualizer) */}
       <div
         data-viz-stage="primary"
         style={isDesktop ? { height: `${topStagePct}%` } : undefined}
-        className="shrink-0 min-h-[220px] lg:min-h-0 flex flex-col divide-y divide-subtle overflow-y-auto bg-panel"
+        className="shrink-0 min-h-[220px] lg:min-h-0 flex flex-col rounded-lg border border-subtle bg-panel overflow-hidden"
       >
-        {resolved && primaryViews.length > 0 ? (
-          primaryViews.map((view) => (
-            <div key={view.id} className="flex-1 min-h-[160px] flex flex-col">
-              {renderViewByDescriptor(view, false, loadingLabel)}
+        {topBarSlot}
+        <div className="flex-1 min-h-0 flex flex-col divide-y divide-subtle overflow-y-auto">
+          {resolved && primaryViews.length > 0 ? (
+            primaryViews.map((view) => (
+              <div key={view.id} className="flex-1 min-h-[160px] flex flex-col">
+                {renderViewByDescriptor(view, false, loadingLabel)}
+              </div>
+            ))
+          ) : (
+            <div className="viz-dot-grid flex-1 flex items-center justify-center p-4 text-center text-xs text-muted">
+              {trace && trace.detectedViews.length > 0
+                ? t(locale, 'viz.stagePlaceholder')
+                : t(locale, 'viz.noStructures')}
             </div>
-          ))
-        ) : (
-          <div className="viz-dot-grid flex-1 flex items-center justify-center p-4 text-center text-xs text-muted">
-            {trace && trace.detectedViews.length > 0
-              ? t(locale, 'viz.stagePlaceholder')
-              : t(locale, 'viz.noStructures')}
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {isDesktop && (
@@ -253,16 +258,16 @@ export const VisualizerStage = React.memo(function VisualizerStage({
         />
       )}
 
-      {/* Bottom Row: Secondary Visualizers (side-by-side) + Variable Inspector */}
+      {/* Bottom Row: Secondary Visualizers Card + Variables Card */}
       <div
         ref={bottomRowRef}
-        className="flex-1 min-h-[160px] lg:min-h-0 flex flex-col lg:flex-row overflow-hidden"
+        className="flex-1 min-h-[160px] lg:min-h-0 flex flex-col gap-1.5 lg:gap-0 lg:flex-row overflow-hidden"
       >
         {secondaryViews.length > 0 && (
           <>
             <div
               style={isDesktop ? { width: `${bottomLeftPct}%` } : undefined}
-              className="shrink-0 min-h-[120px] lg:min-h-0 h-full flex flex-col divide-y divide-subtle overflow-y-auto"
+              className="shrink-0 min-h-[120px] lg:min-h-0 h-full flex flex-col divide-y divide-subtle overflow-y-auto rounded-lg border border-subtle bg-panel"
             >
               {secondaryViews.map((view) => (
                 <div key={view.id} className="flex-1 min-h-[120px] flex flex-col">

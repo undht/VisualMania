@@ -173,3 +173,86 @@ export const AlertTriangleIcon = (p: IconProps) => (
     <line x1="12" y1="17" x2="12.01" y2="17" />
   </SvgIcon>
 );
+
+export const ShareIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <circle cx="18" cy="5" r="3" />
+    <circle cx="6" cy="12" r="3" />
+    <circle cx="18" cy="19" r="3" />
+    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+    <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+  </SvgIcon>
+);
+
+export const DownloadIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </SvgIcon>
+);
+
+export const ColumnsIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <line x1="12" y1="3" x2="12" y2="21" />
+  </SvgIcon>
+);
+
+export const CodeIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <polyline points="16 18 22 12 16 6" />
+    <polyline points="8 6 2 12 8 18" />
+  </SvgIcon>
+);
+
+export const TerminalIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <polyline points="4 17 10 11 4 5" />
+    <line x1="12" y1="19" x2="20" y2="19" />
+  </SvgIcon>
+);
+
+export const FileOutputIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4" />
+    <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+    <path d="M2 15h10" />
+    <path d="m5 12-3 3 3 3" />
+  </SvgIcon>
+);
+
+export const VariablesIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <line x1="4" y1="9" x2="20" y2="9" />
+    <line x1="4" y1="15" x2="20" y2="15" />
+    <line x1="10" y1="3" x2="8" y2="21" />
+    <line x1="16" y1="3" x2="14" y2="21" />
+  </SvgIcon>
+);
+
+export const FilterIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+  </SvgIcon>
+);
+
+export const ActivityIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+  </SvgIcon>
+);
+
+export const TargetIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="5" />
+    <circle cx="12" cy="12" r="1" />
+  </SvgIcon>
+);
+
+export const CheckIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <polyline points="20 6 9 17 4 12" />
+  </SvgIcon>
+);

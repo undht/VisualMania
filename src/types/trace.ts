@@ -21,6 +21,8 @@ export interface ArrayValue {
   readonly kind: 'array';
   readonly typeName: string;
   readonly elementVids: readonly number[];
+  readonly chunks?: readonly (readonly number[])[];
+  readonly length?: number;
   readonly capacity: number;
   readonly is2D?: boolean;
 }
@@ -247,6 +249,15 @@ export interface TracePayload {
   keyframes: Record<number, KeyframeSnapshot>;
   steps: TraceStep[];
   interactiveLog?: InteractiveExchange[];
+  opsProfileData?: {
+    comparisons: Uint32Array;
+    recursiveCalls: Uint32Array;
+    arrayAccesses: Uint32Array;
+    stlOps: Uint32Array;
+    totalOps: Uint32Array;
+    estimatedComplexity: string;
+  };
+  stepMeta?: Int32Array;
 }
 
 export interface ResolvedStepState {

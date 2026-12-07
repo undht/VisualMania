@@ -18,6 +18,9 @@ import {
   cloneFrame,
   computeStepDiff,
   formatTraceValueShort,
+  getArrayElementAt,
+  getArrayLength,
+  readArrayElements,
 } from '../../types/traceHelpers';
 import { parseVizDirectives } from '../directives';
 import type {
@@ -217,7 +220,7 @@ export function executeCppTrace(
     }
     const prevVal = pool.get(prevVid);
     if (val.kind === 'array' && prevVal.kind === 'array') {
-      if (val.elementVids.length >= prevVal.elementVids.length) {
+      if (getArrayLength(val) >= getArrayLength(prevVal)) {
         seenVarVids.set(name, vid);
       }
       return;
@@ -518,17 +521,18 @@ export function executeCppTrace(
       const idxVal = pool.get(idxVid);
 
       if (container.kind === 'array') {
+        const len = getArrayLength(container);
         const idx = idxVal.kind === 'primitive' ? Math.trunc(Number(idxVal.value)) : -1;
-        if (idx < 0 || idx >= container.elementVids.length) {
+        if (idx < 0 || idx >= len) {
           throw {
             line: expr.line,
-            message: `Index ${idx} out of bounds for '${parentRef.varName}' (size ${container.elementVids.length})`,
+            message: `Index ${idx} out of bounds for '${parentRef.varName}' (size ${len})`,
           };
         }
         return {
           varName: parentRef.varName,
           indices: [...parentRef.indices, idx],
-          get: () => container.elementVids[idx],
+          get: () => getArrayElementAt(container, idx)!,
           set: (childVid: number) => {
             const nextParentVid = pool.cloneWithArraySet(parentRef.get(), idx, childVid);
             parentRef.set(nextParentVid);
@@ -923,8 +927,8 @@ export function executeCppTrace(
           const opRes = evalExpr(expr.operand, pendingMutations);
           if (opRes.kind === 'iterator') {
             const arr = pool.get(opRes.ref.get());
-            if (arr.kind === 'array' && opRes.index >= 0 && opRes.index < arr.elementVids.length) {
-              return { kind: 'vid', vid: arr.elementVids[opRes.index] };
+            if (arr.kind === 'array' && opRes.index >= 0 && opRes.index < getArrayLength(arr)) {
+              return { kind: 'vid', vid: getArrayElementAt(arr, opRes.index)! };
             }
             throw { line: expr.line, message: 'Dereferenced end() or out-of-range iterator' };
           }
@@ -1213,12 +1217,13 @@ export function executeCppTrace(
         }
 
         if (obj.kind === 'array') {
-          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.elementVids.length, 'int') };
-          if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(obj.elementVids.length === 0, 'bool') };
+          const objLen = getArrayLength(obj);
+          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(objLen, 'int') };
+          if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(objLen === 0, 'bool') };
           if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
-          if (m === 'end') return { kind: 'iterator', ref, index: obj.elementVids.length };
-          if (m === 'back') return { kind: 'vid', vid: obj.elementVids[obj.elementVids.length - 1] };
-          if (m === 'front') return { kind: 'vid', vid: obj.elementVids[0] };
+          if (m === 'end') return { kind: 'iterator', ref, index: objLen };
+          if (m === 'back') return { kind: 'vid', vid: getArrayElementAt(obj, objLen - 1)! };
+          if (m === 'front') return { kind: 'vid', vid: getArrayElementAt(obj, 0)! };
           if (m === 'push_back' || m === 'emplace_back') {
             let itemVid: number;
             if (m === 'emplace_back' && evalArgs.length === 2) {
@@ -1231,14 +1236,14 @@ export function executeCppTrace(
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
-              indices: [...ref.indices, obj.elementVids.length],
+              indices: [...ref.indices, objLen],
               action: 'push',
               newSummary: `push_back(${formatTraceValueShort(pool.toPool(), itemVid)})`,
             });
             return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
           }
           if (m === 'pop_back') {
-            const poppedVid = obj.elementVids[obj.elementVids.length - 1];
+            const poppedVid = getArrayElementAt(obj, objLen - 1);
             const nextVid = pool.cloneWithArrayPop(objVid);
             ref.set(nextVid);
             pendingMutations.push({
@@ -1247,7 +1252,7 @@ export function executeCppTrace(
               indices: ref.indices,
               action: 'pop',
               oldSummary: formatTraceValueShort(pool.toPool(), poppedVid),
-              newSummary: `size=${obj.elementVids.length - 1}`,
+              newSummary: `size=${objLen - 1}`,
             });
             return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
           }
@@ -1267,7 +1272,7 @@ export function executeCppTrace(
             const sz = szVal.kind === 'primitive' ? Math.max(0, Math.trunc(Number(szVal.value))) : 0;
             const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : pool.allocPrimitive(0, 'int');
             const nextElems = Array.from({ length: sz }, (_, i) =>
-              m === 'resize' && i < obj.elementVids.length ? obj.elementVids[i] : fillVid
+              m === 'resize' && i < objLen ? getArrayElementAt(obj, i)! : fillVid
             );
             ref.set(pool.allocArray(obj.typeName, nextElems, Math.max(sz, obj.capacity), obj.is2D));
             pendingMutations.push({
@@ -1504,9 +1509,10 @@ export function executeCppTrace(
           const arrVid = beginIt.ref.get();
           const arr = pool.get(arrVid);
           if (arr.kind !== 'array') throw { line: expr.line, message: 'sort() target is not an array' };
+          const allElems = readArrayElements(arr);
           const s = Math.max(0, beginIt.index);
-          const e = Math.min(arr.elementVids.length, endIt.index);
-          const slice = arr.elementVids.slice(s, e);
+          const e = Math.min(allElems.length, endIt.index);
+          const slice = allElems.slice(s, e);
           const cmpArg = evalRes[2];
 
           const comparator = (aVid: number, bVid: number): number => {
@@ -1539,9 +1545,9 @@ export function executeCppTrace(
 
           slice.sort(comparator);
           const nextElems = [
-            ...arr.elementVids.slice(0, s),
+            ...allElems.slice(0, s),
             ...slice,
-            ...arr.elementVids.slice(e),
+            ...allElems.slice(e),
           ];
           const nextVid = pool.allocArray(arr.typeName, nextElems, arr.capacity, arr.is2D);
           beginIt.ref.set(nextVid);
@@ -1564,13 +1570,14 @@ export function executeCppTrace(
           const arrVid = beginIt.ref.get();
           const arr = pool.get(arrVid);
           if (arr.kind !== 'array') throw { line: expr.line, message: 'reverse() target is not an array' };
+          const allElems = readArrayElements(arr);
           const s = Math.max(0, beginIt.index);
-          const e = Math.min(arr.elementVids.length, endIt.index);
-          const slice = arr.elementVids.slice(s, e).reverse();
+          const e = Math.min(allElems.length, endIt.index);
+          const slice = allElems.slice(s, e).reverse();
           const nextElems = [
-            ...arr.elementVids.slice(0, s),
+            ...allElems.slice(0, s),
             ...slice,
-            ...arr.elementVids.slice(e),
+            ...allElems.slice(e),
           ];
           const nextVid = pool.allocArray(arr.typeName, nextElems, arr.capacity, arr.is2D);
           beginIt.ref.set(nextVid);
@@ -1594,10 +1601,10 @@ export function executeCppTrace(
           const arr = pool.get(beginIt.ref.get());
           if (arr.kind !== 'array') throw { line: expr.line, message: `${name}() target is not an array` };
           let lo = Math.max(0, beginIt.index);
-          let hi = Math.min(arr.elementVids.length, endIt.index);
+          let hi = Math.min(getArrayLength(arr), endIt.index);
           while (lo < hi) {
             const mid = (lo + hi) >> 1;
-            const cmp = compareVids(arr.elementVids[mid], targetVid);
+            const cmp = compareVids(getArrayElementAt(arr, mid)!, targetVid);
             if (name === 'lower_bound' ? cmp < 0 : cmp <= 0) {
               lo = mid + 1;
             } else {
@@ -1743,7 +1750,7 @@ export function executeCppTrace(
         } else if (initVal.kind === 'struct') {
           boundVids = Object.values(initVal.fields);
         } else if (initVal.kind === 'array') {
-          boundVids = [...initVal.elementVids];
+          boundVids = [...readArrayElements(initVal)];
         }
         stmt.bindings.forEach((bName, idx) => {
           const bVid = boundVids[idx] ?? pool.allocPrimitive(0, 'int');
@@ -1994,7 +2001,9 @@ export function executeCppTrace(
           itemVids = String(iterObj.value)
             .split('')
             .map((ch) => pool.allocPrimitive(ch, 'char'));
-        } else if (iterObj.kind === 'array' || iterObj.kind === 'stl_linear') {
+        } else if (iterObj.kind === 'array') {
+          itemVids = [...readArrayElements(iterObj)];
+        } else if (iterObj.kind === 'stl_linear') {
           itemVids = [...iterObj.elementVids];
         } else if (iterObj.kind === 'stl_associative') {
           itemVids = iterObj.entries.map((e) =>
@@ -2020,8 +2029,9 @@ export function executeCppTrace(
               });
             } else if (itemVal.kind === 'array') {
               stmt.bindings.forEach((bName, bIdx) => {
-                if (itemVal.elementVids[bIdx] !== undefined) {
-                  scope[bName] = itemVal.elementVids[bIdx];
+                const el = getArrayElementAt(itemVal, bIdx);
+                if (el !== undefined) {
+                  scope[bName] = el;
                 }
               });
             }

@@ -22,7 +22,8 @@ export type PythonWorkerResponse =
   | {
       type: 'TRACE_RESULT';
       requestId: number;
-      payload: TracePayload;
+      payloadBuffer?: ArrayBuffer;
+      payload?: TracePayload;
     };
 
 interface PyodideInstance {
@@ -89,12 +90,16 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
     pyodide.globals.delete('_vm_arg_max_steps');
     pyodide.globals.delete('_vm_arg_directives');
 
-    const payload = JSON.parse(jsonStr) as TracePayload;
-    self.postMessage({
-      type: 'TRACE_RESULT',
-      requestId,
-      payload,
-    } satisfies PythonWorkerResponse);
+    const encoded = new TextEncoder().encode(jsonStr);
+    const payloadBuffer = encoded.buffer as ArrayBuffer;
+    self.postMessage(
+      {
+        type: 'TRACE_RESULT',
+        requestId,
+        payloadBuffer,
+      } satisfies PythonWorkerResponse,
+      [payloadBuffer]
+    );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     self.postMessage({

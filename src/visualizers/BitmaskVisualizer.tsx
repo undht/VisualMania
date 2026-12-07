@@ -3,7 +3,7 @@ import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
-import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
+import { formatTraceValueShort, readArrayElements, resolveStepState } from '../types/traceHelpers';
 
 const BitCell = React.memo(function BitCell({
   bitIdx,
@@ -102,7 +102,7 @@ export default React.memo(function BitmaskVisualizer({
     if (!trace || !resolved || typeof options.items !== 'string') return null;
     const iv = trace.valuePool[resolved.activeVarVids[options.items]];
     if (iv?.kind !== 'array') return null;
-    return iv.elementVids.map((id) => formatTraceValueShort(trace.valuePool, id));
+    return readArrayElements(iv).map((id) => formatTraceValueShort(trace.valuePool, id));
   }, [trace, resolved, options.items]);
 
   const opText = useMemo(() => {
@@ -134,7 +134,11 @@ export default React.memo(function BitmaskVisualizer({
   }
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div
+      className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
+        isMaximized ? 'rounded-lg border border-subtle' : ''
+      }`}
+    >
       <PanelHeader
         title={`${t(locale, 'viz.bitmaskTitle')} · ${varName}`}
         meta={`dec=${currNum} hex=0x${(currNum >>> 0).toString(16).toUpperCase()} pop=${popcount}`}

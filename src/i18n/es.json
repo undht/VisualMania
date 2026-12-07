@@ -3,13 +3,13 @@
     "langCpp": "C++",
     "langPython": "Python",
     "presetLabel": "Preset",
-    "focusMode": "Focus Mode",
+    "focusMode": "Enfoque",
     "focusModeTip": "Ocultar contadores de bucle (i, j, k) en el inspector salvo fijados",
-    "runTrace": "Run & Trace",
+    "runTrace": "Ejecutar",
     "running": "Trazando...",
-    "stop": "Stop",
+    "stop": "Detener",
     "themeToggle": "Cambiar tema oscuro / claro",
-    "versus": "Versus",
+    "versus": "Comparar",
     "share": "Compartir",
     "copied": "Enlace copiado",
     "export": "Exportar",
@@ -21,12 +21,12 @@
     "maximize": "Maximizar panel",
     "restore": "Restaurar paneles (Esc)",
     "dragResize": "Arrastra para redimensionar · Doble clic para restablecer",
-    "stdin": "stdin",
+    "stdin": "Entrada",
     "stdinChars": "{consumed}/{total} chars",
-    "stdout": "stdout",
+    "stdout": "Salida",
     "stdoutEmpty": "(la salida aparecerá aquí al ejecutar cout)",
     "stdoutEmptyPy": "(la salida aparecerá aquí al ejecutar print)",
-    "noStdin": "Sin stdin",
+    "noStdin": "Sin entrada",
     "edit": "Editar",
     "done": "Listo",
     "stepsCount": "{count} pasos",
@@ -51,15 +51,17 @@
     "genArray": "Array aleatorio",
     "genGraph": "Grafo aleatorio",
     "genTree": "Árbol aleatorio",
-    "newTestCase": "Añadir caso de prueba"
+    "newTestCase": "Añadir caso de prueba",
+    "showAll": "Mostrar todo ({count})",
+    "showMore": "Mostrar más (+{count})"
   },
   "narration": {
-    "empty": "Pulsa Run & Trace para ejecutar la traza.",
+    "empty": "Pulsa Ejecutar para iniciar la traza.",
     "stepCounter": "Paso {current} / {total}"
   },
   "inspector": {
-    "title": "Inspector de Variables",
-    "loopsHidden": "Focus: bucles ocultos",
+    "title": "Variables",
+    "loopsHidden": "Sin bucles",
     "empty": "Sin variables activas en este paso.",
     "groupPinned": "Fijadas / Estado clave",
     "groupStructures": "Estructuras de datos",
@@ -77,18 +79,19 @@
     "play": "Reproducir",
     "pause": "Pausa",
     "stepForward": "Paso adelante (Flecha der.)",
-    "stepOver": "Step Over",
+    "stepOver": "Saltar",
     "stepOverTip": "Saltar sobre la llamada actual",
-    "breakpoint": "Breakpoint",
+    "breakpoint": "Pausa",
     "breakpointTip": "Ir al siguiente breakpoint rojo",
-    "speed": "Vel."
+    "speed": "Vel.",
+    "spaceKey": "Espacio"
   },
   "viz": {
     "recursionTitle": "Árbol de Recursión",
     "callsCount": "{count} llamadas",
     "active": "Activo",
     "base": "Caso base",
-    "memoHit": "Memo hit",
+    "memoHit": "Caché",
     "zoomOut": "Alejar",
     "zoomIn": "Acercar",
     "resetView": "Restablecer pan y zoom",
@@ -132,7 +135,8 @@
     "judgeLabel": "Juez",
     "mathClockTitle": "Aritmética Modular",
     "constructiveTitle": "Constructivo",
-    "sieveTitle": "Criba de Eratóstenes"
+    "sieveTitle": "Criba de Eratóstenes",
+    "primesCount": "{count} primos"
   },
   "diagnostics": {
     "compileError": "Error de compilación (Línea {line}): {message}",
@@ -206,6 +210,7 @@
     "infiniteOrBase": "Límite de pasos alcanzado: posible bucle infinito o caso base faltante."
   },
   "ops": {
+    "label": "Ops",
     "tooltip": "Perfil de operaciones acumuladas (comparaciones, llamadas, accesos a arrays)"
   },
   "predict": {

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { type StateStorage, createJSONStorage, persist } from 'zustand/middleware';
 import { buildPredictionPrompt } from '../components/PredictOverlay';
 import { CPP_PRESETS } from '../presets/cppPresets';
 import { PYTHON_PRESETS } from '../presets/pythonPresets';
@@ -10,14 +10,61 @@ import type {
   ThemeMode,
   TracePayload,
 } from '../types/trace';
-import { resolveStepState } from '../types/traceHelpers';
+import { clearStepCache, resolveStepState } from '../types/traceHelpers';
 import { type TestCaseKind, generateCpTestCase } from '../utils/testCaseGen';
 import {
   type PyodideStatus,
   cancelActiveTrace,
   runCppTraceInWorker,
   runPythonTraceInWorker,
+  schedulePythonReleaseOnSwitch,
 } from '../workers/traceClient';
+
+function createDebouncedLocalStorage(delayMs = 400): StateStorage {
+  const pending = new Map<string, string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const flush = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    for (const [k, v] of pending.entries()) {
+      try {
+        window.localStorage.setItem(k, v);
+      } catch {
+        // Ignore storage quota errors silently
+      }
+    }
+    pending.clear();
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flush();
+    });
+  }
+
+  return {
+    getItem: (name) => {
+      if (pending.has(name)) return pending.get(name) ?? null;
+      return typeof window !== 'undefined' ? window.localStorage.getItem(name) : null;
+    },
+    setItem: (name, value) => {
+      pending.set(name, value);
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(flush, delayMs);
+    },
+    removeItem: (name) => {
+      pending.delete(name);
+      if (typeof window !== 'undefined') window.localStorage.removeItem(name);
+    },
+  };
+}
+
+const debouncedStorage = createJSONStorage(() => createDebouncedLocalStorage(400));
 
 export interface LayoutPercentages {
   leftPanePct: number;
@@ -118,6 +165,7 @@ export interface WorkbenchState {
   setIsPlaying: (playing: boolean) => void;
   togglePlay: () => void;
   setStepIndex: (index: number) => void;
+  advancePlaybackStep: (breakpoints: ReadonlySet<number>) => void;
   stepForward: () => void;
   stepBackward: () => void;
   stepOver: () => void;
@@ -323,6 +371,14 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           pendingPredictionStep: null,
         });
 
+        if (nextLang === 'cpp') {
+          schedulePythonReleaseOnSwitch(() => {
+            if (get().language === 'cpp') {
+              set({ pyodideStatus: 'idle', pyodideError: null });
+            }
+          }, 3000);
+        }
+        clearStepCache();
         void get().runTrace();
       },
 
@@ -350,6 +406,24 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             isPlaying: false,
             pendingPredictionStep: null,
             stepIndex: Math.max(0, Math.min(index, max)),
+          };
+        }),
+
+      advancePlaybackStep: (breakpoints) =>
+        set((s) => {
+          if (!s.isPlaying || !s.trace || s.trace.steps.length === 0) {
+            return { isPlaying: false };
+          }
+          const max = s.trace.steps.length - 1;
+          if (s.stepIndex >= max) {
+            return { isPlaying: false };
+          }
+          const next = Math.min(max, s.stepIndex + 1);
+          const nextLine = s.trace.steps[next]?.line;
+          const hitBp = Boolean(nextLine && breakpoints.has(nextLine));
+          return {
+            stepIndex: next,
+            isPlaying: next < max && !hitBp,
           };
         }),
 
@@ -582,7 +656,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     }),
     {
       name: 'visualmania_workbench_v1',
-      storage: createJSONStorage(() => localStorage),
+      storage: debouncedStorage,
       partialize: (state) => ({
         language: state.language,
         locale: state.locale,

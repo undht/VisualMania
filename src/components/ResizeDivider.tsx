@@ -73,28 +73,18 @@ export const ResizeDivider = React.memo(function ResizeDivider({
       onTouchStart={startDrag}
       onDoubleClick={onReset}
       title={t(locale, 'panel.dragResize')}
-      className={`group relative shrink-0 select-none ${
+      className={`group relative shrink-0 select-none flex items-center justify-center ${
         isVertical
-          ? 'w-px bg-subtle cursor-col-resize'
-          : 'h-px bg-subtle cursor-row-resize'
+          ? 'w-1.5 cursor-col-resize'
+          : 'h-1.5 cursor-row-resize'
       }`}
     >
-      {/* Invisible 7px hit area centered on the 1px structural hairline */}
+      {/* Subtle pill grab handle: neutral on hover, accent blue only while dragging */}
       <div
-        className={`absolute z-20 ${
-          isVertical
-            ? 'inset-y-0 -left-[3px] w-[7px]'
-            : 'inset-x-0 -top-[3px] h-[7px]'
-        }`}
-      />
-      {/* Highlight line: becomes 2px #3B82F6 on hover or active drag */}
-      <div
-        className={`pointer-events-none absolute z-10 transition-opacity duration-100 ${
-          isVertical
-            ? 'inset-y-0 -left-[0.5px] w-[2px]'
-            : 'inset-x-0 -top-[0.5px] h-[2px]'
-        } ${dragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-        style={{ backgroundColor: '#3B82F6' }}
+        className={`pointer-events-none rounded-full transition-colors duration-100 ${
+          isVertical ? 'w-[2px] h-7' : 'h-[2px] w-7'
+        } ${dragging ? 'opacity-100' : 'bg-active/60 opacity-40 group-hover:opacity-100'}`}
+        style={dragging ? { backgroundColor: '#3B82F6' } : undefined}
       />
     </div>
   );

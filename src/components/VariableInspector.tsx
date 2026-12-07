@@ -9,9 +9,13 @@ import {
   ChevronRightIcon,
   EyeIcon,
   EyeOffIcon,
+  FilterIcon,
   PinIcon,
+  VariablesIcon,
 } from './Icons';
 import { PanelHeader } from './PanelHeader';
+
+const MAX_GROUP_ROWS = 50;
 
 interface VarEntry {
   name: string;
@@ -59,8 +63,8 @@ const VariableRow = React.memo(function VariableRow({
     >
       <div className="flex items-center gap-2 min-w-0">
         <code
-          className="font-mono font-semibold shrink-0"
-          style={{ color: mutation ? '#F67070' : '#3B82F6' }}
+          className={`font-mono font-semibold shrink-0 ${mutation ? '' : 'text-primary'}`}
+          style={mutation ? { color: '#F67070' } : undefined}
         >
           {name}
         </code>
@@ -147,12 +151,14 @@ export const VariableInspector = React.memo(function VariableInspector({
   const hiddenVars = useWorkbenchStore((s) => s.hiddenVars);
   const viewOverrides = useWorkbenchStore((s) => s.viewOverrides);
 
+  const toggleFocusMode = useWorkbenchStore((s) => s.toggleFocusMode);
   const togglePin = useWorkbenchStore((s) => s.togglePin);
   const toggleHide = useWorkbenchStore((s) => s.toggleHide);
   const setViewOverride = useWorkbenchStore((s) => s.setViewOverride);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [expandedLimits, setExpandedLimits] = useState<Record<string, boolean>>({});
 
   const toggleGroup = (id: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -210,13 +216,16 @@ export const VariableInspector = React.memo(function VariableInspector({
   const renderGroup = (groupId: string, label: string, items: VarEntry[]) => {
     if (items.length === 0 || !trace) return null;
     const isCollapsed = Boolean(collapsedGroups[groupId]);
+    const showAllRows = Boolean(expandedLimits[groupId]);
+    const visibleItems = showAllRows ? items : items.slice(0, MAX_GROUP_ROWS);
+    const remainingCount = items.length - visibleItems.length;
 
     return (
       <div>
         <button
           type="button"
           onClick={() => toggleGroup(groupId)}
-          className="w-full h-6 px-2.5 bg-elevated border-b border-subtle flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-secondary hover:text-primary"
+          className="w-full h-6 px-2.5 bg-elevated/60 border-b border-subtle flex items-center justify-between text-[11px] font-medium text-secondary hover:text-primary"
         >
           <span className="flex items-center gap-1">
             {isCollapsed ? (
@@ -229,40 +238,63 @@ export const VariableInspector = React.memo(function VariableInspector({
           <span className="font-mono tabular-nums text-muted">{items.length}</span>
         </button>
 
-        {!isCollapsed &&
-          items.map(({ name, vid, val }) => (
-            <VariableRow
-              key={name}
-              name={name}
-              val={val}
-              formattedValue={formatTraceValueShort(trace.valuePool, vid)}
-              mutation={mutationMap[name]}
-              isPinned={pinnedSet.has(name)}
-              isHidden={hiddenSet.has(name)}
-              viewModeOverride={viewOverrides[name]}
-              locale={locale}
-              onTogglePin={togglePin}
-              onToggleHide={toggleHide}
-              onToggleBars={setViewOverride}
-            />
-          ))}
+        {!isCollapsed && (
+          <>
+            {visibleItems.map(({ name, vid, val }) => (
+              <VariableRow
+                key={name}
+                name={name}
+                val={val}
+                formattedValue={formatTraceValueShort(trace.valuePool, vid)}
+                mutation={mutationMap[name]}
+                isPinned={pinnedSet.has(name)}
+                isHidden={hiddenSet.has(name)}
+                viewModeOverride={viewOverrides[name]}
+                locale={locale}
+                onTogglePin={togglePin}
+                onToggleHide={toggleHide}
+                onToggleBars={setViewOverride}
+              />
+            ))}
+            {remainingCount > 0 && (
+              <div className="px-2.5 py-1 border-b border-subtle bg-stage/60">
+                <button
+                  type="button"
+                  onClick={() => setExpandedLimits((p) => ({ ...p, [groupId]: true }))}
+                  className="text-[11px] font-mono text-secondary hover:text-primary hover:underline"
+                >
+                  {t(locale, 'panel.showMore', { count: remainingCount })}
+                </button>
+              </div>
+            )}
+          </>
+        )}
       </div>
     );
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
       <PanelHeader
+        icon={<VariablesIcon className="w-3.5 h-3.5" />}
         title={t(locale, 'inspector.title')}
         meta={String(grouped.total)}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('inspector')}
         rightSlot={
-          focusMode ? (
-            <span className="text-[10px] font-mono text-muted hidden sm:inline">
-              {t(locale, 'inspector.loopsHidden')}
-            </span>
-          ) : undefined
+          <button
+            type="button"
+            onClick={toggleFocusMode}
+            title={t(locale, 'topbar.focusModeTip')}
+            className={`h-6 px-2 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors duration-100 ${
+              focusMode
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
+            }`}
+          >
+            <FilterIcon className="w-3 h-3" />
+            <span>{t(locale, 'topbar.focusMode')}</span>
+          </button>
         }
       />
 
