@@ -18,16 +18,22 @@ export interface CppToken {
 
 export const CPP_KEYWORDS = new Set([
   'int', 'long', 'short', 'double', 'float', 'bool', 'char', 'string', 'void', 'auto',
+  'size_t', 'int32_t', 'int64_t', 'uint32_t', 'uint64_t', 'ptrdiff_t',
   'const', 'unsigned', 'signed', 'typedef', 'struct', 'if', 'else', 'for', 'while', 'do',
   'return', 'break', 'continue', 'true', 'false', 'using', 'namespace', 'vector', 'stack',
   'queue', 'deque', 'priority_queue', 'set', 'multiset', 'map', 'unordered_map',
   'unordered_set', 'pair', 'bitset', 'greater',
+  'stringstream', 'istringstream', 'ostringstream',
+  'random_device', 'mt19937', 'mt19937_64', 'uniform_int_distribution', 'uniform_real_distribution',
 ]);
 
 export const BASE_TYPE_TOKENS = new Set([
   'int', 'long', 'short', 'double', 'float', 'bool', 'char', 'string', 'void', 'auto',
+  'size_t', 'int32_t', 'int64_t', 'uint32_t', 'uint64_t', 'ptrdiff_t',
   'const', 'unsigned', 'signed', 'vector', 'stack', 'queue', 'deque', 'priority_queue',
   'set', 'multiset', 'map', 'unordered_map', 'unordered_set', 'pair', 'bitset',
+  'stringstream', 'istringstream', 'ostringstream',
+  'random_device', 'mt19937', 'mt19937_64', 'uniform_int_distribution', 'uniform_real_distribution',
 ]);
 
 export function tokenizeCpp(code: string): CppToken[] {

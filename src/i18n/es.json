@@ -139,7 +139,11 @@
     "mathClockTitle": "Aritmética Modular",
     "constructiveTitle": "Constructivo",
     "sieveTitle": "Criba de Eratóstenes",
-    "primesCount": "{count} primos"
+    "primesCount": "{count} primos",
+    "stateConsoleTitle": "Estado y Salida",
+    "rangeLabel": "Rango de búsqueda",
+    "liveOutput": "Salida en vivo",
+    "stateVars": "Variables activas"
   },
   "diagnostics": {
     "compileError": "Error de compilación (Línea {line}): {message}",

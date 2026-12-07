@@ -16,6 +16,7 @@ const UfdsVisualizer = lazy(() => import('./UfdsVisualizer'));
 const BitmaskVisualizer = lazy(() => import('./BitmaskVisualizer'));
 const InteractiveJudgeVisualizer = lazy(() => import('./InteractiveJudgeVisualizer'));
 const MathSieveVisualizer = lazy(() => import('./MathSieveVisualizer'));
+const StateConsoleVisualizer = lazy(() => import('./StateConsoleVisualizer'));
 
 const HERO_VIEW_TYPES = new Set([
   'recursion_tree',
@@ -236,6 +237,12 @@ export const VisualizerStage = React.memo(function VisualizerStage({
                 {renderViewByDescriptor(view, false, loadingLabel)}
               </div>
             ))
+          ) : resolved && trace && trace.detectedViews.length === 0 && trace.steps.length > 0 ? (
+            <div className="flex-1 min-h-[160px] flex flex-col">
+              <Suspense fallback={<VisualizerFallback label={loadingLabel} />}>
+                <StateConsoleVisualizer isMaximized={false} />
+              </Suspense>
+            </div>
           ) : (
             <div className="viz-dot-grid flex-1 flex items-center justify-center p-4 text-center text-xs text-muted">
               {trace && trace.detectedViews.length > 0

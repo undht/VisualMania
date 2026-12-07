@@ -70,6 +70,7 @@ export class CppParser {
 
   private isTypeStart(offset = 0): boolean {
     const tok = this.peek(offset);
+    if (tok.type !== 'KEYWORD' && tok.type !== 'IDENT') return false;
     const val = String(tok.value);
     return (
       BASE_TYPE_TOKENS.has(val) ||
@@ -299,11 +300,13 @@ export class CppParser {
     const parseOneDeclarator = (varName: string) => {
       let init: ExprNode | InitListExpr | null = null;
       let ctorArgs: ExprNode[] | null = null;
-      let arraySize: ExprNode | null = null;
+      const arraySizes: Array<ExprNode | null> = [];
 
-      if (this.match('[')) {
-        if (this.peek().value !== ']') arraySize = this.parseExpression();
+      while (this.match('[')) {
+        let dimSize: ExprNode | null = null;
+        if (this.peek().value !== ']') dimSize = this.parseExpression();
         this.consume(']');
+        arraySizes.push(dimSize);
       }
 
       if (this.match('=')) {
@@ -320,7 +323,13 @@ export class CppParser {
         init = this.parseInitList();
       }
 
-      declarators.push({ name: varName, init, ctorArgs, arraySize });
+      declarators.push({
+        name: varName,
+        init,
+        ctorArgs,
+        arraySize: arraySizes[0] ?? null,
+        arraySizes: arraySizes.length > 0 ? arraySizes : undefined,
+      });
     };
 
     parseOneDeclarator(firstName);
@@ -555,9 +564,13 @@ export class CppParser {
 
   private parseAssignment(): ExprNode {
     const left = this.parseTernary();
-    const op = String(this.peek().value);
-    if (['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='].includes(op)) {
-      const line = this.peek().line;
+    const tok = this.peek();
+    const op = String(tok.value);
+    if (
+      tok.type === 'OP' &&
+      ['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='].includes(op)
+    ) {
+      const line = tok.line;
       this.pos++;
       const right = this.parseAssignment();
       return { kind: 'AssignExpr', op, left, right, line };
@@ -567,7 +580,7 @@ export class CppParser {
 
   private parseTernary(): ExprNode {
     const cond = this.parseLogicalOr();
-    if (this.match('?')) {
+    if (this.peek().type === 'OP' && this.match('?')) {
       const thenExpr = this.parseExpression();
       this.consume(':');
       const elseExpr = this.parseTernary();
@@ -578,7 +591,7 @@ export class CppParser {
 
   private parseLogicalOr(): ExprNode {
     let left = this.parseLogicalAnd();
-    while (this.peek().value === '||') {
+    while (this.peek().type === 'OP' && this.peek().value === '||') {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseLogicalAnd(), line: left.line };
     }
@@ -587,7 +600,7 @@ export class CppParser {
 
   private parseLogicalAnd(): ExprNode {
     let left = this.parseBitwiseOr();
-    while (this.peek().value === '&&') {
+    while (this.peek().type === 'OP' && this.peek().value === '&&') {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseBitwiseOr(), line: left.line };
     }
@@ -596,7 +609,7 @@ export class CppParser {
 
   private parseBitwiseOr(): ExprNode {
     let left = this.parseBitwiseXor();
-    while (this.peek().value === '|') {
+    while (this.peek().type === 'OP' && this.peek().value === '|') {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseBitwiseXor(), line: left.line };
     }
@@ -605,7 +618,7 @@ export class CppParser {
 
   private parseBitwiseXor(): ExprNode {
     let left = this.parseBitwiseAnd();
-    while (this.peek().value === '^') {
+    while (this.peek().type === 'OP' && this.peek().value === '^') {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseBitwiseAnd(), line: left.line };
     }
@@ -614,7 +627,7 @@ export class CppParser {
 
   private parseBitwiseAnd(): ExprNode {
     let left = this.parseEquality();
-    while (this.peek().value === '&') {
+    while (this.peek().type === 'OP' && this.peek().value === '&') {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseEquality(), line: left.line };
     }
@@ -623,7 +636,10 @@ export class CppParser {
 
   private parseEquality(): ExprNode {
     let left = this.parseRelational();
-    while (this.peek().value === '==' || this.peek().value === '!=') {
+    while (
+      this.peek().type === 'OP' &&
+      (this.peek().value === '==' || this.peek().value === '!=')
+    ) {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseRelational(), line: left.line };
     }
@@ -632,7 +648,10 @@ export class CppParser {
 
   private parseRelational(): ExprNode {
     let left = this.parseShift();
-    while (['<', '<=', '>', '>='].includes(String(this.peek().value))) {
+    while (
+      this.peek().type === 'OP' &&
+      ['<', '<=', '>', '>='].includes(String(this.peek().value))
+    ) {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseShift(), line: left.line };
     }
@@ -641,14 +660,22 @@ export class CppParser {
 
   private parseShift(): ExprNode {
     let left = this.parseAdditive();
-    if (left.kind === 'Ident' && left.name === 'cin' && this.peek().value === '>>') {
+    if (
+      left.kind === 'Ident' &&
+      left.name === 'cin' &&
+      this.peek().type === 'OP' &&
+      this.peek().value === '>>'
+    ) {
       const targets: ExprNode[] = [];
-      while (this.match('>>')) {
+      while (this.peek().type === 'OP' && this.match('>>')) {
         targets.push(this.parsePostfix());
       }
       return { kind: 'CinExpr', targets, line: left.line };
     }
-    while (this.peek().value === '<<' || this.peek().value === '>>') {
+    while (
+      this.peek().type === 'OP' &&
+      (this.peek().value === '<<' || this.peek().value === '>>')
+    ) {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseAdditive(), line: left.line };
     }
@@ -657,7 +684,10 @@ export class CppParser {
 
   private parseAdditive(): ExprNode {
     let left = this.parseMultiplicative();
-    while (this.peek().value === '+' || this.peek().value === '-') {
+    while (
+      this.peek().type === 'OP' &&
+      (this.peek().value === '+' || this.peek().value === '-')
+    ) {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseMultiplicative(), line: left.line };
     }
@@ -666,7 +696,10 @@ export class CppParser {
 
   private parseMultiplicative(): ExprNode {
     let left = this.parseUnary();
-    while (['*', '/', '%'].includes(String(this.peek().value))) {
+    while (
+      this.peek().type === 'OP' &&
+      ['*', '/', '%'].includes(String(this.peek().value))
+    ) {
       const op = String(this.consume().value);
       left = { kind: 'BinaryExpr', op, left, right: this.parseUnary(), line: left.line };
     }
@@ -675,7 +708,10 @@ export class CppParser {
 
   private parseUnary(): ExprNode {
     const tok = this.peek();
-    if (['!', '-', '+', '~', '*', '++', '--'].includes(String(tok.value))) {
+    if (
+      tok.type === 'OP' &&
+      ['!', '-', '+', '~', '*', '++', '--'].includes(String(tok.value))
+    ) {
       this.pos++;
       const operand = this.parseUnary();
       return { kind: 'UnaryExpr', op: String(tok.value), operand, prefix: true, line: tok.line };
@@ -684,7 +720,7 @@ export class CppParser {
   }
 
   private parseCallArg(): ExprNode {
-    if (this.peek().value === '{') {
+    if (this.peek().type === 'PUNC' && this.peek().value === '{') {
       return this.parseInitList();
     }
     return this.parseExpression();
@@ -694,15 +730,15 @@ export class CppParser {
     let expr = this.parsePrimary();
     while (true) {
       const tok = this.peek();
-      if (tok.value === '[') {
+      if (tok.type === 'PUNC' && tok.value === '[') {
         this.consume('[');
         const index = this.parseExpression();
         this.consume(']');
         expr = { kind: 'IndexExpr', object: expr, index, line: tok.line };
-      } else if (tok.value === '.') {
+      } else if (tok.type === 'PUNC' && tok.value === '.') {
         this.consume('.');
         const member = String(this.consume().value);
-        if (this.peek().value === '(') {
+        if (this.peek().type === 'PUNC' && this.peek().value === '(') {
           this.consume('(');
           const args: ExprNode[] = [];
           while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
@@ -714,7 +750,7 @@ export class CppParser {
         } else {
           expr = { kind: 'MemberExpr', object: expr, member, line: tok.line };
         }
-      } else if (tok.value === '(' && expr.kind === 'Ident') {
+      } else if (tok.type === 'PUNC' && tok.value === '(' && expr.kind === 'Ident') {
         this.consume('(');
         const args: ExprNode[] = [];
         while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
@@ -723,7 +759,7 @@ export class CppParser {
         }
         this.consume(')');
         expr = { kind: 'CallExpr', callee: expr.name, args, line: tok.line };
-      } else if (tok.value === '++' || tok.value === '--') {
+      } else if (tok.type === 'OP' && (tok.value === '++' || tok.value === '--')) {
         this.pos++;
         expr = { kind: 'UnaryExpr', op: String(tok.value), operand: expr, prefix: false, line: tok.line };
       } else {
@@ -752,7 +788,7 @@ export class CppParser {
       this.pos++;
       return { kind: 'Literal', value: String(tok.value), cppType: 'char', line: tok.line };
     }
-    if (tok.value === 'true' || tok.value === 'false') {
+    if (tok.type === 'KEYWORD' && (tok.value === 'true' || tok.value === 'false')) {
       this.pos++;
       return { kind: 'Literal', value: tok.value === 'true', cppType: 'bool', line: tok.line };
     }

@@ -14,6 +14,7 @@ import { useWorkbenchStore } from './store/useWorkbenchStore';
 import { VisualizerStage, renderViewByDescriptor } from './visualizers/VisualizerStage';
 
 const VersusWorkbench = lazy(() => import('./components/VersusWorkbench'));
+const StateConsoleVisualizer = lazy(() => import('./visualizers/StateConsoleVisualizer'));
 
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -196,6 +197,19 @@ export default function App() {
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
+    if (maximizedPanel === 'state_console') {
+      return (
+        <Suspense
+          fallback={
+            <div className="h-full flex items-center justify-center bg-panel text-xs text-muted">
+              {t(locale, 'viz.loading')}
+            </div>
+          }
+        >
+          <StateConsoleVisualizer isMaximized />
+        </Suspense>
+      );
+    }
 
     const matchedView = trace?.detectedViews.find((v) => v.id === maximizedPanel);
     if (matchedView) {

@@ -35,7 +35,13 @@ import type {
 import { tokenizeCpp } from './lexer';
 import { CppParser } from './parser';
 
-const DEFAULT_MAX_STEPS = 2500;
+const DEFAULT_MAX_STEPS = 5000;
+
+const INT_BASE_TYPES = new Set([
+  'int', 'long', 'long long', 'short', 'size_t', 'int32_t', 'int64_t', 'uint32_t', 'uint64_t', 'ptrdiff_t',
+]);
+
+const STREAM_TYPES = new Set(['stringstream', 'istringstream', 'ostringstream']);
 
 interface LValueRef {
   varName: string;
@@ -46,7 +52,8 @@ interface LValueRef {
 
 type EvalResult =
   | { kind: 'vid'; vid: number }
-  | { kind: 'iterator'; ref: LValueRef; index: number }
+  | { kind: 'iterator'; ref: LValueRef; index: number; isReverse?: boolean }
+  | { kind: 'stream'; ref: LValueRef; ok: boolean }
   | { kind: 'comparator'; mode: 'greater' | 'fn' | 'lambda'; fnName?: string; lambda?: LambdaExpr };
 
 type ExecSignal =
@@ -77,6 +84,30 @@ function extractInnerElementBase(containerTypeName: string): string | undefined 
     name += containerTypeName[i++];
   }
   return name || undefined;
+}
+
+function extractMapValueTypeName(mapTypeName: string): string | undefined {
+  const lt = mapTypeName.indexOf('<');
+  const gt = mapTypeName.lastIndexOf('>');
+  if (lt === -1 || gt <= lt) return undefined;
+  let depth = 0;
+  for (let i = lt + 1; i < gt; i++) {
+    const ch = mapTypeName[i];
+    if (ch === '<') depth++;
+    else if (ch === '>') depth--;
+    else if (ch === ',' && depth === 0) {
+      return mapTypeName.slice(i + 1, gt).trim() || undefined;
+    }
+  }
+  return undefined;
+}
+
+function toNumericVal(p: { typeName: string; value: number | string | boolean }): number {
+  if (p.typeName === 'char' && typeof p.value === 'string') {
+    return p.value.length > 0 ? p.value.charCodeAt(0) : 0;
+  }
+  if (typeof p.value === 'boolean') return p.value ? 1 : 0;
+  return Number(p.value);
 }
 
 export interface CppTraceOptions {
@@ -185,15 +216,49 @@ export function executeCppTrace(
   const steps: TracePayload['steps'] = [];
   const keyframes: Record<number, KeyframeSnapshot> = {};
   const seenVarVids = new Map<string, number>();
+  const seenStringVids = new Map<string, number>();
 
   let prevGlobals: Record<string, number> = {};
   let prevStack: CompactCallFrame[] = [];
   let frameCounter = 0;
-  let dynamicStdin = stdinText;
+  let dynamicStdin = stdinText.replace(/\r\n/g, '\n');
   let stdinPos = 0;
+  let stdinEof = false;
   let stdoutSoFar = '';
   let truncated = false;
   let suppressSnapshots = 0;
+
+  let cRandState = 1;
+  let rdSeedCounter = 0;
+  const mtStates = new Map<string, number>();
+  const distStates = new Map<string, { lo: number; hi: number; isReal: boolean }>();
+  const streamStates = new Map<string, { text: string; pos: number; eof: boolean; fail: boolean }>();
+
+  const nextMt32 = (key: string): number => {
+    let t = ((mtStates.get(key) ?? 5489) + 0x6d2b79f5) | 0;
+    mtStates.set(key, t);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+
+  const getStreamKey = (varName: string): string => {
+    const f = callStack.length > 0 ? callStack[callStack.length - 1] : null;
+    if (f && (Object.prototype.hasOwnProperty.call(f.locals, varName) || Object.prototype.hasOwnProperty.call(f.args, varName))) {
+      return `${f.frameId}:${varName}`;
+    }
+    return `global:${varName}`;
+  };
+
+  const getStreamState = (varName: string) => {
+    const key = getStreamKey(varName);
+    let st = streamStates.get(key);
+    if (!st) {
+      st = { text: '', pos: 0, eof: false, fail: false };
+      streamStates.set(key, st);
+    }
+    return st;
+  };
 
   const interactiveDir = directives.find((d) => d.type === 'interactive');
   const interactiveMode = Boolean(interactiveDir);
@@ -210,6 +275,8 @@ export function executeCppTrace(
     if (val.kind === 'primitive') {
       if (/^(mask|bitmask)$/i.test(name)) {
         seenVarVids.set(name, vid);
+      } else if (val.typeName === 'string' && String(val.value).length > 0) {
+        seenStringVids.set(name, vid);
       }
       return;
     }
@@ -231,13 +298,19 @@ export function executeCppTrace(
   const defaultVidForType = (typeSpec?: TypeSpec, role: PrimitiveRole = 'general'): number => {
     if (!typeSpec) return pool.allocPrimitive(0, 'int', role);
     const base = typeSpec.base;
-    if (base === 'int' || base === 'long' || base === 'long long' || base === 'short') {
+    if (INT_BASE_TYPES.has(base)) {
       return pool.allocPrimitive(0, base, role);
     }
     if (base === 'double' || base === 'float') return pool.allocPrimitive(0.0, base, role);
     if (base === 'bool') return pool.allocPrimitive(false, 'bool', role);
     if (base === 'char') return pool.allocPrimitive('\0', 'char', role);
     if (base === 'string') return pool.allocPrimitive('', 'string', role);
+    if (base === 'random_device') return pool.allocPrimitive('deterministic', 'random_device', role);
+    if (base === 'mt19937' || base === 'mt19937_64') return pool.allocPrimitive(5489, base, role);
+    if (base === 'uniform_int_distribution' || base === 'uniform_real_distribution') {
+      return pool.allocPrimitive('[0..1]', typeSpec.cppType, role);
+    }
+    if (STREAM_TYPES.has(base)) return pool.allocPrimitive('', base, role);
     if (base === 'vector') {
       return pool.allocArray(typeSpec.cppType, [], 0, is2DArrayType(typeSpec));
     }
@@ -278,6 +351,59 @@ export function executeCppTrace(
       return pool.allocStruct(base, fields);
     }
     return pool.allocPrimitive(0, base, role);
+  };
+
+  const defaultVidForMapValue = (mapTypeName: string): number => {
+    const valType = extractMapValueTypeName(mapTypeName);
+    if (!valType) return pool.allocPrimitive(0, 'int');
+    if (valType === 'string') return pool.allocPrimitive('', 'string');
+    if (valType === 'char') return pool.allocPrimitive('\0', 'char');
+    if (valType === 'bool') return pool.allocPrimitive(false, 'bool');
+    if (valType === 'double' || valType === 'float') return pool.allocPrimitive(0.0, valType);
+    if (valType.startsWith('map<') || valType.startsWith('unordered_map<')) {
+      const container = valType.startsWith('unordered_map<') ? 'unordered_map' : 'map';
+      return pool.allocStlAssociative(container, valType, []);
+    }
+    if (valType.startsWith('set<') || valType.startsWith('multiset<') || valType.startsWith('unordered_set<')) {
+      const container = valType.startsWith('unordered_set<')
+        ? 'unordered_set'
+        : valType.startsWith('multiset<')
+        ? 'multiset'
+        : 'set';
+      return pool.allocStlAssociative(container, valType, []);
+    }
+    if (valType.startsWith('vector<')) {
+      return pool.allocArray(valType, [], 0, valType.includes('vector<vector<'));
+    }
+    return pool.allocPrimitive(0, INT_BASE_TYPES.has(valType) ? valType : 'int');
+  };
+
+  const coerceScalarVid = (vid: number, targetBase: string, role: PrimitiveRole = 'general'): number => {
+    const v = pool.get(vid);
+    if (v.kind !== 'primitive') return vid;
+    if (targetBase === 'auto') return vid;
+    if (INT_BASE_TYPES.has(targetBase)) {
+      return pool.allocPrimitive(Math.trunc(toNumericVal(v)), targetBase, role);
+    }
+    if (targetBase === 'double' || targetBase === 'float') {
+      return pool.allocPrimitive(toNumericVal(v), targetBase, role);
+    }
+    if (targetBase === 'bool') {
+      return pool.allocPrimitive(Boolean(v.value), 'bool', role);
+    }
+    if (targetBase === 'char') {
+      const ch =
+        v.typeName === 'char'
+          ? String(v.value ?? '\0')
+          : typeof v.value === 'number'
+          ? String.fromCharCode(Math.trunc(v.value) & 0xff)
+          : String(v.value ?? '')[0] ?? '\0';
+      return pool.allocPrimitive(ch, 'char', role);
+    }
+    if (targetBase === 'string') {
+      return pool.allocPrimitive(String(v.value ?? ''), 'string', role);
+    }
+    return vid;
   };
 
   const isTruthyVid = (vid: number): boolean => {
@@ -413,38 +539,49 @@ export function executeCppTrace(
     prevStack = callStack.map(cloneFrame);
   };
 
-  const readFromStdinForType = (typeName: string): { ok: boolean; value: number | string | boolean | null } => {
-    while (stdinPos < dynamicStdin.length && /\s/.test(dynamicStdin[stdinPos])) {
-      stdinPos++;
-    }
-    if (stdinPos >= dynamicStdin.length) return { ok: false, value: null };
+  const readTokenFromBuffer = (
+    buf: string,
+    pos: number,
+    typeName: string
+  ): { ok: boolean; value: number | string | boolean | null; nextPos: number; hitEof: boolean } => {
+    let p = pos;
+    while (p < buf.length && /\s/.test(buf[p])) p++;
+    if (p >= buf.length) return { ok: false, value: null, nextPos: p, hitEof: true };
 
     if (typeName === 'char') {
-      const ch = dynamicStdin[stdinPos++];
-      return { ok: true, value: ch };
+      const ch = buf[p++];
+      return { ok: true, value: ch, nextPos: p, hitEof: false };
     }
 
-    const start = stdinPos;
-    while (stdinPos < dynamicStdin.length && !/\s/.test(dynamicStdin[stdinPos])) {
-      stdinPos++;
-    }
-    const token = dynamicStdin.slice(start, stdinPos);
+    const start = p;
+    while (p < buf.length && !/\s/.test(buf[p])) p++;
+    const token = buf.slice(start, p);
 
-    if (typeName === 'string') return { ok: true, value: token };
+    if (typeName === 'string') return { ok: true, value: token, nextPos: p, hitEof: false };
     if (typeName === 'double' || typeName === 'float') {
       const num = parseFloat(token);
-      if (Number.isNaN(num)) return { ok: false, value: null };
-      return { ok: true, value: num };
+      if (Number.isNaN(num)) return { ok: false, value: null, nextPos: start, hitEof: false };
+      return { ok: true, value: num, nextPos: p, hitEof: false };
     }
     if (typeName === 'bool') {
-      return { ok: true, value: token !== '0' && token !== 'false' };
+      return { ok: true, value: token !== '0' && token !== 'false', nextPos: p, hitEof: false };
     }
     const num = parseInt(token, 10);
-    if (Number.isNaN(num)) return { ok: false, value: null };
-    return { ok: true, value: num };
+    if (Number.isNaN(num)) return { ok: false, value: null, nextPos: start, hitEof: false };
+    return { ok: true, value: num, nextPos: p, hitEof: false };
+  };
+
+  const readFromStdinForType = (typeName: string): { ok: boolean; value: number | string | boolean | null } => {
+    const res = readTokenFromBuffer(dynamicStdin, stdinPos, typeName);
+    stdinPos = res.nextPos;
+    if (res.hitEof) stdinEof = true;
+    return { ok: res.ok, value: res.value };
   };
 
   const expectVid = (res: EvalResult, line: number): number => {
+    if (res.kind === 'stream') {
+      return pool.allocPrimitive(res.ok, 'bool');
+    }
     if (res.kind !== 'vid') {
       throw { line, message: `Expected value expression, got ${res.kind}` };
     }
@@ -457,16 +594,112 @@ export function executeCppTrace(
     expectedTypeSpec?: TypeSpec,
     pendingMutations: MutationRecord[] = []
   ): number => {
-    const itemVids = initList.items.map((it) =>
-      it.kind === 'InitList'
-        ? coerceInitList(it, expectedTypeSpec?.args?.[0]?.base, expectedTypeSpec?.args?.[0], pendingMutations)
-        : expectVid(evalExpr(it, pendingMutations), initList.line)
-    );
+    if (
+      expectedBase === 'string' ||
+      expectedBase === 'char' ||
+      expectedBase === 'bool' ||
+      expectedBase === 'double' ||
+      expectedBase === 'float' ||
+      (expectedBase && INT_BASE_TYPES.has(expectedBase))
+    ) {
+      if (initList.items.length === 0) return defaultVidForType(expectedTypeSpec);
+      const v0 =
+        initList.items[0].kind === 'InitList'
+          ? coerceInitList(initList.items[0], expectedBase, expectedTypeSpec, pendingMutations)
+          : expectVid(evalExpr(initList.items[0], pendingMutations), initList.line);
+      return coerceScalarVid(v0, expectedBase);
+    }
+
+    if (expectedBase === 'map' || expectedBase === 'unordered_map') {
+      const keyType = expectedTypeSpec?.args?.[0];
+      const valType = expectedTypeSpec?.args?.[1];
+      const entries: Array<{ keyVid: number; valueVid: number }> = [];
+      for (const it of initList.items) {
+        let keyVid: number;
+        let valVid: number;
+        if (it.kind === 'InitList' && it.items.length >= 2) {
+          keyVid =
+            it.items[0].kind === 'InitList'
+              ? coerceInitList(it.items[0], keyType?.base, keyType, pendingMutations)
+              : expectVid(evalExpr(it.items[0], pendingMutations), it.line);
+          if (keyType) keyVid = coerceScalarVid(keyVid, keyType.base);
+          valVid =
+            it.items[1].kind === 'InitList'
+              ? coerceInitList(it.items[1], valType?.base, valType, pendingMutations)
+              : expectVid(evalExpr(it.items[1], pendingMutations), it.line);
+          if (valType) valVid = coerceScalarVid(valVid, valType.base);
+        } else {
+          const pVid = expectVid(evalExpr(it, pendingMutations), initList.line);
+          const pVal = pool.get(pVid);
+          if (pVal.kind === 'pair') {
+            keyVid = pVal.firstVid;
+            valVid = pVal.secondVid;
+          } else {
+            keyVid = pVid;
+            valVid = defaultVidForType(valType);
+          }
+        }
+        const kStr = formatTraceValueShort(pool.toPool(), keyVid);
+        const existing = entries.findIndex(
+          (e) => formatTraceValueShort(pool.toPool(), e.keyVid) === kStr
+        );
+        if (existing >= 0) entries[existing].valueVid = valVid;
+        else entries.push({ keyVid, valueVid: valVid });
+      }
+      if (expectedBase === 'map') {
+        entries.sort((a, b) => compareVids(a.keyVid, b.keyVid));
+      }
+      return pool.allocStlAssociative(
+        expectedBase,
+        expectedTypeSpec?.cppType || expectedBase,
+        entries
+      );
+    }
+
+    if (expectedBase === 'set' || expectedBase === 'multiset' || expectedBase === 'unordered_set') {
+      const elemType = expectedTypeSpec?.args?.[0];
+      const entries: Array<{ keyVid: number }> = [];
+      for (const it of initList.items) {
+        let keyVid =
+          it.kind === 'InitList'
+            ? coerceInitList(it, elemType?.base, elemType, pendingMutations)
+            : expectVid(evalExpr(it, pendingMutations), initList.line);
+        if (elemType) keyVid = coerceScalarVid(keyVid, elemType.base);
+        const kStr = formatTraceValueShort(pool.toPool(), keyVid);
+        if (
+          expectedBase === 'multiset' ||
+          !entries.some((e) => formatTraceValueShort(pool.toPool(), e.keyVid) === kStr)
+        ) {
+          entries.push({ keyVid });
+        }
+      }
+      if (expectedBase !== 'unordered_set') {
+        entries.sort((a, b) => compareVids(a.keyVid, b.keyVid));
+      }
+      return pool.allocStlAssociative(
+        expectedBase,
+        expectedTypeSpec?.cppType || expectedBase,
+        entries
+      );
+    }
+
+    const itemVids = initList.items.map((it) => {
+      const raw =
+        it.kind === 'InitList'
+          ? coerceInitList(it, expectedTypeSpec?.args?.[0]?.base, expectedTypeSpec?.args?.[0], pendingMutations)
+          : expectVid(evalExpr(it, pendingMutations), initList.line);
+      return expectedTypeSpec?.args?.[0]
+        ? coerceScalarVid(raw, expectedTypeSpec.args[0].base)
+        : raw;
+    });
 
     if (expectedBase === 'pair' || (!expectedBase && itemVids.length === 2)) {
-      const t0 = itemVids[0] !== undefined ? pool.get(itemVids[0]).kind : 'int';
-      const t1 = itemVids[1] !== undefined ? pool.get(itemVids[1]).kind : 'int';
-      const typeName = expectedTypeSpec?.cppType || `pair<${t0}, ${t1}>`;
+      const v0 = itemVids[0] !== undefined ? pool.get(itemVids[0]) : undefined;
+      const v1 = itemVids[1] !== undefined ? pool.get(itemVids[1]) : undefined;
+      const t0 = v0?.kind === 'primitive' ? v0.typeName : v0?.typeName || 'int';
+      const t1 = v1?.kind === 'primitive' ? v1.typeName : v1?.typeName || 'int';
+      const hasExplicitArgs = Boolean(expectedTypeSpec && expectedTypeSpec.args.length > 0);
+      const typeName = hasExplicitArgs ? expectedTypeSpec!.cppType : `pair<${t0}, ${t1}>`;
       if (expectedBase === 'pair' || (expectedTypeSpec && expectedTypeSpec.base === 'pair')) {
         return pool.allocPair(
           typeName,
@@ -590,7 +823,7 @@ export function executeCppTrace(
         const existingIdx = container.entries.findIndex(
           (e) => formatTraceValueShort(pool.toPool(), e.keyVid) === keyStr
         );
-        const defaultValVid = pool.allocPrimitive(0, 'int');
+        const defaultValVid = defaultVidForMapValue(container.typeName);
 
         return {
           varName: parentRef.varName,
@@ -718,6 +951,7 @@ export function executeCppTrace(
       init: ExprNode | InitListExpr | null;
       ctorArgs: ExprNode[] | null;
       arraySize: ExprNode | null;
+      arraySizes?: Array<ExprNode | null>;
     },
     targetScope: Record<string, number>,
     line: number,
@@ -726,17 +960,54 @@ export function executeCppTrace(
     const role = inferPrimitiveRole(decl.name);
     let vid = defaultVidForType(typeSpec, role);
 
-    if (decl.arraySize) {
-      const szVid = expectVid(evalExpr(decl.arraySize), line);
-      const szVal = pool.get(szVid);
-      const sz = szVal.kind === 'primitive' ? Math.max(0, Math.trunc(Number(szVal.value))) : 0;
-      const elemVids = Array.from({ length: sz }, () => defaultVidForType(typeSpec));
-      vid = pool.allocArray(`${typeSpec.cppType}[${sz}]`, elemVids, sz);
+    const dimsExprs = decl.arraySizes && decl.arraySizes.length > 0
+      ? decl.arraySizes
+      : decl.arraySize
+      ? [decl.arraySize]
+      : [];
+
+    if (dimsExprs.length > 0) {
+      const dims = dimsExprs.map((s) => {
+        if (!s) return null;
+        const szVid = expectVid(evalExpr(s), line);
+        const szVal = pool.get(szVid);
+        return szVal.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(szVal))) : 0;
+      });
+      if (dims[0] === null && decl.init?.kind === 'InitList') {
+        dims[0] = decl.init.items.length;
+      }
+
+      const buildCArray = (dimIdx: number, initNode: InitListExpr | null): number => {
+        const sz = dims[dimIdx] ?? (initNode ? initNode.items.length : 0);
+        const suffix = dims.slice(dimIdx).map((d) => `[${d ?? 0}]`).join('');
+        if (dimIdx === dims.length - 1) {
+          const elemVids: number[] = [];
+          for (let k = 0; k < sz; k++) {
+            const it = initNode?.items[k];
+            if (!it) {
+              elemVids.push(defaultVidForType(typeSpec));
+            } else if (it.kind === 'InitList') {
+              elemVids.push(coerceInitList(it, typeSpec.base, typeSpec, mutations));
+            } else {
+              elemVids.push(coerceScalarVid(expectVid(evalExpr(it, mutations), line), typeSpec.base));
+            }
+          }
+          return pool.allocArray(`${typeSpec.cppType}${suffix}`, elemVids, sz, false);
+        }
+        const rows: number[] = [];
+        for (let k = 0; k < sz; k++) {
+          const it = initNode?.items[k];
+          rows.push(buildCArray(dimIdx + 1, it && it.kind === 'InitList' ? it : null));
+        }
+        return pool.allocArray(`${typeSpec.cppType}${suffix}`, rows, sz, dims.length - dimIdx === 2);
+      };
+
+      vid = buildCArray(0, decl.init?.kind === 'InitList' ? decl.init : null);
     } else if (decl.ctorArgs) {
       const evalArgs = decl.ctorArgs.map((a) => expectVid(evalExpr(a), line));
       if (typeSpec.base === 'vector') {
         const cntVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
-        const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(Number(cntVal.value))) : 0;
+        const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
         const elemType = typeSpec.args?.[0] || {
           base: 'int',
           args: [],
@@ -747,6 +1018,39 @@ export function executeCppTrace(
         const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : defaultVidForType(elemType);
         const elemVids = Array.from({ length: count }, () => fillVid);
         vid = pool.allocArray(typeSpec.cppType, elemVids, count, is2DArrayType(typeSpec));
+      } else if (typeSpec.base === 'string') {
+        if (evalArgs.length >= 2) {
+          const cntVal = pool.get(evalArgs[0]);
+          const chVal = pool.get(evalArgs[1]);
+          const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
+          const ch = chVal?.kind === 'primitive' ? String(chVal.value ?? '')[0] ?? '' : '';
+          vid = pool.allocPrimitive(ch.repeat(count), 'string', role);
+        } else if (evalArgs.length === 1) {
+          vid = coerceScalarVid(evalArgs[0], 'string', role);
+        }
+      } else if (typeSpec.base === 'mt19937' || typeSpec.base === 'mt19937_64') {
+        const argVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
+        const seed = (argVal?.kind === 'primitive' ? Math.trunc(toNumericVal(argVal)) : 5489) >>> 0;
+        mtStates.set(decl.name, seed);
+        vid = pool.allocPrimitive(seed, typeSpec.base, role);
+      } else if (typeSpec.base === 'uniform_int_distribution' || typeSpec.base === 'uniform_real_distribution') {
+        const a0 = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
+        const a1 = evalArgs[1] !== undefined ? pool.get(evalArgs[1]) : null;
+        const lo = a0?.kind === 'primitive' ? toNumericVal(a0) : 0;
+        const hi = a1?.kind === 'primitive' ? toNumericVal(a1) : 1;
+        distStates.set(decl.name, { lo, hi, isReal: typeSpec.base === 'uniform_real_distribution' });
+        vid = pool.allocPrimitive(`[${lo}..${hi}]`, typeSpec.cppType, role);
+      } else if (STREAM_TYPES.has(typeSpec.base)) {
+        const a0 = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
+        const initText = a0?.kind === 'primitive' ? String(a0.value ?? '') : '';
+        const framePrefix = callStack.length > 0 ? callStack[callStack.length - 1].frameId : 'global';
+        streamStates.set(`${framePrefix}:${decl.name}`, {
+          text: initText,
+          pos: 0,
+          eof: false,
+          fail: false,
+        });
+        vid = pool.allocPrimitive(initText, typeSpec.base, role);
       } else if (typeSpec.base === 'bitset') {
         const width = typeSpec.sizeArg ?? 8;
         const argVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
@@ -765,7 +1069,7 @@ export function executeCppTrace(
       } else if (evalArgs.length === 1) {
         const v = pool.get(evalArgs[0]);
         if (v.kind === 'primitive') {
-          vid = pool.allocPrimitive(v.value, typeSpec.base === 'auto' ? v.typeName : typeSpec.base, role);
+          vid = coerceScalarVid(evalArgs[0], typeSpec.base, role);
         } else {
           vid = evalArgs[0];
         }
@@ -795,17 +1099,24 @@ export function executeCppTrace(
         } else if (evalRes.kind === 'vid') {
           const v = pool.get(evalRes.vid);
           if (v.kind === 'primitive') {
-            const targetType = typeSpec.base === 'auto' ? v.typeName : typeSpec.base;
-            const coerced =
-              targetType === 'int' || targetType === 'long long'
-                ? Math.trunc(Number(v.value))
-                : v.value;
-            vid = pool.allocPrimitive(coerced, targetType, role);
+            vid = coerceScalarVid(evalRes.vid, typeSpec.base, role);
           } else {
             vid = evalRes.vid;
           }
         }
       }
+    } else if (STREAM_TYPES.has(typeSpec.base)) {
+      const framePrefix = callStack.length > 0 ? callStack[callStack.length - 1].frameId : 'global';
+      streamStates.set(`${framePrefix}:${decl.name}`, {
+        text: '',
+        pos: 0,
+        eof: false,
+        fail: false,
+      });
+    } else if (typeSpec.base === 'mt19937' || typeSpec.base === 'mt19937_64') {
+      mtStates.set(decl.name, 5489);
+    } else if (typeSpec.base === 'uniform_int_distribution' || typeSpec.base === 'uniform_real_distribution') {
+      distStates.set(decl.name, { lo: 0, hi: 1, isReal: typeSpec.base === 'uniform_real_distribution' });
     }
 
     targetScope[decl.name] = vid;
@@ -840,7 +1151,7 @@ export function executeCppTrace(
         }
         if (expr.typeSpec.base === 'vector') {
           const cntVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
-          const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(Number(cntVal.value))) : 0;
+          const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
           const elemType = expr.typeSpec.args?.[0];
           const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : defaultVidForType(elemType);
           const elemVids = Array.from({ length: count }, () => fillVid);
@@ -848,6 +1159,18 @@ export function executeCppTrace(
             kind: 'vid',
             vid: pool.allocArray(expr.typeSpec.cppType, elemVids, count, is2DArrayType(expr.typeSpec)),
           };
+        }
+        if (expr.typeSpec.base === 'string') {
+          if (evalArgs.length >= 2) {
+            const cntVal = pool.get(evalArgs[0]);
+            const chVal = pool.get(evalArgs[1]);
+            const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
+            const ch = chVal?.kind === 'primitive' ? String(chVal.value ?? '')[0] ?? '' : '';
+            return { kind: 'vid', vid: pool.allocPrimitive(ch.repeat(count), 'string') };
+          }
+          if (evalArgs.length === 1) {
+            return { kind: 'vid', vid: coerceScalarVid(evalArgs[0], 'string') };
+          }
         }
         if (expr.typeSpec.base === 'pair') {
           return {
@@ -873,13 +1196,7 @@ export function executeCppTrace(
         if (evalArgs.length === 1) {
           const v = pool.get(evalArgs[0]);
           if (v.kind === 'primitive') {
-            const val =
-              expr.typeSpec.base === 'int' || expr.typeSpec.base === 'long long'
-                ? Math.trunc(Number(v.value))
-                : expr.typeSpec.base === 'double'
-                ? Number(v.value)
-                : v.value;
-            return { kind: 'vid', vid: pool.allocPrimitive(val, expr.typeSpec.base) };
+            return { kind: 'vid', vid: coerceScalarVid(evalArgs[0], expr.typeSpec.base) };
           }
           return { kind: 'vid', vid: evalArgs[0] };
         }
@@ -890,6 +1207,7 @@ export function executeCppTrace(
         if (expr.name === '__greater_cmp__') return { kind: 'comparator', mode: 'greater' };
         if (expr.name === 'endl') return { kind: 'vid', vid: pool.allocPrimitive('\n', 'string') };
         if (expr.name === 'flush') return { kind: 'vid', vid: pool.allocPrimitive('', 'string') };
+        if (expr.name === 'NULL' || expr.name === 'nullptr') return { kind: 'vid', vid: pool.allocPrimitive(0, 'int') };
         if (expr.name === 'INT_MAX') return { kind: 'vid', vid: pool.allocPrimitive(2147483647, 'int') };
         if (expr.name === 'INT_MIN') return { kind: 'vid', vid: pool.allocPrimitive(-2147483648, 'int') };
         const found = lookupVar(expr.name);
@@ -940,9 +1258,12 @@ export function executeCppTrace(
           if (curr.kind !== 'primitive') {
             throw { line: expr.line, message: `Cannot apply '${expr.op}' to non-primitive` };
           }
-          const oldVal = Number(curr.value);
+          const oldVal = toNumericVal(curr);
           const nextNum = expr.op === '++' ? oldVal + 1 : oldVal - 1;
-          const nextVid = pool.allocPrimitive(nextNum, curr.typeName, curr.role);
+          const nextVid =
+            curr.typeName === 'char'
+              ? pool.allocPrimitive(String.fromCharCode(nextNum & 0xff), 'char', curr.role)
+              : pool.allocPrimitive(nextNum, curr.typeName, curr.role);
           ref.set(nextVid);
           const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
           pendingMutations.push({
@@ -950,8 +1271,8 @@ export function executeCppTrace(
             variableName: ref.varName,
             indices: ref.indices,
             action: 'update',
-            oldSummary: String(oldVal),
-            newSummary: String(nextNum),
+            oldSummary: formatTraceValueShort(pool.toPool(), currVid),
+            newSummary: formatTraceValueShort(pool.toPool(), nextVid),
           });
           return { kind: 'vid', vid: expr.prefix ? nextVid : currVid };
         }
@@ -966,9 +1287,10 @@ export function executeCppTrace(
           return { kind: 'vid', vid: pool.allocBitset(v.typeName, v.width, flipped) };
         }
         if (v.kind === 'primitive') {
-          if (expr.op === '-') return { kind: 'vid', vid: pool.allocPrimitive(-Number(v.value), v.typeName) };
-          if (expr.op === '+') return { kind: 'vid', vid: pool.allocPrimitive(+Number(v.value), v.typeName) };
-          if (expr.op === '~') return { kind: 'vid', vid: pool.allocPrimitive(~Math.trunc(Number(v.value)), 'int') };
+          const n = toNumericVal(v);
+          if (expr.op === '-') return { kind: 'vid', vid: pool.allocPrimitive(-n, v.typeName === 'char' ? 'int' : v.typeName) };
+          if (expr.op === '+') return { kind: 'vid', vid: pool.allocPrimitive(+n, v.typeName === 'char' ? 'int' : v.typeName) };
+          if (expr.op === '~') return { kind: 'vid', vid: pool.allocPrimitive(~Math.trunc(n), 'int') };
         }
         return { kind: 'vid', vid: vVid };
       }
@@ -988,6 +1310,82 @@ export function executeCppTrace(
         }
 
         const lRes = evalExpr(expr.left, pendingMutations);
+
+        // Stream extraction: ss >> target
+        if (expr.op === '>>') {
+          let streamRef: LValueRef | null = null;
+          let prevOk = true;
+          if (lRes.kind === 'stream') {
+            streamRef = lRes.ref;
+            prevOk = lRes.ok;
+          } else if (lRes.kind === 'vid') {
+            const lvObj = pool.get(lRes.vid);
+            if (lvObj.kind === 'primitive' && STREAM_TYPES.has(lvObj.typeName)) {
+              streamRef = resolveLValue(expr.left);
+            }
+          }
+          if (streamRef) {
+            if (!prevOk) return { kind: 'stream', ref: streamRef, ok: false };
+            const st = getStreamState(streamRef.varName);
+            const targetRef = resolveLValue(expr.right);
+            const currVid = targetRef.get();
+            const currVal = pool.get(currVid);
+            const oldSummary = formatTraceValueShort(pool.toPool(), currVid);
+            const tName = currVal.kind === 'primitive' ? currVal.typeName : 'int';
+            const tRole = currVal.kind === 'primitive' ? currVal.role : inferPrimitiveRole(targetRef.varName);
+            const readRes = readTokenFromBuffer(st.text, st.pos, tName);
+            st.pos = readRes.nextPos;
+            if (readRes.hitEof) st.eof = true;
+            if (!readRes.ok || readRes.value === null) {
+              st.fail = true;
+              return { kind: 'stream', ref: streamRef, ok: false };
+            }
+            const nextVid = pool.allocPrimitive(readRes.value, tName, tRole);
+            targetRef.set(nextVid);
+            const curStreamVal = pool.get(streamRef.get());
+            if (curStreamVal.kind === 'primitive') {
+              streamRef.set(pool.allocPrimitive(st.text.slice(st.pos), curStreamVal.typeName, curStreamVal.role));
+            }
+            const label = targetRef.indices.length
+              ? `${targetRef.varName}[${targetRef.indices.join('][')}]`
+              : targetRef.varName;
+            pendingMutations.push({
+              path: label,
+              variableName: targetRef.varName,
+              indices: targetRef.indices,
+              action: 'update',
+              oldSummary,
+              newSummary: formatTraceValueShort(pool.toPool(), nextVid),
+            });
+            return { kind: 'stream', ref: streamRef, ok: true };
+          }
+        }
+
+        // Stream insertion: ss << val
+        if (expr.op === '<<') {
+          let streamRef: LValueRef | null = null;
+          if (lRes.kind === 'stream') {
+            streamRef = lRes.ref;
+          } else if (lRes.kind === 'vid') {
+            const lvObj = pool.get(lRes.vid);
+            if (lvObj.kind === 'primitive' && STREAM_TYPES.has(lvObj.typeName)) {
+              streamRef = resolveLValue(expr.left);
+            }
+          }
+          if (streamRef) {
+            const rVid = expectVid(evalExpr(expr.right, pendingMutations), expr.line);
+            const rv = pool.get(rVid);
+            const chunk = rv.kind === 'primitive' ? String(rv.value) : formatTraceValueShort(pool.toPool(), rVid);
+            const st = getStreamState(streamRef.varName);
+            st.text += chunk;
+            const curStreamVal = pool.get(streamRef.get());
+            if (curStreamVal.kind === 'primitive') {
+              streamRef.set(pool.allocPrimitive(st.text, curStreamVal.typeName, curStreamVal.role));
+            }
+            return { kind: 'stream', ref: streamRef, ok: true };
+          }
+        }
+
         const rRes = evalExpr(expr.right, pendingMutations);
 
         // Iterator arithmetic: it + k, it - k, it1 - it2
@@ -996,11 +1394,12 @@ export function executeCppTrace(
         }
         if (lRes.kind === 'iterator' && rRes.kind === 'vid' && (expr.op === '+' || expr.op === '-')) {
           const rVal = pool.get(rRes.vid);
-          const offset = rVal.kind === 'primitive' ? Math.trunc(Number(rVal.value)) : 0;
+          const offset = rVal.kind === 'primitive' ? Math.trunc(toNumericVal(rVal)) : 0;
           return {
             kind: 'iterator',
             ref: lRes.ref,
             index: expr.op === '+' ? lRes.index + offset : lRes.index - offset,
+            isReverse: lRes.isReverse,
           };
         }
 
@@ -1024,7 +1423,7 @@ export function executeCppTrace(
           return { kind: 'vid', vid: pool.allocBitset(l.typeName, w, out) };
         }
         if (l.kind === 'bitset' && r.kind === 'primitive' && (expr.op === '<<' || expr.op === '>>')) {
-          const sh = Math.max(0, Math.trunc(Number(r.value)));
+          const sh = Math.max(0, Math.trunc(toNumericVal(r)));
           const bits =
             expr.op === '<<'
               ? (l.bits + '0'.repeat(sh)).slice(-l.width)
@@ -1047,6 +1446,9 @@ export function executeCppTrace(
         const lType = l.kind === 'primitive' ? l.typeName : 'int';
         const rType = r.kind === 'primitive' ? r.typeName : 'int';
         const isFloat = lType === 'double' || lType === 'float' || rType === 'double' || rType === 'float';
+        const lNum = l.kind === 'primitive' ? toNumericVal(l) : 0;
+        const rNum = r.kind === 'primitive' ? toNumericVal(r) : 0;
+        const isStrCmp = lType === 'string' || rType === 'string';
 
         switch (expr.op) {
           case '+':
@@ -1055,45 +1457,43 @@ export function executeCppTrace(
             }
             return {
               kind: 'vid',
-              vid: pool.allocPrimitive(Number(lv) + Number(rv), isFloat ? 'double' : 'int'),
+              vid: pool.allocPrimitive(lNum + rNum, isFloat ? 'double' : 'int'),
             };
           case '-':
             return {
               kind: 'vid',
-              vid: pool.allocPrimitive(Number(lv) - Number(rv), isFloat ? 'double' : 'int'),
+              vid: pool.allocPrimitive(lNum - rNum, isFloat ? 'double' : 'int'),
             };
           case '*':
             return {
               kind: 'vid',
-              vid: pool.allocPrimitive(Number(lv) * Number(rv), isFloat ? 'double' : 'int'),
+              vid: pool.allocPrimitive(lNum * rNum, isFloat ? 'double' : 'int'),
             };
           case '/': {
-            const denom = Number(rv);
-            if (denom === 0) throw { line: expr.line, message: 'Division by zero (SIGFPE)' };
+            if (rNum === 0) throw { line: expr.line, message: 'Division by zero (SIGFPE)' };
             return {
               kind: 'vid',
               vid: pool.allocPrimitive(
-                isFloat ? Number(lv) / denom : Math.trunc(Number(lv) / denom),
+                isFloat ? lNum / rNum : Math.trunc(lNum / rNum),
                 isFloat ? 'double' : 'int'
               ),
             };
           }
           case '%': {
-            const denom = Number(rv);
-            if (denom === 0) throw { line: expr.line, message: 'Modulo by zero (SIGFPE)' };
-            return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(Number(lv)) % Math.trunc(denom), 'int') };
+            if (rNum === 0) throw { line: expr.line, message: 'Modulo by zero (SIGFPE)' };
+            return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(lNum) % Math.trunc(rNum), 'int') };
           }
-          case '==': return { kind: 'vid', vid: pool.allocPrimitive(lv === rv, 'bool') };
-          case '!=': return { kind: 'vid', vid: pool.allocPrimitive(lv !== rv, 'bool') };
-          case '<': return { kind: 'vid', vid: pool.allocPrimitive(lv < rv, 'bool') };
-          case '<=': return { kind: 'vid', vid: pool.allocPrimitive(lv <= rv, 'bool') };
-          case '>': return { kind: 'vid', vid: pool.allocPrimitive(lv > rv, 'bool') };
-          case '>=': return { kind: 'vid', vid: pool.allocPrimitive(lv >= rv, 'bool') };
-          case '&': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(Number(lv)) & Math.trunc(Number(rv)), 'int') };
-          case '|': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(Number(lv)) | Math.trunc(Number(rv)), 'int') };
-          case '^': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(Number(lv)) ^ Math.trunc(Number(rv)), 'int') };
-          case '<<': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(Number(lv)) << Math.trunc(Number(rv)), 'int') };
-          case '>>': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(Number(lv)) >> Math.trunc(Number(rv)), 'int') };
+          case '==': return { kind: 'vid', vid: pool.allocPrimitive(isStrCmp ? String(lv) === String(rv) : lNum === rNum, 'bool') };
+          case '!=': return { kind: 'vid', vid: pool.allocPrimitive(isStrCmp ? String(lv) !== String(rv) : lNum !== rNum, 'bool') };
+          case '<': return { kind: 'vid', vid: pool.allocPrimitive(isStrCmp ? String(lv) < String(rv) : lNum < rNum, 'bool') };
+          case '<=': return { kind: 'vid', vid: pool.allocPrimitive(isStrCmp ? String(lv) <= String(rv) : lNum <= rNum, 'bool') };
+          case '>': return { kind: 'vid', vid: pool.allocPrimitive(isStrCmp ? String(lv) > String(rv) : lNum > rNum, 'bool') };
+          case '>=': return { kind: 'vid', vid: pool.allocPrimitive(isStrCmp ? String(lv) >= String(rv) : lNum >= rNum, 'bool') };
+          case '&': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(lNum) & Math.trunc(rNum), 'int') };
+          case '|': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(lNum) | Math.trunc(rNum), 'int') };
+          case '^': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(lNum) ^ Math.trunc(rNum), 'int') };
+          case '<<': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(lNum) << Math.trunc(rNum), 'int') };
+          case '>>': return { kind: 'vid', vid: pool.allocPrimitive(Math.trunc(lNum) >> Math.trunc(rNum), 'int') };
           default:
             throw { line: expr.line, message: `Unsupported operator '${expr.op}'` };
         }
@@ -1122,32 +1522,36 @@ export function executeCppTrace(
         let nextVid = rhsVid;
         if (expr.op === '=') {
           if (rhsObj.kind === 'primitive' && oldObj.kind === 'primitive') {
-            const val =
-              oldObj.typeName === 'int' || oldObj.typeName === 'long long'
-                ? Math.trunc(Number(rhsObj.value))
-                : rhsObj.value;
-            nextVid = pool.allocPrimitive(val, oldObj.typeName, oldObj.role);
+            nextVid = coerceScalarVid(rhsVid, oldObj.typeName, oldObj.role);
           }
         } else if (expr.op === '+=' && oldObj.kind === 'primitive' && oldObj.typeName === 'string') {
-          const rStr = rhsObj.kind === 'primitive' ? String(rhsObj.value) : formatTraceValueShort(pool.toPool(), rhsVid);
+          const rStr =
+            rhsObj.kind === 'primitive'
+              ? rhsObj.typeName === 'char'
+                ? String(rhsObj.value ?? '')
+                : String(rhsObj.value)
+              : formatTraceValueShort(pool.toPool(), rhsVid);
           nextVid = pool.allocPrimitive(String(oldObj.value) + rStr, 'string', oldObj.role);
         } else if (oldObj.kind === 'primitive' && rhsObj.kind === 'primitive') {
-          const a = Number(oldObj.value);
-          const b = Number(rhsObj.value);
+          const a = toNumericVal(oldObj);
+          const b = toNumericVal(rhsObj);
           let res = a;
           if (expr.op === '+=') res = a + b;
           else if (expr.op === '-=') res = a - b;
           else if (expr.op === '*=') res = a * b;
           else if (expr.op === '/=') {
             if (b === 0) throw { line: expr.line, message: 'Division by zero (SIGFPE)' };
-            res = oldObj.typeName === 'double' ? a / b : Math.trunc(a / b);
+            res = oldObj.typeName === 'double' || oldObj.typeName === 'float' ? a / b : Math.trunc(a / b);
           } else if (expr.op === '%=') res = Math.trunc(a) % Math.trunc(b);
           else if (expr.op === '&=') res = Math.trunc(a) & Math.trunc(b);
           else if (expr.op === '|=') res = Math.trunc(a) | Math.trunc(b);
           else if (expr.op === '^=') res = Math.trunc(a) ^ Math.trunc(b);
           else if (expr.op === '<<=') res = Math.trunc(a) << Math.trunc(b);
           else if (expr.op === '>>=') res = Math.trunc(a) >> Math.trunc(b);
-          nextVid = pool.allocPrimitive(res, oldObj.typeName, oldObj.role);
+          nextVid =
+            oldObj.typeName === 'char'
+              ? pool.allocPrimitive(String.fromCharCode(Math.trunc(res) & 0xff), 'char', oldObj.role)
+              : pool.allocPrimitive(res, oldObj.typeName, oldObj.role);
         }
 
         ref.set(nextVid);
@@ -1164,10 +1568,46 @@ export function executeCppTrace(
       }
 
       case 'MethodCallExpr': {
+        const m = expr.method;
+        if (expr.object.kind === 'Ident' && expr.object.name === 'cin') {
+          const evalArgs = expr.args.map((a) => expectVid(evalExpr(a, pendingMutations), expr.line));
+          if (m === 'ignore') {
+            const count = evalArgs[0] !== undefined ? Math.max(0, Math.trunc(toNumericVal(pool.get(evalArgs[0]) as any))) : 1;
+            const delim =
+              evalArgs[1] !== undefined
+                ? String((pool.get(evalArgs[1]) as { value?: unknown })?.value ?? '')[0]
+                : undefined;
+            let skipped = 0;
+            while (skipped < count && stdinPos < dynamicStdin.length) {
+              const ch = dynamicStdin[stdinPos++];
+              skipped++;
+              if (delim !== undefined && ch === delim) break;
+            }
+            if (count > 0 && skipped === 0 && stdinPos >= dynamicStdin.length) {
+              stdinEof = true;
+            }
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+          if (m === 'eof' || m === 'fail') {
+            return { kind: 'vid', vid: pool.allocPrimitive(stdinEof, 'bool') };
+          }
+          if (m === 'good') {
+            return { kind: 'vid', vid: pool.allocPrimitive(!stdinEof, 'bool') };
+          }
+          if (m === 'clear') {
+            stdinEof = false;
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+          if (m === 'peek') {
+            const code = stdinPos < dynamicStdin.length ? dynamicStdin.charCodeAt(stdinPos) : -1;
+            return { kind: 'vid', vid: pool.allocPrimitive(code, 'int') };
+          }
+          throw { line: expr.line, message: `Unsupported method '.${m}()' on 'cin'` };
+        }
+
         const ref = resolveLValue(expr.object);
         const objVid = ref.get();
         const obj = pool.get(objVid);
-        const m = expr.method;
         const innerElemBase = 'typeName' in obj ? extractInnerElementBase(obj.typeName) : undefined;
         const evalArgs = expr.args.map((a) =>
           a.kind === 'InitList'
@@ -1175,10 +1615,74 @@ export function executeCppTrace(
             : expectVid(evalExpr(a, pendingMutations), expr.line)
         );
 
+        if (obj.kind === 'primitive' && STREAM_TYPES.has(obj.typeName)) {
+          const st = getStreamState(ref.varName);
+          if (m === 'str') {
+            if (evalArgs.length === 0) {
+              return { kind: 'vid', vid: pool.allocPrimitive(st.text, 'string') };
+            }
+            const arg0 = pool.get(evalArgs[0]);
+            const nextText = arg0.kind === 'primitive' ? String(arg0.value ?? '') : '';
+            st.text = nextText;
+            st.pos = 0;
+            st.eof = false;
+            st.fail = false;
+            ref.set(pool.allocPrimitive(nextText, obj.typeName, obj.role));
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+          if (m === 'clear') {
+            st.eof = false;
+            st.fail = false;
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+          if (m === 'eof' || m === 'fail') {
+            return { kind: 'vid', vid: pool.allocPrimitive(st.eof || st.fail, 'bool') };
+          }
+        }
+
         if (obj.kind === 'primitive' && obj.typeName === 'string') {
           const s = String(obj.value);
           if (m === 'size' || m === 'length') return { kind: 'vid', vid: pool.allocPrimitive(s.length, 'int') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(s.length === 0, 'bool') };
+          if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
+          if (m === 'end') return { kind: 'iterator', ref, index: s.length };
+          if (m === 'rbegin') return { kind: 'iterator', ref, index: 0, isReverse: true };
+          if (m === 'rend') return { kind: 'iterator', ref, index: s.length, isReverse: true };
+          if (m === 'front') return { kind: 'vid', vid: pool.allocPrimitive(s[0] ?? '\0', 'char') };
+          if (m === 'back') return { kind: 'vid', vid: pool.allocPrimitive(s[s.length - 1] ?? '\0', 'char') };
+          if (m === 'clear') {
+            ref.set(pool.allocPrimitive('', 'string', obj.role));
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+          if (m === 'find') {
+            const sub = String((pool.get(evalArgs[0]) as { value?: unknown })?.value ?? '');
+            const from = evalArgs[1] !== undefined ? Math.trunc(toNumericVal(pool.get(evalArgs[1]) as any)) : 0;
+            return { kind: 'vid', vid: pool.allocPrimitive(s.indexOf(sub, from), 'int') };
+          }
+          if (m === 'insert') {
+            const posRaw = evalArgs[0] !== undefined ? Math.trunc(toNumericVal(pool.get(evalArgs[0]) as any)) : 0;
+            const pos = Math.max(0, Math.min(s.length, posRaw));
+            let ins = '';
+            if (evalArgs.length >= 3) {
+              const cnt = Math.max(0, Math.trunc(toNumericVal(pool.get(evalArgs[1]) as any)));
+              const ch = String((pool.get(evalArgs[2]) as { value?: unknown })?.value ?? '')[0] ?? '';
+              ins = ch.repeat(cnt);
+            } else if (evalArgs.length === 2) {
+              ins = String((pool.get(evalArgs[1]) as { value?: unknown })?.value ?? '');
+            }
+            const nextStr = s.slice(0, pos) + ins + s.slice(pos);
+            const nextVid = pool.allocPrimitive(nextStr, 'string', obj.role);
+            ref.set(nextVid);
+            pendingMutations.push({
+              path: ref.varName,
+              variableName: ref.varName,
+              indices: ref.indices,
+              action: 'update',
+              oldSummary: formatTraceValueShort(pool.toPool(), objVid),
+              newSummary: formatTraceValueShort(pool.toPool(), nextVid),
+            });
+            return { kind: 'vid', vid: nextVid };
+          }
           if (m === 'push_back') {
             const arg0 = pool.get(evalArgs[0]);
             const ch = arg0.kind === 'primitive' ? String(arg0.value ?? '')[0] || '' : '';
@@ -1209,9 +1713,9 @@ export function executeCppTrace(
           }
           if (m === 'substr') {
             const a0 = pool.get(evalArgs[0]);
-            const start = a0.kind === 'primitive' ? Math.trunc(Number(a0.value)) : 0;
+            const start = a0.kind === 'primitive' ? Math.trunc(toNumericVal(a0)) : 0;
             const a1 = evalArgs[1] !== undefined ? pool.get(evalArgs[1]) : null;
-            const len = a1?.kind === 'primitive' ? Math.trunc(Number(a1.value)) : s.length;
+            const len = a1?.kind === 'primitive' ? Math.trunc(toNumericVal(a1)) : s.length;
             return { kind: 'vid', vid: pool.allocPrimitive(s.slice(start, start + len), 'string') };
           }
         }
@@ -1222,6 +1726,8 @@ export function executeCppTrace(
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(objLen === 0, 'bool') };
           if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
           if (m === 'end') return { kind: 'iterator', ref, index: objLen };
+          if (m === 'rbegin') return { kind: 'iterator', ref, index: 0, isReverse: true };
+          if (m === 'rend') return { kind: 'iterator', ref, index: objLen, isReverse: true };
           if (m === 'back') return { kind: 'vid', vid: getArrayElementAt(obj, objLen - 1)! };
           if (m === 'front') return { kind: 'vid', vid: getArrayElementAt(obj, 0)! };
           if (m === 'push_back' || m === 'emplace_back') {
@@ -1391,6 +1897,12 @@ export function executeCppTrace(
         if (obj.kind === 'stl_associative') {
           if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.entries.length, 'int') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(obj.entries.length === 0, 'bool') };
+          if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
+          if (m === 'end') return { kind: 'iterator', ref, index: obj.entries.length };
+          if (m === 'clear') {
+            ref.set(pool.allocStlAssociative(obj.container, obj.typeName, []));
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
           if (m === 'count') {
             const kStr = formatTraceValueShort(pool.toPool(), evalArgs[0]);
             const cnt = obj.entries.filter(
@@ -1498,6 +2010,82 @@ export function executeCppTrace(
 
       case 'CallExpr': {
         const name = expr.callee;
+
+        if (name === 'getline' && expr.args.length >= 2) {
+          const streamExpr = expr.args[0];
+          const targetRef = resolveLValue(expr.args[1]);
+          const delim =
+            expr.args[2] !== undefined
+              ? String((pool.get(expectVid(evalExpr(expr.args[2], pendingMutations), expr.line)) as { value?: unknown })?.value ?? '\n')[0] || '\n'
+              : '\n';
+          const oldVid = targetRef.get();
+          const oldSummary = formatTraceValueShort(pool.toPool(), oldVid);
+          const oldVal = pool.get(oldVid);
+          const role = oldVal.kind === 'primitive' ? oldVal.role : inferPrimitiveRole(targetRef.varName);
+
+          if (streamExpr.kind === 'Ident' && streamExpr.name === 'cin') {
+            if (stdinPos >= dynamicStdin.length) {
+              stdinEof = true;
+              const nextVid = pool.allocPrimitive('', 'string', role);
+              targetRef.set(nextVid);
+              return { kind: 'vid', vid: pool.allocPrimitive(false, 'bool') };
+            }
+            const delimIdx = dynamicStdin.indexOf(delim, stdinPos);
+            let extracted: string;
+            if (delimIdx >= 0) {
+              extracted = dynamicStdin.slice(stdinPos, delimIdx);
+              stdinPos = delimIdx + 1;
+            } else {
+              extracted = dynamicStdin.slice(stdinPos);
+              stdinPos = dynamicStdin.length;
+              stdinEof = true;
+            }
+            const nextVid = pool.allocPrimitive(extracted, 'string', role);
+            targetRef.set(nextVid);
+            pendingMutations.push({
+              path: targetRef.varName,
+              variableName: targetRef.varName,
+              indices: targetRef.indices,
+              action: 'update',
+              oldSummary,
+              newSummary: formatTraceValueShort(pool.toPool(), nextVid),
+            });
+            return { kind: 'vid', vid: pool.allocPrimitive(true, 'bool') };
+          }
+
+          if (streamExpr.kind === 'Ident') {
+            const st = getStreamState(streamExpr.name);
+            if (st.pos >= st.text.length) {
+              st.eof = true;
+              st.fail = true;
+              targetRef.set(pool.allocPrimitive('', 'string', role));
+              return { kind: 'vid', vid: pool.allocPrimitive(false, 'bool') };
+            }
+            const delimIdx = st.text.indexOf(delim, st.pos);
+            let extracted: string;
+            if (delimIdx >= 0) {
+              extracted = st.text.slice(st.pos, delimIdx);
+              st.pos = delimIdx + 1;
+            } else {
+              extracted = st.text.slice(st.pos);
+              st.pos = st.text.length;
+              st.eof = true;
+            }
+            const nextVid = pool.allocPrimitive(extracted, 'string', role);
+            targetRef.set(nextVid);
+            pendingMutations.push({
+              path: targetRef.varName,
+              variableName: targetRef.varName,
+              indices: targetRef.indices,
+              action: 'update',
+              oldSummary,
+              newSummary: formatTraceValueShort(pool.toPool(), nextVid),
+            });
+            return { kind: 'vid', vid: pool.allocPrimitive(true, 'bool') };
+          }
+          throw { line: expr.line, message: 'getline() requires cin or stringstream' };
+        }
+
         const evalRes = expr.args.map((a) => evalExpr(a, pendingMutations));
 
         if (name === 'sort' && evalRes.length >= 2) {
@@ -1510,12 +2098,17 @@ export function executeCppTrace(
           const arr = pool.get(arrVid);
           if (arr.kind !== 'array') throw { line: expr.line, message: 'sort() target is not an array' };
           const allElems = readArrayElements(arr);
-          const s = Math.max(0, beginIt.index);
-          const e = Math.min(allElems.length, endIt.index);
+          const isRev = Boolean(beginIt.isReverse);
+          const s = isRev
+            ? Math.max(0, allElems.length - endIt.index)
+            : Math.max(0, beginIt.index);
+          const e = isRev
+            ? Math.min(allElems.length, allElems.length - beginIt.index)
+            : Math.min(allElems.length, endIt.index);
           const slice = allElems.slice(s, e);
           const cmpArg = evalRes[2];
 
-          const comparator = (aVid: number, bVid: number): number => {
+          const baseComparator = (aVid: number, bVid: number): number => {
             if (!cmpArg) return compareVids(aVid, bVid);
             if (cmpArg.kind === 'comparator' && cmpArg.mode === 'greater') {
               return compareVids(bVid, aVid);
@@ -1543,7 +2136,7 @@ export function executeCppTrace(
             return compareVids(aVid, bVid);
           };
 
-          slice.sort(comparator);
+          slice.sort((a, b) => (isRev ? baseComparator(b, a) : baseComparator(a, b)));
           const nextElems = [
             ...allElems.slice(0, s),
             ...slice,
@@ -1567,19 +2160,37 @@ export function executeCppTrace(
           if (beginIt.kind !== 'iterator' || endIt.kind !== 'iterator') {
             throw { line: expr.line, message: 'reverse() expects iterators' };
           }
-          const arrVid = beginIt.ref.get();
-          const arr = pool.get(arrVid);
-          if (arr.kind !== 'array') throw { line: expr.line, message: 'reverse() target is not an array' };
-          const allElems = readArrayElements(arr);
-          const s = Math.max(0, beginIt.index);
-          const e = Math.min(allElems.length, endIt.index);
+          const targetVid = beginIt.ref.get();
+          const target = pool.get(targetVid);
+          if (target.kind === 'primitive' && target.typeName === 'string') {
+            const str = String(target.value);
+            const isRev = Boolean(beginIt.isReverse);
+            const s = isRev ? Math.max(0, str.length - endIt.index) : Math.max(0, beginIt.index);
+            const e = isRev ? Math.min(str.length, str.length - beginIt.index) : Math.min(str.length, endIt.index);
+            const nextStr = str.slice(0, s) + str.slice(s, e).split('').reverse().join('') + str.slice(e);
+            const nextVid = pool.allocPrimitive(nextStr, 'string', target.role);
+            beginIt.ref.set(nextVid);
+            pendingMutations.push({
+              path: beginIt.ref.varName,
+              variableName: beginIt.ref.varName,
+              indices: beginIt.ref.indices,
+              action: 'update',
+              newSummary: formatTraceValueShort(pool.toPool(), nextVid),
+            });
+            return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+          if (target.kind !== 'array') throw { line: expr.line, message: 'reverse() target is not an array or string' };
+          const allElems = readArrayElements(target);
+          const isRev = Boolean(beginIt.isReverse);
+          const s = isRev ? Math.max(0, allElems.length - endIt.index) : Math.max(0, beginIt.index);
+          const e = isRev ? Math.min(allElems.length, allElems.length - beginIt.index) : Math.min(allElems.length, endIt.index);
           const slice = allElems.slice(s, e).reverse();
           const nextElems = [
             ...allElems.slice(0, s),
             ...slice,
             ...allElems.slice(e),
           ];
-          const nextVid = pool.allocArray(arr.typeName, nextElems, arr.capacity, arr.is2D);
+          const nextVid = pool.allocArray(target.typeName, nextElems, target.capacity, target.is2D);
           beginIt.ref.set(nextVid);
           pendingMutations.push({
             path: beginIt.ref.varName,
@@ -1589,6 +2200,73 @@ export function executeCppTrace(
             newSummary: formatTraceValueShort(pool.toPool(), nextVid),
           });
           return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+        }
+
+        if (name === 'shuffle' && evalRes.length >= 2) {
+          const beginIt = evalRes[0];
+          const endIt = evalRes[1];
+          if (beginIt.kind !== 'iterator' || endIt.kind !== 'iterator') {
+            throw { line: expr.line, message: 'shuffle() expects array/vector iterators' };
+          }
+          const arrVid = beginIt.ref.get();
+          const arr = pool.get(arrVid);
+          if (arr.kind !== 'array') throw { line: expr.line, message: 'shuffle() target is not an array' };
+          const allElems = [...readArrayElements(arr)];
+          const s = Math.max(0, beginIt.index);
+          const e = Math.min(allElems.length, endIt.index);
+          const genKey = expr.args[2]?.kind === 'Ident' ? expr.args[2].name : '__shuffle__';
+          for (let i = e - 1; i > s; i--) {
+            const j = s + (nextMt32(genKey) % (i - s + 1));
+            const tmp = allElems[i];
+            allElems[i] = allElems[j];
+            allElems[j] = tmp;
+          }
+          const nextVid = pool.allocArray(arr.typeName, allElems, arr.capacity, arr.is2D);
+          beginIt.ref.set(nextVid);
+          pendingMutations.push({
+            path: beginIt.ref.varName,
+            variableName: beginIt.ref.varName,
+            indices: beginIt.ref.indices,
+            action: 'update',
+            newSummary: formatTraceValueShort(pool.toPool(), nextVid),
+          });
+          return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+        }
+
+        if (name === 'count' && evalRes.length >= 3) {
+          const beginIt = evalRes[0];
+          const endIt = evalRes[1];
+          const targetVid = expectVid(evalRes[2], expr.line);
+          if (beginIt.kind !== 'iterator' || endIt.kind !== 'iterator') {
+            throw { line: expr.line, message: 'count() expects iterators' };
+          }
+          const container = pool.get(beginIt.ref.get());
+          const targetSummary = formatTraceValueShort(pool.toPool(), targetVid);
+          let cnt = 0;
+          if (container.kind === 'array') {
+            const elems = readArrayElements(container);
+            const s = Math.max(0, beginIt.index);
+            const e = Math.min(elems.length, endIt.index);
+            for (let i = s; i < e; i++) {
+              if (compareVids(elems[i], targetVid) === 0) cnt++;
+            }
+          } else if (container.kind === 'stl_associative') {
+            const s = Math.max(0, beginIt.index);
+            const e = Math.min(container.entries.length, endIt.index);
+            for (let i = s; i < e; i++) {
+              if (formatTraceValueShort(pool.toPool(), container.entries[i].keyVid) === targetSummary) cnt++;
+            }
+          } else if (container.kind === 'primitive' && container.typeName === 'string') {
+            const str = String(container.value);
+            const tVal = pool.get(targetVid);
+            const ch = tVal.kind === 'primitive' ? String(tVal.value ?? '')[0] ?? '' : '';
+            const s = Math.max(0, beginIt.index);
+            const e = Math.min(str.length, endIt.index);
+            for (let i = s; i < e; i++) {
+              if (str[i] === ch) cnt++;
+            }
+          }
+          return { kind: 'vid', vid: pool.allocPrimitive(cnt, 'int') };
         }
 
         if ((name === 'lower_bound' || name === 'upper_bound') && evalRes.length >= 3) {
@@ -1703,9 +2381,92 @@ export function executeCppTrace(
           };
         }
 
+        if (name === 'time' && evalVids.length <= 1) {
+          return { kind: 'vid', vid: pool.allocPrimitive(1700000000, 'long long') };
+        }
+        if (name === 'srand' && evalVids.length === 1) {
+          const s = pool.get(evalVids[0]);
+          cRandState = ((s.kind === 'primitive' ? Math.trunc(toNumericVal(s)) : 1) >>> 0) || 1;
+          return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+        }
+        if (name === 'rand' && evalVids.length === 0) {
+          cRandState = (Math.imul(cRandState, 1103515245) + 12345) & 0x7fffffff;
+          return { kind: 'vid', vid: pool.allocPrimitive(cRandState, 'int') };
+        }
+        if (name === 'setw' && evalVids.length === 1) {
+          return { kind: 'vid', vid: pool.allocPrimitive('', 'string') };
+        }
+        if ((name === 'tolower' || name === 'toupper') && evalVids.length === 1) {
+          const a = pool.get(evalVids[0]);
+          const ch =
+            a.kind === 'primitive'
+              ? typeof a.value === 'string'
+                ? a.value[0] ?? '\0'
+                : String.fromCharCode(Math.trunc(Number(a.value)) & 0xff)
+              : '\0';
+          const out = name === 'tolower' ? ch.toLowerCase() : ch.toUpperCase();
+          return { kind: 'vid', vid: pool.allocPrimitive(out, 'char') };
+        }
+        if (
+          ['isalpha', 'isdigit', 'isalnum', 'islower', 'isupper', 'isspace'].includes(name) &&
+          evalVids.length === 1
+        ) {
+          const a = pool.get(evalVids[0]);
+          const ch =
+            a.kind === 'primitive'
+              ? typeof a.value === 'string'
+                ? a.value[0] ?? '\0'
+                : String.fromCharCode(Math.trunc(Number(a.value)) & 0xff)
+              : '\0';
+          const ok =
+            name === 'isalpha'
+              ? /[A-Za-z]/.test(ch)
+              : name === 'isdigit'
+              ? /[0-9]/.test(ch)
+              : name === 'isalnum'
+              ? /[A-Za-z0-9]/.test(ch)
+              : name === 'islower'
+              ? /[a-z]/.test(ch)
+              : name === 'isupper'
+              ? /[A-Z]/.test(ch)
+              : /\s/.test(ch);
+          return { kind: 'vid', vid: pool.allocPrimitive(ok ? 1 : 0, 'int') };
+        }
+
         const fnDecl = funcMap[name];
-        if (!fnDecl) throw { line: expr.line, message: `Unknown function '${name}()'` };
-        return { kind: 'vid', vid: callUserFunction(fnDecl, evalVids, expr.line) };
+        if (fnDecl) {
+          return { kind: 'vid', vid: callUserFunction(fnDecl, evalVids, expr.line) };
+        }
+
+        const callableVar = lookupVar(name);
+        if (callableVar) {
+          const v = pool.get(callableVar.scope[name]);
+          if (v.kind === 'primitive') {
+            if (v.typeName === 'random_device') {
+              const seeds = [42, 1337, 271828, 314159];
+              const seedVal = seeds[rdSeedCounter % seeds.length] + rdSeedCounter;
+              rdSeedCounter++;
+              return { kind: 'vid', vid: pool.allocPrimitive(seedVal, 'int') };
+            }
+            if (v.typeName === 'mt19937' || v.typeName === 'mt19937_64') {
+              return { kind: 'vid', vid: pool.allocPrimitive(nextMt32(name), 'int') };
+            }
+            const distInfo = distStates.get(name);
+            if (distInfo) {
+              const genName = expr.args[0]?.kind === 'Ident' ? expr.args[0].name : '__dist__';
+              const r = nextMt32(genName);
+              if (distInfo.isReal) {
+                const val = distInfo.lo + (r / 4294967296) * (distInfo.hi - distInfo.lo);
+                return { kind: 'vid', vid: pool.allocPrimitive(val, 'double') };
+              }
+              const span = Math.max(1, Math.trunc(distInfo.hi) - Math.trunc(distInfo.lo) + 1);
+              const val = Math.trunc(distInfo.lo) + (r % span);
+              return { kind: 'vid', vid: pool.allocPrimitive(val, 'int') };
+            }
+          }
+        }
+
+        throw { line: expr.line, message: `Unknown function '${name}()'` };
       }
     }
   };
@@ -1721,11 +2482,28 @@ export function executeCppTrace(
         return null;
 
       case 'Block': {
+        const scope = callStack.length > 0 ? callStack[callStack.length - 1].locals : globals;
+        const shadowed = new Map<string, number>();
         for (const s of stmt.statements) {
-          const sig = execStmt(s);
-          if (sig) return sig;
+          if (s.kind === 'VarDecl') {
+            for (const d of s.declarators) {
+              if (Object.prototype.hasOwnProperty.call(scope, d.name) && !shadowed.has(d.name)) {
+                shadowed.set(d.name, scope[d.name]);
+              }
+            }
+          }
         }
-        return null;
+        try {
+          for (const s of stmt.statements) {
+            const sig = execStmt(s);
+            if (sig) return sig;
+          }
+          return null;
+        } finally {
+          for (const [k, prevVid] of shadowed.entries()) {
+            scope[k] = prevVid;
+          }
+        }
       }
 
       case 'VarDecl': {
@@ -1803,15 +2581,28 @@ export function executeCppTrace(
         const muts: MutationRecord[] = [];
         let delta = '';
         let hasFlush = false;
+        let pendingWidth = 0;
         for (const item of stmt.items) {
           if (item.kind === 'Ident' && (item.name === 'endl' || item.name === 'flush')) {
             hasFlush = true;
           }
+          if (item.kind === 'CallExpr' && item.callee === 'setw' && item.args.length >= 1) {
+            const wVid = expectVid(evalExpr(item.args[0], muts), stmt.line);
+            const wVal = pool.get(wVid);
+            pendingWidth = wVal.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(wVal))) : 0;
+            continue;
+          }
           const vid = expectVid(evalExpr(item, muts), stmt.line);
           const v = pool.get(vid);
-          if (v.kind === 'primitive') delta += String(v.value);
-          else if (v.kind === 'bitset') delta += v.bits;
-          else delta += formatTraceValueShort(pool.toPool(), vid);
+          let piece = '';
+          if (v.kind === 'primitive') piece = String(v.value);
+          else if (v.kind === 'bitset') piece = v.bits;
+          else piece = formatTraceValueShort(pool.toPool(), vid);
+          if (pendingWidth > 0) {
+            piece = piece.padStart(pendingWidth, ' ');
+            pendingWidth = 0;
+          }
+          delta += piece;
         }
         stdoutSoFar += delta;
         snapshotStep(
@@ -1959,42 +2750,65 @@ export function executeCppTrace(
       }
 
       case 'ForStmt': {
-        if (stmt.init) execStmt(stmt.init);
-        while (true) {
-          if (stmt.cond) {
-            const muts: MutationRecord[] = [];
-            const condVid = expectVid(evalExpr(stmt.cond, muts), stmt.line);
-            const passed = isTruthyVid(condVid);
-            snapshotStep(
-              stmt.line,
-              'line',
-              { key: passed ? 'narr.forCheckTrue' : 'narr.forCheckFalse' },
-              muts
-            );
-            if (!passed) break;
-          }
-          const sig = execStmt(stmt.body);
-          if (sig) {
-            if (sig.type === 'break') break;
-            if (sig.type === 'return') return sig;
-          }
-          if (stmt.update) {
-            const upMuts: MutationRecord[] = [];
-            evalExpr(stmt.update, upMuts);
-            const summary = upMuts.map((m) => `${m.path}: ${m.oldSummary} -> ${m.newSummary}`).join(', ');
-            snapshotStep(
-              stmt.line,
-              'line',
-              { key: 'narr.forUpdate', params: { summary: summary || 'step' } },
-              upMuts
-            );
+        const scope = callStack.length > 0 ? callStack[callStack.length - 1].locals : globals;
+        const shadowed = new Map<string, number>();
+        if (stmt.init?.kind === 'VarDecl') {
+          for (const d of stmt.init.declarators) {
+            if (Object.prototype.hasOwnProperty.call(scope, d.name)) {
+              shadowed.set(d.name, scope[d.name]);
+            }
           }
         }
-        return null;
+        try {
+          if (stmt.init) execStmt(stmt.init);
+          while (true) {
+            if (stmt.cond) {
+              const muts: MutationRecord[] = [];
+              const condVid = expectVid(evalExpr(stmt.cond, muts), stmt.line);
+              const passed = isTruthyVid(condVid);
+              snapshotStep(
+                stmt.line,
+                'line',
+                { key: passed ? 'narr.forCheckTrue' : 'narr.forCheckFalse' },
+                muts
+              );
+              if (!passed) break;
+            }
+            const sig = execStmt(stmt.body);
+            if (sig) {
+              if (sig.type === 'break') break;
+              if (sig.type === 'return') return sig;
+            }
+            if (stmt.update) {
+              const upMuts: MutationRecord[] = [];
+              evalExpr(stmt.update, upMuts);
+              const summary = upMuts.map((m) => `${m.path}: ${m.oldSummary} -> ${m.newSummary}`).join(', ');
+              snapshotStep(
+                stmt.line,
+                'line',
+                { key: 'narr.forUpdate', params: { summary: summary || 'step' } },
+                upMuts
+              );
+            }
+          }
+          return null;
+        } finally {
+          for (const [k, prevVid] of shadowed.entries()) {
+            scope[k] = prevVid;
+          }
+        }
       }
 
       case 'RangeForStmt': {
-        const iterVid = expectVid(evalExpr(stmt.iterable), stmt.line);
+        let iterRef: LValueRef | null = null;
+        if (stmt.typeSpec.isRef && !stmt.bindings) {
+          try {
+            iterRef = resolveLValue(stmt.iterable);
+          } catch {
+            iterRef = null;
+          }
+        }
+        const iterVid = iterRef ? iterRef.get() : expectVid(evalExpr(stmt.iterable), stmt.line);
         const iterObj = pool.get(iterVid);
         let itemVids: number[] = [];
         if (iterObj.kind === 'primitive' && iterObj.typeName === 'string') {
@@ -2014,52 +2828,83 @@ export function executeCppTrace(
         }
 
         const scope = callStack[callStack.length - 1].locals;
-        for (let idx = 0; idx < itemVids.length; idx++) {
-          const itemVid = itemVids[idx];
-          const muts: MutationRecord[] = [];
-          if (stmt.bindings && stmt.bindings.length >= 2) {
-            const itemVal = pool.get(itemVid);
-            if (itemVal.kind === 'pair') {
-              scope[stmt.bindings[0]] = itemVal.firstVid;
-              scope[stmt.bindings[1]] = itemVal.secondVid;
-            } else if (itemVal.kind === 'struct') {
-              const vals = Object.values(itemVal.fields);
-              stmt.bindings.forEach((bName, bIdx) => {
-                if (vals[bIdx] !== undefined) scope[bName] = vals[bIdx];
-              });
-            } else if (itemVal.kind === 'array') {
-              stmt.bindings.forEach((bName, bIdx) => {
-                const el = getArrayElementAt(itemVal, bIdx);
-                if (el !== undefined) {
-                  scope[bName] = el;
-                }
-              });
-            }
-          } else {
-            scope[stmt.varName] = itemVid;
-          }
-          const valStr = formatTraceValueShort(pool.toPool(), itemVid);
-          muts.push({
-            path: stmt.varName,
-            variableName: stmt.varName,
-            indices: [],
-            action: 'update',
-            newSummary: valStr,
-          });
-          snapshotStep(
-            stmt.line,
-            'line',
-            { key: 'narr.rangeFor', params: { var: stmt.varName, val: valStr, idx } },
-            muts
-          );
-          const sig = execStmt(stmt.body);
-          if (sig) {
-            if (sig.type === 'break') break;
-            if (sig.type === 'continue') continue;
-            return sig;
+        const shadowed = new Map<string, number>();
+        const loopVars = stmt.bindings && stmt.bindings.length >= 2 ? stmt.bindings : [stmt.varName];
+        for (const vName of loopVars) {
+          if (Object.prototype.hasOwnProperty.call(scope, vName)) {
+            shadowed.set(vName, scope[vName]);
           }
         }
-        return null;
+
+        try {
+          for (let idx = 0; idx < itemVids.length; idx++) {
+            const itemVid = itemVids[idx];
+            const muts: MutationRecord[] = [];
+            if (stmt.bindings && stmt.bindings.length >= 2) {
+              const itemVal = pool.get(itemVid);
+              if (itemVal.kind === 'pair') {
+                scope[stmt.bindings[0]] = itemVal.firstVid;
+                scope[stmt.bindings[1]] = itemVal.secondVid;
+              } else if (itemVal.kind === 'struct') {
+                const vals = Object.values(itemVal.fields);
+                stmt.bindings.forEach((bName, bIdx) => {
+                  if (vals[bIdx] !== undefined) scope[bName] = vals[bIdx];
+                });
+              } else if (itemVal.kind === 'array') {
+                stmt.bindings.forEach((bName, bIdx) => {
+                  const el = getArrayElementAt(itemVal, bIdx);
+                  if (el !== undefined) {
+                    scope[bName] = el;
+                  }
+                });
+              }
+            } else {
+              scope[stmt.varName] = itemVid;
+            }
+            const valStr = formatTraceValueShort(pool.toPool(), itemVid);
+            muts.push({
+              path: stmt.varName,
+              variableName: stmt.varName,
+              indices: [],
+              action: 'update',
+              newSummary: valStr,
+            });
+            snapshotStep(
+              stmt.line,
+              'line',
+              { key: 'narr.rangeFor', params: { var: stmt.varName, val: valStr, idx } },
+              muts
+            );
+            let sig: ExecSignal = null;
+            try {
+              sig = execStmt(stmt.body);
+            } finally {
+              if (iterRef) {
+                const updatedVid = scope[stmt.varName];
+                const curContainer = pool.get(iterRef.get());
+                if (curContainer.kind === 'primitive' && curContainer.typeName === 'string') {
+                  const curStr = String(curContainer.value);
+                  const chVal = pool.get(updatedVid);
+                  const ch = chVal.kind === 'primitive' ? String(chVal.value ?? '')[0] ?? '\0' : '\0';
+                  const nextStr = curStr.slice(0, idx) + ch + curStr.slice(idx + 1);
+                  iterRef.set(pool.allocPrimitive(nextStr, 'string', curContainer.role));
+                } else if (curContainer.kind === 'array' && idx < getArrayLength(curContainer)) {
+                  iterRef.set(pool.cloneWithArraySet(iterRef.get(), idx, updatedVid));
+                }
+              }
+            }
+            if (sig) {
+              if (sig.type === 'break') break;
+              if (sig.type === 'continue') continue;
+              return sig;
+            }
+          }
+          return null;
+        } finally {
+          for (const [k, prevVid] of shadowed.entries()) {
+            scope[k] = prevVid;
+          }
+        }
       }
 
       case 'BreakStmt':
@@ -2232,7 +3077,13 @@ export function executeCppTrace(
     }
   }
 
-  const detectedViews = detectVisualizationViews(directives, callGraphNodes, seenVarVids, pool);
+  const detectedViews = detectVisualizationViews(
+    directives,
+    callGraphNodes,
+    seenVarVids,
+    seenStringVids,
+    pool
+  );
 
   return {
     schemaVersion: '2.0.0',
@@ -2264,6 +3115,7 @@ function detectVisualizationViews(
   directives: VizDirective[],
   callGraphNodes: Record<string, CallGraphNode>,
   seenVarVids: Map<string, number>,
+  seenStringVids: Map<string, number>,
   pool: ValuePoolBuilder
 ): DetectedView[] {
   const views: DetectedView[] = [];
@@ -2354,7 +3206,7 @@ function detectVisualizationViews(
           options: { mode: 'fenwick' },
           title: name,
         });
-      } else if (!val.is2D && /^(is_prime|sieve|primes?)$/i.test(name)) {
+      } else if (!val.is2D && /^(is_prime|sieve|criba|primes?|primos?)$/i.test(name)) {
         views.push({
           id: `auto_sieve_${name}`,
           type: 'math_sieve',
@@ -2399,6 +3251,23 @@ function detectVisualizationViews(
         title: name,
       });
       usedTargets.add(name);
+    }
+  }
+
+  if (views.length === 0 && seenStringVids.size > 0) {
+    let added = 0;
+    for (const [name] of seenStringVids.entries()) {
+      if (usedTargets.has(name) || added >= 3) continue;
+      views.push({
+        id: `auto_str_${name}`,
+        type: 'array_pointers',
+        confidence: 0.78,
+        primaryVars: [name],
+        options: {},
+        title: name,
+      });
+      usedTargets.add(name);
+      added++;
     }
   }
 

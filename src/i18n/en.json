@@ -139,7 +139,11 @@
     "mathClockTitle": "Modular Arithmetic",
     "constructiveTitle": "Constructive",
     "sieveTitle": "Sieve of Eratosthenes",
-    "primesCount": "{count} primes"
+    "primesCount": "{count} primes",
+    "stateConsoleTitle": "State & Output",
+    "rangeLabel": "Search Range",
+    "liveOutput": "Live Output",
+    "stateVars": "Active Variables"
   },
   "diagnostics": {
     "compileError": "Compile Error (Line {line}): {message}",

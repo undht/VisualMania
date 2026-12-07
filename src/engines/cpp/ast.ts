@@ -48,6 +48,7 @@ export interface DeclaratorItem {
   init: ExprNode | InitListExpr | null;
   ctorArgs: ExprNode[] | null;
   arraySize: ExprNode | null;
+  arraySizes?: Array<ExprNode | null>;
 }
 
 export interface VarDeclStmt {

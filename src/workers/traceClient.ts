@@ -147,7 +147,7 @@ export function buildAbortedPayload(
 export function runCppTraceInWorker(
   sourceCode: string,
   stdin: string,
-  maxSteps = 2500
+  maxSteps = 5000
 ): Promise<TracePayload> {
   cancelActiveTrace();
   schedulePyodideIdleRelease();

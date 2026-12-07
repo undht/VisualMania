@@ -21,6 +21,9 @@ const POINTER_COLOR_MAP: Record<string, string> = {
   mid: '#EAB308',
   i: '#3B82F6',
   j: '#22C55E',
+  a: '#3B82F6',
+  e: '#22C55E',
+  u: '#EAB308',
 };
 
 interface ArrayCellProps {
@@ -60,7 +63,7 @@ const ArrayCell = React.memo(function ArrayCell({
     >
       <span className="text-[10px] font-mono text-muted tabular-nums">[{idx}]</span>
       <div
-        className="w-11 h-9 rounded border flex items-center justify-center font-mono text-xs font-semibold tabular-nums transition-colors duration-100"
+        className="min-w-[2.75rem] px-1.5 h-9 rounded border flex items-center justify-center font-mono text-xs font-semibold tabular-nums transition-colors duration-100"
         style={{ backgroundColor: bg, borderColor: border, color }}
       >
         {text}
@@ -103,7 +106,7 @@ const ArrayBar = React.memo(function ArrayBar({
     : 'var(--border-active)';
 
   return (
-    <div className="flex flex-col items-center gap-1 w-11">
+    <div className="flex flex-col items-center gap-1 min-w-[2.75rem]">
       <span className="text-[11px] font-mono font-semibold tabular-nums text-primary">
         {text}
       </span>
@@ -156,15 +159,15 @@ export default React.memo(function ArrayPointersVisualizer({
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const arrayVid = resolved?.activeVarVids[varName];
-  const arrayVal =
-    arrayVid !== undefined && trace
-      ? (trace.valuePool[arrayVid] as ArrayValue | undefined)
-      : undefined;
+  const rawVal = arrayVid !== undefined && trace ? trace.valuePool[arrayVid] : undefined;
+  const isStringTarget = rawVal?.kind === 'primitive' && rawVal.typeName === 'string';
+  const arrayVal = rawVal?.kind === 'array' ? (rawVal as ArrayValue) : undefined;
 
   const effectiveMode = viewOverrides[varName] || mode;
   const isBars =
-    effectiveMode === 'monotonic_bars' ||
-    (!viewOverrides[varName] && options.style === 'bars');
+    !isStringTarget &&
+    (effectiveMode === 'monotonic_bars' ||
+      (!viewOverrides[varName] && options.style === 'bars'));
   const isBSearch = effectiveMode === 'binary_search';
 
   const getNumericVar = (name: string): number | null => {
@@ -187,22 +190,25 @@ export default React.memo(function ArrayPointersVisualizer({
         String(options.high || 'hi'),
       ];
     }
-    const candidates = ['l', 'r', 'lo', 'hi', 'mid', 'i', 'j', 'left', 'right'];
+    const candidates = ['l', 'r', 'lo', 'hi', 'mid', 'i', 'j', 'left', 'right', 'a', 'e', 'u'];
     return candidates.filter((c) => getNumericVar(c) !== null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options, isBSearch, resolved]);
 
-  if (!trace || !resolved || !arrayVal || arrayVal.kind !== 'array') {
+  if (!trace || !resolved || (!arrayVal && !isStringTarget)) {
     return null;
   }
 
-  const elementVids = readArrayElements(arrayVal);
+  const stringChars = isStringTarget ? String(rawVal.value).split('') : [];
+  const elementVids = arrayVal ? readArrayElements(arrayVal) : [];
+  const totalCount = isStringTarget ? stringChars.length : elementVids.length;
+
   const pointersByIndex: Record<number, string[]> = {};
   for (const pName of pointerNames) {
     const num = getNumericVar(pName);
     if (num !== null) {
       const idx = Math.trunc(num);
-      if (idx >= 0 && idx < elementVids.length) {
+      if (idx >= 0 && idx < totalCount) {
         if (!pointersByIndex[idx]) pointersByIndex[idx] = [];
         pointersByIndex[idx].push(pName);
       }
@@ -224,6 +230,9 @@ export default React.memo(function ArrayPointersVisualizer({
       .filter((m) => m.variableName === varName)
       .flatMap((m) => m.indices)
   );
+  const wholeVarMutated =
+    isStringTarget &&
+    resolved.step.mutations.some((m) => m.variableName === varName && m.indices.length === 0);
 
   const numericValues = elementVids.map((vid) => {
     const val: TraceValue | undefined = trace.valuePool[vid];
@@ -239,11 +248,17 @@ export default React.memo(function ArrayPointersVisualizer({
 
   // Compact 2D matrix preview if vector<vector<...>> is present
   const firstChild = elementVids.length > 0 ? trace.valuePool[elementVids[0]] : undefined;
-  const isMatrix = arrayVal.is2D || firstChild?.kind === 'array';
+  const isMatrix = Boolean(arrayVal && (arrayVal.is2D || firstChild?.kind === 'array'));
+  const maxMatrixCols = isMatrix
+    ? elementVids.reduce((acc, rVid) => {
+        const rv = trace.valuePool[rVid];
+        return rv?.kind === 'array' ? Math.max(acc, readArrayElements(rv).length) : acc;
+      }, 0)
+    : 0;
 
-  const isWindowed = !isMatrix && !showAllElements && elementVids.length > MAX_RENDERED_ELEMENTS;
+  const isWindowed = !isMatrix && !showAllElements && totalCount > MAX_RENDERED_ELEMENTS;
   let winStart = 0;
-  let winEnd = elementVids.length;
+  let winEnd = totalCount;
   if (isWindowed) {
     const focusIdx =
       Array.from(mutatedIndices)[0] ??
@@ -252,13 +267,19 @@ export default React.memo(function ArrayPointersVisualizer({
     winStart = Math.max(
       0,
       Math.min(
-        elementVids.length - MAX_RENDERED_ELEMENTS,
+        totalCount - MAX_RENDERED_ELEMENTS,
         focusIdx - Math.floor(MAX_RENDERED_ELEMENTS / 2)
       )
     );
-    winEnd = Math.min(elementVids.length, winStart + MAX_RENDERED_ELEMENTS);
+    winEnd = Math.min(totalCount, winStart + MAX_RENDERED_ELEMENTS);
   }
-  const visibleSlice = elementVids.slice(winStart, winEnd);
+  const visibleSlice = isStringTarget
+    ? stringChars.slice(winStart, winEnd)
+    : elementVids.slice(winStart, winEnd);
+
+  const headerMeta = isStringTarget
+    ? `len=${totalCount}`
+    : `size=${totalCount} cap=${arrayVal?.capacity ?? totalCount}`;
 
   return (
     <div
@@ -268,7 +289,7 @@ export default React.memo(function ArrayPointersVisualizer({
     >
       <PanelHeader
         title={headerTitle}
-        meta={`size=${elementVids.length} cap=${arrayVal.capacity}`}
+        meta={headerMeta}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={
@@ -278,7 +299,7 @@ export default React.memo(function ArrayPointersVisualizer({
                 [{rangeStart}..{rangeEnd}] len={rangeEnd - rangeStart + 1}
               </span>
             )}
-            {elementVids.length > MAX_RENDERED_ELEMENTS && !isMatrix && (
+            {totalCount > MAX_RENDERED_ELEMENTS && !isMatrix && (
               <button
                 type="button"
                 onClick={() => setShowAllElements((s) => !s)}
@@ -286,10 +307,10 @@ export default React.memo(function ArrayPointersVisualizer({
               >
                 {showAllElements
                   ? `${MAX_RENDERED_ELEMENTS}`
-                  : t(locale, 'panel.showAll', { count: elementVids.length })}
+                  : t(locale, 'panel.showAll', { count: totalCount })}
               </button>
             )}
-            {!isMatrix && (
+            {!isMatrix && !isStringTarget && (
               <button
                 type="button"
                 onClick={() =>
@@ -305,16 +326,29 @@ export default React.memo(function ArrayPointersVisualizer({
       />
 
       <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-auto flex items-center">
-        {elementVids.length === 0 ? (
+        {totalCount === 0 ? (
           <div className="w-full text-center text-xs text-muted">{t(locale, 'viz.emptyVector')}</div>
         ) : isMatrix ? (
           <div className="mx-auto flex flex-col gap-1">
+            {maxMatrixCols > 0 && (
+              <div className="flex items-center gap-1">
+                <span className="w-7 shrink-0" />
+                {Array.from({ length: maxMatrixCols }, (_, cIdx) => (
+                  <span
+                    key={cIdx}
+                    className="min-w-[2.25rem] px-1 text-center text-[10px] font-mono text-muted tabular-nums"
+                  >
+                    [{cIdx}]
+                  </span>
+                ))}
+              </div>
+            )}
             {elementVids.map((rowVid, rIdx) => {
               const rowVal = trace.valuePool[rowVid];
               if (rowVal?.kind !== 'array') return null;
               return (
                 <div key={rIdx} className="flex items-center gap-1">
-                  <span className="w-7 text-right pr-1 text-[10px] font-mono text-muted tabular-nums">
+                  <span className="w-7 shrink-0 text-right pr-1 text-[10px] font-mono text-muted tabular-nums">
                     [{rIdx}]
                   </span>
                   {readArrayElements(rowVal).map((cellVid, cIdx) => {
@@ -324,19 +358,47 @@ export default React.memo(function ArrayPointersVisualizer({
                         m.indices[0] === rIdx &&
                         m.indices[1] === cIdx
                     );
+                    const cellVal = trace.valuePool[cellVid];
+                    const isCharCell = cellVal?.kind === 'primitive' && cellVal.typeName === 'char';
+                    const rawChar = isCharCell ? String(cellVal.value ?? '') : '';
+                    const displayText = isCharCell
+                      ? rawChar === ' ' || rawChar === '\0' || rawChar === ''
+                        ? '\u00A0'
+                        : rawChar
+                      : formatTraceValueShort(trace.valuePool, cellVid);
+
+                    let cellBg = 'var(--bg-panel)';
+                    let cellBorder = 'var(--border-subtle)';
+                    let cellColor = 'var(--text-primary)';
+                    if (isMut) {
+                      cellBg = 'rgba(246, 112, 112, 0.14)';
+                      cellBorder = '#F67070';
+                      cellColor = '#F67070';
+                    } else if (isCharCell) {
+                      if (rawChar === '#' || rawChar === 'x' || rawChar === 'X') {
+                        cellBg = 'rgba(59, 130, 246, 0.14)';
+                        cellBorder = '#3B82F6';
+                        cellColor = '#3B82F6';
+                      } else if (rawChar === 'o' || rawChar === 'O') {
+                        cellBg = 'rgba(34, 197, 94, 0.14)';
+                        cellBorder = '#22C55E';
+                        cellColor = '#22C55E';
+                      } else if (rawChar === '-' || rawChar === ' ' || rawChar === '\0') {
+                        cellColor = 'var(--text-muted)';
+                      }
+                    }
+
                     return (
                       <div
                         key={cIdx}
-                        className="w-9 h-7 rounded border flex items-center justify-center font-mono text-[11px] tabular-nums"
+                        className="min-w-[2.25rem] px-1 h-7 rounded border flex items-center justify-center font-mono text-[11px] font-semibold tabular-nums"
                         style={{
-                          backgroundColor: isMut
-                            ? 'rgba(246, 112, 112, 0.14)'
-                            : 'var(--bg-panel)',
-                          borderColor: isMut ? '#F67070' : 'var(--border-subtle)',
-                          color: isMut ? '#F67070' : 'var(--text-primary)',
+                          backgroundColor: cellBg,
+                          borderColor: cellBorder,
+                          color: cellColor,
                         }}
                       >
-                        {formatTraceValueShort(trace.valuePool, cellVid)}
+                        {displayText}
                       </div>
                     );
                   })}
@@ -346,7 +408,7 @@ export default React.memo(function ArrayPointersVisualizer({
           </div>
         ) : isBars ? (
           <div className="flex items-end gap-2 pt-3 pb-1 min-w-max mx-auto">
-            {visibleSlice.map((vid, offset) => {
+            {(visibleSlice as number[]).map((vid, offset) => {
               const idx = winStart + offset;
               const barH = Math.max(
                 16,
@@ -366,7 +428,7 @@ export default React.memo(function ArrayPointersVisualizer({
           </div>
         ) : (
           <div className="flex items-start gap-1.5 min-w-max mx-auto">
-            {visibleSlice.map((vid, offset) => {
+            {visibleSlice.map((item, offset) => {
               const idx = winStart + offset;
               const inRange =
                 rangeStart !== null &&
@@ -378,14 +440,19 @@ export default React.memo(function ArrayPointersVisualizer({
                 rangeStart !== null &&
                 rangeEnd !== null &&
                 (idx < rangeStart || idx > rangeEnd);
+              const cellText = isStringTarget
+                ? item === ' '
+                  ? '\u00A0'
+                  : String(item)
+                : formatTraceValueShort(trace.valuePool, Number(item));
 
               return (
                 <ArrayCell
                   key={idx}
                   idx={idx}
-                  text={formatTraceValueShort(trace.valuePool, vid)}
+                  text={cellText}
                   pointers={pointersByIndex[idx] || []}
-                  isChanged={mutatedIndices.has(idx)}
+                  isChanged={mutatedIndices.has(idx) || wholeVarMutated}
                   inRange={inRange}
                   isEliminated={isEliminated}
                 />
