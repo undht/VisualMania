@@ -272,7 +272,7 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
   const bpSet = useMemo(() => new Set(breakpoints), [breakpoints]);
 
   return (
-    <div className="flex-1 min-h-0 overflow-auto font-mono text-[13px] leading-[22px] py-1.5">
+    <div className="flex-1 min-h-0 overflow-auto font-code code-no-ligatures text-[13px] leading-[22px] py-1.5">
       {sliceState.activeFnName && (
         <div className="mx-2.5 mb-1.5 px-2.5 py-1 border border-subtle bg-elevated rounded-md text-[11px] font-sans flex items-center justify-between gap-2">
           <span className="text-secondary truncate">

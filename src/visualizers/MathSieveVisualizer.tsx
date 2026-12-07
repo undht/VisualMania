@@ -147,11 +147,11 @@ function buildMathSieveSvg(frame: MathSieveFrame | null): string {
         );
       }
       parts.push(
-        `<text x="${x}" y="${y + 3.5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? '#3B82F6' : pal.textSecondary}">${k}</text>`
+        `<text x="${x}" y="${y + 3.5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? '#3B82F6' : pal.textSecondary}">${k}</text>`
       );
     }
     parts.push(
-      `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="15" font-weight="700" fill="#3B82F6">${frame.rem}</text>`,
+      `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700" fill="#3B82F6">${frame.rem}</text>`,
       `</svg>`
     );
     return parts.join('');
@@ -184,9 +184,9 @@ function buildMathSieveSvg(frame: MathSieveFrame | null): string {
       const stroke = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.borderSubtle;
       const color = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.textPrimary;
       parts.push(
-        `<text x="${x + cellW / 2}" y="${y + 9}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="${pal.textMuted}">[${idx}]</text>`,
+        `<text x="${x + cellW / 2}" y="${y + 9}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="9" fill="${pal.textMuted}">[${idx}]</text>`,
         `<rect x="${x}" y="${y + 13}" width="${cellW}" height="${cellH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
-        `<text x="${x + cellW / 2}" y="${y + 13 + cellH / 2 + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="${color}">${val}</text>`
+        `<text x="${x + cellW / 2}" y="${y + 13 + cellH / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${color}">${val}</text>`
       );
     });
     parts.push('</svg>');
@@ -240,7 +240,7 @@ function buildMathSieveSvg(frame: MathSieveFrame | null): string {
     parts.push(
       `<g opacity="${opacity}">`,
       `<rect x="${x}" y="${y}" width="${cellW}" height="${cellH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
-      `<text x="${x + cellW / 2}" y="${y + cellH / 2 + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="${color}">${num}</text>`,
+      `<text x="${x + cellW / 2}" y="${y + cellH / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${color}">${num}</text>`,
       `</g>`
     );
   });
@@ -362,12 +362,12 @@ export default React.memo(function MathSieveVisualizer({
           ctx.lineWidth = 1.5;
           ctx.stroke();
         }
-        ctx.font = `${isSel ? '700' : '500'} 10px "JetBrains Mono", monospace`;
+        ctx.font = `${isSel ? '700' : '500'} 10px "Inter", system-ui, sans-serif`;
         ctx.fillStyle = isSel ? '#3B82F6' : pal.textSecondary;
         ctx.fillText(String(k), x, y);
       }
 
-      ctx.font = '700 15px "JetBrains Mono", monospace';
+      ctx.font = '700 15px "Inter", system-ui, sans-serif';
       ctx.fillStyle = '#3B82F6';
       ctx.fillText(String(frame.rem), cx, cy);
       ctx.restore();
@@ -400,7 +400,7 @@ export default React.memo(function MathSieveVisualizer({
         const isMut = frame.mutatedIndices.has(idx);
         const isCur = frame.activeIdx === idx;
 
-        ctx.font = '500 9.5px "JetBrains Mono", monospace';
+        ctx.font = '500 9.5px "Inter", system-ui, sans-serif';
         ctx.fillStyle = pal.textMuted;
         ctx.fillText(`[${idx}]`, x + cellW / 2, y + 6);
 
@@ -416,7 +416,7 @@ export default React.memo(function MathSieveVisualizer({
         ctx.strokeStyle = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.borderSubtle;
         ctx.stroke();
 
-        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.font = '600 12px "Inter", system-ui, sans-serif';
         ctx.fillStyle = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.textPrimary;
         ctx.fillText(String(val), x + cellW / 2, y + 14 + cellH / 2 + 0.5);
       });
@@ -444,7 +444,7 @@ export default React.memo(function MathSieveVisualizer({
     ctx.scale(scale, scale);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '600 12px "JetBrains Mono", monospace';
+    ctx.font = '600 12px "Inter", system-ui, sans-serif';
 
     for (let idx = 0; idx < count; idx++) {
       const num = idx + 2;

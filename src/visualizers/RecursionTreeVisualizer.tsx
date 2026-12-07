@@ -156,7 +156,7 @@ function buildTreeSvg(frame: TreeFrameData, baseLabel: string, memoPrefix: strin
     if (isRet && to.returnValueSummary && to.returnValueSummary !== 'void') {
       parts.push(
         `<rect x="${midX - 22}" y="${midY - 9}" width="44" height="18" rx="3" fill="${pal.bgPanel}" stroke="#EAB308" stroke-width="1"/>`,
-        `<text x="${midX}" y="${midY + 3.5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="#EAB308">↑ ${escapeXml(to.returnValueSummary)}</text>`
+        `<text x="${midX}" y="${midY + 3.5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="600" fill="#EAB308">↑ ${escapeXml(to.returnValueSummary)}</text>`
       );
     }
   }
@@ -193,9 +193,9 @@ function buildTreeSvg(frame: TreeFrameData, baseLabel: string, memoPrefix: strin
       : `ret = ${node.returnValueSummary}`;
     parts.push(
       `<rect x="${node.x - node.w / 2}" y="${node.y - node.h / 2}" width="${node.w}" height="${node.h}" rx="5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`,
-      `<text x="${node.x}" y="${node.y + (isRet ? -4 : 4)}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="${pal.textPrimary}">${escapeXml(node.functionName)}(${escapeXml(node.argsSummary)})</text>`,
+      `<text x="${node.x}" y="${node.y + (isRet ? -4 : 4)}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="${pal.textPrimary}">${escapeXml(node.functionName)}(${escapeXml(node.argsSummary)})</text>`,
       isRet
-        ? `<text x="${node.x}" y="${node.y + 13}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600" fill="${isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary}">${escapeXml(retLabel)}</text>`
+        ? `<text x="${node.x}" y="${node.y + 13}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="9.5" font-weight="600" fill="${isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary}">${escapeXml(retLabel)}</text>`
         : ''
     );
   }
@@ -302,7 +302,7 @@ export default React.memo(function RecursionTreeVisualizer({
 
       if (isReturned && to.returnValueSummary && to.returnValueSummary !== 'void') {
         const badgeText = `↑ ${to.returnValueSummary}`;
-        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.font = '600 10px "Inter", system-ui, sans-serif';
         const tw = Math.max(40, ctx.measureText(badgeText).width + 12);
         ctx.beginPath();
         ctx.roundRect(midX - tw / 2, midY - 9, tw, 18, 3);
@@ -355,7 +355,7 @@ export default React.memo(function RecursionTreeVisualizer({
       ctx.strokeStyle = stroke;
       ctx.stroke();
 
-      ctx.font = '600 11px "JetBrains Mono", monospace';
+      ctx.font = '600 11px "Inter", system-ui, sans-serif';
       ctx.fillStyle = pal.textPrimary;
       ctx.fillText(
         `${node.functionName}(${node.argsSummary})`,
@@ -364,7 +364,7 @@ export default React.memo(function RecursionTreeVisualizer({
       );
 
       if (isReturned) {
-        ctx.font = '600 9.5px "JetBrains Mono", monospace';
+        ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
         ctx.fillStyle = isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary;
         const retText = isMemo
           ? `${memoPrefix} → ${node.returnValueSummary}`

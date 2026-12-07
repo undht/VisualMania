@@ -65,12 +65,13 @@ const UfdsNodeSvg = React.memo(function UfdsNodeSvg({
 
   return (
     <g transform={`translate(${node.x}, ${node.y})`}>
+      <circle r={18} fill="var(--bg-panel)" />
       <circle r={18} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
       <text
         textAnchor="middle"
         dy="4"
         fontSize="11.5"
-        fontFamily="JetBrains Mono, monospace"
+        fontFamily="Inter, system-ui, sans-serif"
         fontWeight="700"
         fill="var(--text-primary)"
       >
@@ -81,7 +82,7 @@ const UfdsNodeSvg = React.memo(function UfdsNodeSvg({
           y={-23}
           textAnchor="middle"
           fontSize="9"
-          fontFamily="JetBrains Mono, monospace"
+          fontFamily="Inter, system-ui, sans-serif"
           fontWeight="600"
           fill="#3B82F6"
         >

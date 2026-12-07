@@ -281,19 +281,31 @@ export default React.memo(function TrieVisualizer({
                 if (nd.parentId === null) return null;
                 const p = posById.get(nd.parentId);
                 if (!p) return null;
-                const mx = (p.x + nd.x) / 2;
-                const my = (p.y + nd.y) / 2;
+                const R = 16;
+                const dx = nd.x - p.x;
+                const dy = nd.y - p.y;
+                const dist = Math.hypot(dx, dy) || 1;
+                const ux = dx / dist;
+                const uy = dy / dist;
+                const x1 = p.x + ux * R;
+                const y1 = p.y + uy * R;
+                const x2 = nd.x - ux * R;
+                const y2 = nd.y - uy * R;
+                const mx = (x1 + x2) / 2;
+                const my = (y1 + y2) / 2;
                 const isAct = activeNodeId === nd.id;
                 return (
                   <g key={`e_${nd.id}`}>
-                    <line
-                      x1={p.x}
-                      y1={p.y}
-                      x2={nd.x}
-                      y2={nd.y}
-                      stroke={isAct ? '#3B82F6' : 'var(--border-active)'}
-                      strokeWidth={isAct ? 2 : 1.5}
-                    />
+                    {dist > R * 2 && (
+                      <line
+                        x1={x1}
+                        y1={y1}
+                        x2={x2}
+                        y2={y2}
+                        stroke={isAct ? '#3B82F6' : 'var(--border-active)'}
+                        strokeWidth={isAct ? 2 : 1.5}
+                      />
+                    )}
                     <rect
                       x={mx - 9}
                       y={my - 8}
@@ -309,8 +321,8 @@ export default React.memo(function TrieVisualizer({
                       y={my + 3.5}
                       textAnchor="middle"
                       fontSize="10"
-                      fontFamily="JetBrains Mono, monospace"
-                      fontWeight="700"
+                      fontFamily="Inter, system-ui, sans-serif"
+                      fontWeight="600"
                       fill={isAct ? '#3B82F6' : '#EAB308'}
                     >
                       {nd.edgeChar}
@@ -329,6 +341,7 @@ export default React.memo(function TrieVisualizer({
                   : 'var(--bg-panel)';
                 return (
                   <g key={`n_${nd.id}`} transform={`translate(${nd.x}, ${nd.y})`}>
+                    <circle r={16} fill="var(--bg-panel)" />
                     <circle r={16} fill={fill} stroke={stroke} strokeWidth={isAct || nd.isEnd ? 2 : 1.5} />
                     {nd.isEnd && (
                       <circle r={12} fill="none" stroke="#22C55E" strokeWidth="1" strokeDasharray="2 2" />
@@ -337,7 +350,7 @@ export default React.memo(function TrieVisualizer({
                       textAnchor="middle"
                       dy="3.5"
                       fontSize="10.5"
-                      fontFamily="JetBrains Mono, monospace"
+                      fontFamily="Inter, system-ui, sans-serif"
                       fontWeight="600"
                       fill="var(--text-primary)"
                     >

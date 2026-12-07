@@ -189,7 +189,7 @@ function buildGridSvg(frame: GridFrame | null): string {
       const st = cellStyle(frame, r, c, pal);
       parts.push(
         `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="4" fill="${st.fill}" stroke="${st.stroke}" stroke-width="1.2"/>`,
-        `<text x="${x + CELL / 2}" y="${y + CELL / 2 + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="${st.text}">${escapeXml(st.label)}</text>`
+        `<text x="${x + CELL / 2}" y="${y + CELL / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${st.text}">${escapeXml(st.label)}</text>`
       );
     }
   }
@@ -265,7 +265,7 @@ export default React.memo(function GridVisualizer({
     ctx.translate(offX, offY);
     ctx.scale(scale, scale);
 
-    ctx.font = '500 9px "JetBrains Mono", monospace';
+    ctx.font = '500 9px "Inter", system-ui, sans-serif';
     ctx.fillStyle = pal.textMuted;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -291,12 +291,12 @@ export default React.memo(function GridVisualizer({
         ctx.stroke();
 
         if (cs.label) {
-          ctx.font = '600 12px "JetBrains Mono", monospace';
+          ctx.font = '600 12px "Inter", system-ui, sans-serif';
           ctx.fillStyle = cs.text;
           ctx.fillText(cs.label, x + CELL / 2, y + CELL / 2 + 0.5);
         }
         if ((cs.isStart || cs.isEnd) && cs.dVal !== null && cs.dVal >= 0 && cs.dVal < 1e8) {
-          ctx.font = '600 8px "JetBrains Mono", monospace';
+          ctx.font = '600 8px "Inter", system-ui, sans-serif';
           ctx.fillStyle = pal.textSecondary;
           ctx.fillText(String(cs.dVal), x + CELL - 8, y + CELL - 7);
         }

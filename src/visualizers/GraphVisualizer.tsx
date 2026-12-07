@@ -124,7 +124,7 @@ const GraphEdgeSvg = React.memo(function GraphEdgeSvg({
             textAnchor="middle"
             dy="3.5"
             fontSize="10"
-            fontFamily="JetBrains Mono, monospace"
+            fontFamily="Inter, system-ui, sans-serif"
             fontWeight="600"
             fill={isRelaxing ? '#F67070' : isMst ? '#22C55E' : 'var(--text-secondary)'}
           >
@@ -179,12 +179,13 @@ const GraphNodeSvg = React.memo(function GraphNodeSvg({
       onMouseDown={(e) => onStartDrag(nodeId, e)}
       className="cursor-grab active:cursor-grabbing"
     >
+      <circle r={20} fill="var(--bg-panel)" />
       <circle r={20} fill={fill} stroke={stroke} strokeWidth={strokeWidth} />
       <text
         textAnchor="middle"
         dy="4"
         fontSize="12"
-        fontFamily="JetBrains Mono, monospace"
+        fontFamily="Inter, system-ui, sans-serif"
         fontWeight="700"
         fill="var(--text-primary)"
       >
@@ -206,7 +207,7 @@ const GraphNodeSvg = React.memo(function GraphNodeSvg({
             textAnchor="middle"
             dy="2.5"
             fontSize="9.5"
-            fontFamily="JetBrains Mono, monospace"
+            fontFamily="Inter, system-ui, sans-serif"
             fontWeight="600"
             fill={isRelaxedTarget ? '#F67070' : 'var(--text-primary)'}
           >

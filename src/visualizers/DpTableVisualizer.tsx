@@ -254,14 +254,14 @@ function buildDpSvg(frame: DpFrameData): string {
   frame.colLabels.forEach((lbl, c) => {
     const x = ROW_LABEL_W + GAP + c * (CELL_W + GAP) + CELL_W / 2;
     parts.push(
-      `<text x="${x}" y="14" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="${pal.textMuted}">${escapeXml(lbl)}</text>`
+      `<text x="${x}" y="14" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${pal.textMuted}">${escapeXml(lbl)}</text>`
     );
   });
 
   frame.matrix.forEach((row, r) => {
     const y = COL_LABEL_H + GAP + r * (CELL_H + GAP);
     parts.push(
-      `<text x="${ROW_LABEL_W - 4}" y="${y + CELL_H / 2 + 3.5}" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="10" fill="${pal.textMuted}">${escapeXml(frame.rowLabels[r])}</text>`
+      `<text x="${ROW_LABEL_W - 4}" y="${y + CELL_H / 2 + 3.5}" text-anchor="end" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${pal.textMuted}">${escapeXml(frame.rowLabels[r])}</text>`
     );
     row.forEach((val, c) => {
       const x = ROW_LABEL_W + GAP + c * (CELL_W + GAP);
@@ -279,7 +279,7 @@ function buildDpSvg(frame: DpFrameData): string {
       const color = isAct ? '#F67070' : isOpt ? '#22C55E' : isSrc ? '#EAB308' : pal.textPrimary;
       parts.push(
         `<rect x="${x}" y="${y}" width="${CELL_W}" height="${CELL_H}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
-        `<text x="${x + CELL_W / 2}" y="${y + CELL_H / 2 + 4}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="${color}">${escapeXml(formatDpCell(val))}</text>`
+        `<text x="${x + CELL_W / 2}" y="${y + CELL_H / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${color}">${escapeXml(formatDpCell(val))}</text>`
       );
     });
   });
@@ -395,7 +395,7 @@ export default React.memo(function DpTableVisualizer({
     const srcSet = new Set(frame.sourceCells.map((s) => `${s.r},${s.c}`));
 
     // Column labels
-    ctx.font = '500 10px "JetBrains Mono", monospace';
+    ctx.font = '500 10px "Inter", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = pal.textMuted;
@@ -407,7 +407,7 @@ export default React.memo(function DpTableVisualizer({
     // Rows + Cells
     for (let r = 0; r < frame.numRows; r++) {
       const y = COL_LABEL_H + GAP + r * (CELL_H + GAP);
-      ctx.font = '500 10px "JetBrains Mono", monospace';
+      ctx.font = '500 10px "Inter", system-ui, sans-serif';
       ctx.textAlign = 'right';
       ctx.fillStyle = pal.textMuted;
       ctx.fillText(frame.rowLabels[r], ROW_LABEL_W - 4, y + CELL_H / 2);
@@ -443,7 +443,7 @@ export default React.memo(function DpTableVisualizer({
         ctx.strokeStyle = border;
         ctx.stroke();
 
-        ctx.font = '600 12px "JetBrains Mono", monospace';
+        ctx.font = '600 12px "Inter", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = color;
         ctx.fillText(formatDpCell(frame.matrix[r][c]), x + CELL_W / 2, y + CELL_H / 2 + 0.5);

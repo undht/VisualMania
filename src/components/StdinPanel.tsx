@@ -193,10 +193,10 @@ export const StdinPanel = React.memo(function StdinPanel({
           disabled={isRunningBatch}
           onClick={() => void runAllTestCases()}
           title={t(locale, 'panel.runAllTests')}
-          className="ml-auto h-5 px-1.5 rounded text-[10px] font-medium text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 inline-flex items-center gap-1 shrink-0 transition-colors duration-100"
+          aria-label={t(locale, 'panel.runAllTests')}
+          className="ml-auto h-5 w-5 rounded flex items-center justify-center text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 shrink-0 transition-colors duration-100"
         >
           <PlayIcon className="w-2.5 h-2.5 fill-current" />
-          <span>{isRunningBatch ? t(locale, 'panel.runningTests') : t(locale, 'panel.runAllTests')}</span>
         </button>
       </div>
 

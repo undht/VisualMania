@@ -340,10 +340,10 @@ export default React.memo(function TreeListVisualizer({
                 return (
                   <g key={nd.id}>
                     <rect x={x} y={y} width={68} height={34} rx={5} fill={fill} stroke={stroke} strokeWidth={isAct || isMut ? 2 : 1.5} />
-                    <text x={x + 34} y={y + 21} textAnchor="middle" fontSize="12" fontFamily="JetBrains Mono, monospace" fontWeight="600" fill="var(--text-primary)">
+                    <text x={x + 34} y={y + 21} textAnchor="middle" fontSize="12" fontFamily="Inter, system-ui, sans-serif" fontWeight="600" fill="var(--text-primary)">
                       {nd.label}
                     </text>
-                    <text x={x + 34} y={y - 8} textAnchor="middle" fontSize="9" fontFamily="JetBrains Mono, monospace" fill="var(--text-muted)">
+                    <text x={x + 34} y={y - 8} textAnchor="middle" fontSize="9" fontFamily="Inter, system-ui, sans-serif" fill="var(--text-muted)">
                       [{nd.id}]
                     </text>
                     {nd.next !== null && (
@@ -368,18 +368,32 @@ export default React.memo(function TreeListVisualizer({
               {parsed.treeNodes.map((nd) => {
                 const p = treeLayout.coords.get(nd.id);
                 if (!p) return null;
+                const R = 19;
                 const edges: React.ReactNode[] = [];
-                if (nd.left !== null && treeLayout.coords.has(nd.left)) {
-                  const lp = treeLayout.coords.get(nd.left)!;
+                const pushEdge = (key: string, child: { x: number; y: number }) => {
+                  const dx = child.x - p.x;
+                  const dy = child.y - p.y;
+                  const d = Math.hypot(dx, dy) || 1;
+                  if (d <= R * 2) return;
+                  const ux = dx / d;
+                  const uy = dy / d;
                   edges.push(
-                    <line key={`l_${nd.id}`} x1={p.x} y1={p.y} x2={lp.x} y2={lp.y} stroke="var(--border-active)" strokeWidth="1.5" />
+                    <line
+                      key={key}
+                      x1={p.x + ux * R}
+                      y1={p.y + uy * R}
+                      x2={child.x - ux * R}
+                      y2={child.y - uy * R}
+                      stroke="var(--border-active)"
+                      strokeWidth="1.5"
+                    />
                   );
+                };
+                if (nd.left !== null && treeLayout.coords.has(nd.left)) {
+                  pushEdge(`l_${nd.id}`, treeLayout.coords.get(nd.left)!);
                 }
                 if (nd.right !== null && treeLayout.coords.has(nd.right)) {
-                  const rp = treeLayout.coords.get(nd.right)!;
-                  edges.push(
-                    <line key={`r_${nd.id}`} x1={p.x} y1={p.y} x2={rp.x} y2={rp.y} stroke="var(--border-active)" strokeWidth="1.5" />
-                  );
+                  pushEdge(`r_${nd.id}`, treeLayout.coords.get(nd.right)!);
                 }
                 return edges;
               })}
@@ -396,8 +410,9 @@ export default React.memo(function TreeListVisualizer({
                   : 'var(--bg-panel)';
                 return (
                   <g key={`n_${nd.id}`} transform={`translate(${p.x}, ${p.y})`}>
+                    <circle r={19} fill="var(--bg-panel)" />
                     <circle r={19} fill={fill} stroke={stroke} strokeWidth={isAct || isMut ? 2 : 1.5} />
-                    <text textAnchor="middle" dy="4" fontSize="11.5" fontFamily="JetBrains Mono, monospace" fontWeight="700" fill="var(--text-primary)">
+                    <text textAnchor="middle" dy="4" fontSize="11.5" fontFamily="Inter, system-ui, sans-serif" fontWeight="600" fill="var(--text-primary)">
                       {nd.label}
                     </text>
                   </g>

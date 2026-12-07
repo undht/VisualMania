@@ -81,7 +81,7 @@ const SegNodeSvg = React.memo(function SegNodeSvg({
         y={-3}
         textAnchor="middle"
         fontSize="11.5"
-        fontFamily="JetBrains Mono, monospace"
+        fontFamily="Inter, system-ui, sans-serif"
         fontWeight="700"
         fill="var(--text-primary)"
       >
@@ -91,7 +91,7 @@ const SegNodeSvg = React.memo(function SegNodeSvg({
         y={12}
         textAnchor="middle"
         fontSize="9"
-        fontFamily="JetBrains Mono, monospace"
+        fontFamily="Inter, system-ui, sans-serif"
         fill="var(--text-secondary)"
       >
         [{layout.l},{layout.r}]
@@ -112,7 +112,7 @@ const SegNodeSvg = React.memo(function SegNodeSvg({
             textAnchor="middle"
             dy="2.5"
             fontSize="8.5"
-            fontFamily="JetBrains Mono, monospace"
+            fontFamily="Inter, system-ui, sans-serif"
             fontWeight="700"
             fill="#EAB308"
           >

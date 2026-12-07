@@ -258,7 +258,7 @@ const MiniTraceVisual = React.memo(function MiniTraceVisual({
             return (
               <g key={nd.frameId} transform={`translate(${p.x}, ${p.y})`}>
                 <rect x={-30} y={-14} width={60} height={28} rx={4} fill={fill} stroke={stroke} strokeWidth={isAct ? 1.8 : 1.2} />
-                <text textAnchor="middle" dy="3.5" fontSize="9.5" fontFamily="JetBrains Mono, monospace" fontWeight="600" fill="var(--text-primary)">
+                <text textAnchor="middle" dy="3.5" fontSize="9.5" fontFamily="Inter, system-ui, sans-serif" fontWeight="600" fill="var(--text-primary)">
                   {nd.functionName}({nd.argsSummary.replace(/^[a-zA-Z_]\w*=/, '')})
                 </text>
               </g>
@@ -416,7 +416,7 @@ const MiniSidePane = React.memo(function MiniSidePane({
           value={code}
           onChange={(e) => onChangeCode(e.target.value)}
           spellCheck={false}
-          className="flex-1 min-h-0 w-full p-2.5 bg-panel text-primary font-mono text-xs leading-5 outline-none resize-none"
+          className="flex-1 min-h-0 w-full p-2.5 bg-panel text-primary font-code code-no-ligatures text-xs leading-5 outline-none resize-none"
         />
       )}
 

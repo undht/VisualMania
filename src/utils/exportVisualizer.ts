@@ -97,8 +97,8 @@ function buildStandaloneSvgString(stageEl: HTMLElement): string {
   const escaped = escapeXml(text);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
     <rect width="640" height="360" fill="${bgCanvas}" stroke="${borderSubtle}" stroke-width="2"/>
-    <text x="24" y="42" font-family="IBM Plex Sans, sans-serif" font-size="16" font-weight="700" fill="#3B82F6">VisualMania</text>
-    <text x="24" y="84" font-family="JetBrains Mono, monospace" font-size="12" fill="${textPrimary}">${escaped}</text>
+    <text x="24" y="42" font-family="Inter, system-ui, sans-serif" font-size="16" font-weight="700" fill="#3B82F6">VisualMania</text>
+    <text x="24" y="84" font-family="Inter, system-ui, sans-serif" font-size="12" fill="${textPrimary}">${escaped}</text>
   </svg>`;
 }
 

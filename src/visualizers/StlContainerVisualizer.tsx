@@ -57,13 +57,20 @@ const HeapTreeView = React.memo(function HeapTreeView({
       {nodes.map((_, idx) => {
         if (idx === 0) return null;
         const p = Math.floor((idx - 1) / 2);
+        const R = 18;
+        const dx = coords[idx].x - coords[p].x;
+        const dy = coords[idx].y - coords[p].y;
+        const dist = Math.hypot(dx, dy) || 1;
+        if (dist <= R * 2) return null;
+        const ux = dx / dist;
+        const uy = dy / dist;
         return (
           <line
             key={`e_${idx}`}
-            x1={coords[p].x}
-            y1={coords[p].y}
-            x2={coords[idx].x}
-            y2={coords[idx].y}
+            x1={coords[p].x + ux * R}
+            y1={coords[p].y + uy * R}
+            x2={coords[idx].x - ux * R}
+            y2={coords[idx].y - uy * R}
             stroke="var(--border-active)"
             strokeWidth="1.5"
           />
@@ -71,6 +78,7 @@ const HeapTreeView = React.memo(function HeapTreeView({
       })}
       {nodes.map((vid, idx) => (
         <g key={`n_${idx}`} transform={`translate(${coords[idx].x}, ${coords[idx].y})`}>
+          <circle r={18} fill="var(--bg-panel)" />
           <circle
             r={18}
             fill={idx === 0 ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-panel)'}
@@ -81,7 +89,7 @@ const HeapTreeView = React.memo(function HeapTreeView({
             textAnchor="middle"
             dy="4"
             fontSize="11"
-            fontFamily="JetBrains Mono, monospace"
+            fontFamily="Inter, system-ui, sans-serif"
             fontWeight="600"
             fill="var(--text-primary)"
           >
