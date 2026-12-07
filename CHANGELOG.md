@@ -2,7 +2,7 @@
 
 ## Executive Overview
 
-**VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with off-main-thread Web Workers, on-demand Pyodide (`v0.27.5`) WebAssembly execution, 11 specialized visualizers, deterministic offline learning tools, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
+**VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with hardened off-main-thread Web Workers, on-demand Pyodide (`v0.27.5`) WebAssembly execution, 14 specialized visualizers, deterministic offline learning & debugging tools, PWA offline caching, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
 
 ---
 
@@ -16,7 +16,7 @@ flowchart LR
     v21 --> v30["v3.0 LeetCode UI Debloat + CPU/RAM Overhaul (551efa8)"]
     v30 --> v302["v3.0.1-v3.0.2 Final Polish & Brand Wordmark (2186fe2, dd46913)"]
     v302 --> v31["v3.1 Alicante 3.0 C++ Upgrade + State & Output (7fba104)"]
-    v31 --> pending["Unreleased · Configurable limits and trace fixes (a921237)"]
+    v31 --> v32["v3.2 Hardening, 14 Visualizers, Debugging & Inter Polish (81ed16b, 4045eda, 11a9d5b)"]
 ```
 
 ---
@@ -31,8 +31,8 @@ flowchart LR
 | **v2.1** | `2026-12-06 23:37 – 23:59` | Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) | `2414859`, `1b4a0f1` | Pushed to GitHub (`undht/VisualMania`); removed GitHub Pages workflow for Vercel (`2414859`); Vercel signup blocked by verification check; deployed on **Cloudflare Workers Static Assets** (`wrangler.jsonc`, `1b4a0f1`). |
 | **v3.0** | `2026-12-07 11:15 – 11:50` | Gemini Chat (`9da943ab4d12cce1`, Turn 1) + Antigravity `2e355009` | `551efa8` | LeetCode-style 3-tier neutral UI debloat (zero neon/dot-grid/pill clutter) + deep CPU/RAM overhaul (zero-re-render playback, HiDPI `<canvas>` visualizers, 32-element chunked CoW, transferable `ArrayBuffer`s, idle Pyodide reclaim). |
 | **v3.0.1 / v3.0.2** | `2026-12-07 12:00 – 12:21` | Gemini Chat (`9da943ab4d12cce1`, Turn 2) + Antigravity `2e355009` | `2186fe2`, `dd46913` | Final anti-AI-slop polish (`2186fe2`: disabled code ligatures, muted CTA green, fixed `Entrada` truncation, slimmed narration/footer) + restored blue/red `VisualMania` wordmark (`dd46913`) + RAM benchmark vs. `pythontutor.org`. |
-| **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) + [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md) | `7fba104` *(local `main`)* | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
-| **Unreleased** | 2026-12-07 | [PR #1](https://github.com/undht/VisualMania/pull/1) | `a921237` | Per-browser execution limits, safer sharing, trace accuracy fixes and automated checks. |
+| **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) + [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md) | `7fba104` | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
+| **v3.2** | `2026-12-07 16:19 – 18:03` | [PR #1](https://github.com/undht/VisualMania/pull/1) + Antigravity `2e355009` | `a921237`, `81ed16b`, `4045eda`, `11a9d5b` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
 
 ---
 
@@ -155,7 +155,7 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - **Sources:**
   - Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1)
   - Full Verification Matrix: [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md)
-- **Git Commit:** `7fba104ac8c6d22788c0cbdf90567eefa8dcbed6` (`14:37:16 +01:00`) — *"Upgrade C++ engine and add State & Output visualizer"* (`11 files changed, 1,488 insertions(+), 253 deletions(-)`, committed on local `main`, pending `git push origin main`)
+- **Git Commit:** `7fba104ac8c6d22788c0cbdf90567eefa8dcbed6` (`14:37:16 +01:00`) — *"Upgrade C++ engine and add State & Output visualizer"* (`11 files changed, 1,488 insertions(+), 253 deletions(-)`)
 - **Problem Identified:** Testing all 20 real student/Olympiad `.cpp` programs from [Alicante 3.0](file:///home/linuxbetter/.gemini/antigravity/scratch/Alicante%203.0) (`I`–`VI Olimpiada`) against VisualMania and native `g++ -std=c++17` showed that initially only **`2 / 20`** programs executed (`Binary_Search.cpp`, `Kengurus.cpp`) and **`0 / 20`** produced a visual representation on the website.
 - **Engine & Visualizer Upgrades Implemented:**
   - **Lexer & AST (`lexer.ts`, `ast.ts`):** Added `size_t`, fixed-width integer types (`int32_t`, `int64_t`, `uint32_t`, `uint64_t`, `ptrdiff_t`), `<sstream>` types (`stringstream`, `istringstream`, `ostringstream`), `<random>` types (`random_device`, `mt19937`, `mt19937_64`, `uniform_int_distribution`, `uniform_real_distribution`), and `arraySizes` on `DeclaratorItem` for multi-dimensional C-style arrays.
@@ -169,15 +169,43 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
-### Unreleased
+### v3.2 — Reliability Audit, Security Hardening, 14 Visualizers, Pro Debugging & Inter Polish
 
-[PR #1](https://github.com/undht/VisualMania/pull/1) · [Implementation](https://github.com/undht/VisualMania/commit/a92123747eea6b93cfadd115eb41753d513ff33d) · 2026-12-07
+- **Date/Time:** `2026-12-07 16:19 – 18:03 +01:00`
+- **Sources:**
+  - [PR #1](https://github.com/undht/VisualMania/pull/1) (`codex/visualmania-reliability`)
+  - Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42)
+- **Git Commits:**
+  - `a92123747eea6b93cfadd115eb41753d513ff33d` (`16:19:36 +01:00`) — *"Add per-browser trace budgets and fix execution, sharing and visualization errors"* (`43 files changed, 1,164 insertions(+), 888 deletions(-)`)
+  - `320b437d7b9fc83a354f5c44a9cd89b54fd9e0ad` (`16:24:09 +01:00`) — *"Document execution limits and audit fixes in the changelog"*
+  - `81ed16b21d2aa1c3107210935fcdc1f0275b5d70` (`16:28:27 +01:00`) — *"Merge pull request #1 from undht/codex/visualmania-reliability"*
+  - `4045eda86ac93512ee0492ed4e468b425716098a` (`17:53:50 +01:00`) — *"Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features"* (`53 files changed, 5,143 insertions(+), 728 deletions(-)`)
+  - `11a9d5bc2d254837bbab7600ad776c864ea7ed50` (`18:03:18 +01:00`) — *"Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters"* (`17 files changed, 127 insertions(+), 73 deletions(-)`)
 
-- **Execution limits.** The Limits dialog saves settings in the current browser. Each C++, Python or Versus run defaults to 5,000 steps and 64 MiB of estimated trace storage. Users can select 1–100,000 steps and 1–256 MiB. Completed steps remain available when either limit is reached. Total browser memory can exceed the estimate.
-- **Sharing and execution.** Shared links open in a temporary preview and wait for the user to run the code. Users can return to their saved draft. Python starts a fresh worker for each run. Cancelled requests can no longer overwrite a newer run.
-- **Trace accuracy.** Fixed C++ block scope, large integer operations, boolean output and modulo by zero. Corrected deleted variables, Unicode offsets and large Python integers in the inspector. Replaced single-run Big-O guesses with observed event counts.
-- **Visualizers.** Added manual navigation for long arrays, improved wide bit masks and graph edge handling, escaped SVG labels and restored the selected step after GIF export errors.
-- **Maintenance and verification.** Extracted the Python tracer into a Python file. Added GitHub Actions checks. The production build, 51 automated tests and 13 output comparisons against GNU C++ passed for the implementation commit.
+1. **Reliability Audit & Configurable Trace Budgets (`a921237`, merged in `81ed16b`)**
+   - **Execution limits:** Added the per-browser **Limits** dialog (`LimitSettings.tsx`, `limits.ts`) defaulting to `5,000` steps and `64 MiB` of estimated trace storage (configurable across `1–100,000` steps and `1–256 MiB`); completed steps stay inspectable when a limit is hit.
+   - **Sharing & cancellation safety:** Shared `#vm=...` links now open in a temporary preview without auto-running or overwriting the user's saved draft, with a one-click return button; cancelled requests can no longer overwrite newer trace results.
+   - **Trace accuracy & inspector fixes:** Fixed C++ block scoping, large integer operations, boolean output (`boolalpha`), and modulo-by-zero handling; fixed deleted variables, Unicode offsets, and arbitrary-precision Python integers in the inspector; replaced single-run Big-O guesses with observed event counts; added manual navigation for long arrays, improved wide bitmasks and graph edge handling, escaped SVG labels, restored step selection on GIF export failure, extracted `src/engines/python/tracer.py`, and added GitHub Actions CI (`.github/workflows/ci.yml`).
+
+2. **Security Hardening, Worker Architecture & C++ Engine Expansions (`4045eda`)**
+   - **Defense-in-depth headers & sandboxing:** Hardened [public/_headers](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/public/_headers) with dedicated per-worker `Content-Security-Policy` rules (`cppTrace.worker`, `gifExport.worker`, `pythonTrace.worker`, `sw.js`), `Referrer-Policy: no-referrer`, and `Permissions-Policy`. Locked worker globals in `pythonTrace.worker.ts` before user code execution and enforced an import allowlist, blocked dangerous builtins, and recursion/memory guards inside `src/engines/python/tracer.py`.
+   - **Warm reusable workers & memory efficiency:** Upgraded `traceClient.ts` to per-workbench reusable warm C++ and Pyodide workers with automatic idle TTL termination (fast `<50 ms` warm re-runs while reclaiming RAM automatically when idle or returning to C++), added zero-allocation `estimateBytes` tracking (`limits.ts`), migrated step caches to `WeakMap`-keyed per-trace maps (`traceHelpers.ts`), and wrapped panels/Versus in `ErrorBoundary.tsx`.
+   - **C++ language & integer semantics:** Added an optional **Strict 32/64-bit integer overflow wrap** mode in `LimitSettings` (`strictIntOverflow`) plus a 256-bit BigInt precision guard (`integers.ts`), and expanded lexer/parser/tracer support for scientific literals, digit separators (`1'000'000`), macros, C++ casts, and lambdas.
+
+3. **3 New CP Visualizers, Pro Debugging, Export & Offline PWA (`4045eda`)**
+   - **14 visualizers & 32 presets (`16 C++ + 16 Python`):** Added 3 lazy-loaded visualizers (`GridVisualizer.tsx` for 2D grid BFS/DFS, `TreeListVisualizer.tsx` for Binary Trees & Linked Lists, and `TrieVisualizer.tsx` for Prefix Trees / *Árbol de Prefijos*) with `@viz` directives and 6 matching presets (`grid_bfs`, `binary_tree`, `trie_words` in C++ and Python).
+   - **Debugging & test workflow:** Added **Watch Expressions** (`src/analysis/watchEval.ts` inside `VariableInspector.tsx`), **Conditional Breakpoints** (`TimelineBar.tsx`), data watchpoints, a **Multi-Test-Case Batch Runner** (`runAllTestCases`) with expected-vs-actual diff output in `StdinPanel.tsx`, and a stale-trace re-run badge in `NarrationBar.tsx`.
+   - **Versus, exports & PWA:** Upgraded `VersusWorkbench.tsx` with side-by-side `Visual | Code` tabs (`MiniTraceVisual`) and synchronized scrubbing; offloaded GIF encoding to `src/workers/gifExport.worker.ts` and added **WebM** video export (`exportActiveVisualizerWebm`); added accessible ARIA roles/labels and offline **PWA** support (`public/manifest.webmanifest` + `public/sw.js` caching the app shell and Pyodide `v0.27.5` assets).
+
+4. **Inter Typography & Node-Perimeter Edge Clipping (`11a9d5b`)**
+   - **Unified Inter typography:** Replaced `IBM Plex Sans` and non-editor monospace UI labels with **Inter** across all UI surfaces, panels, SVG/Canvas visualizers, and exports while preserving **JetBrains Mono** (`font-code` / `.cm-workbench-host`, ligatures disabled) strictly for code editors.
+   - **Clean node-border edges:** Clipped SVG edges to node circle radii and added opaque `var(--bg-panel)` backing circles behind translucent active/end-of-word nodes across `TrieVisualizer`, `TreeListVisualizer`, `StlContainerVisualizer` (Heap), `UfdsVisualizer`, and `GraphVisualizer` so edges terminate cleanly on circle perimeters without bleeding behind node labels.
+   - **Compact batch runner button:** Turned the `StdinPanel` batch Run All button into an icon-only `▶` button with tooltip so it never truncates when multiple test tabs are open.
+
+- **Verification Results:**
+  - `npm run build` (`tsc --noEmit && vite build`): **Pass** (0 errors).
+  - `npm test`: **`55 / 55`** pass; `npm run test:python`: **`9 / 9`** pass; `npm run test:native` (vs. `g++`): **`16 / 16`** pass.
+  - Live browser verification confirmed Inter vs. JetBrains Mono font separation, clean Trie edge clipping with zero line bleed, and zero console/page errors.
 
 ---
 
@@ -187,9 +215,11 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - [Técnicas Avanzadas Recursividad](https://gemini.google.com/app/bd11ed68dc56d220)
   - [CP Code Visualizer](https://gemini.google.com/app/4339b49ccd6cf789)
   - [Optimizing VisualMania UI/RAM](https://gemini.google.com/app/9da943ab4d12cce1)
+- **GitHub Pull Requests:**
+  - [PR #1 — `codex/visualmania-reliability`](https://github.com/undht/VisualMania/pull/1) (`2026-12-07`)
 - **Antigravity Conversations:**
-  - [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`2026-12-06T22:29 +01:00` – `2026-12-07T12:22 +01:00`)
-  - [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) (`2026-12-07T13:47 +01:00` – present)
+  - [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`2026-12-06T22:29 +01:00` – `2026-12-07T18:12 +01:00`)
+  - [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) (`2026-12-07T13:47 +01:00` – `2026-12-07T15:00 +01:00`)
 - **Local Artifacts, Prototype & Configuration Files:**
   - Pre-Antigravity monolith: [media_1796592622724_ad480896.ts](file:///home/linuxbetter/.gemini/antigravity/brain/2e355009-7c5b-43c7-ae8c-280935178c42/.user_uploaded/media_1796592622724_ad480896.ts)
   - Project manifest & hosting config: [package.json](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/package.json), [wrangler.jsonc](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/wrangler.jsonc), [README.md](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/README.md)
@@ -201,4 +231,12 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - `551efa8` (`2026-12-07 11:49:40 +0100`) — *Apply LeetCode-style card UI and CPU/RAM optimizations*
   - `2186fe2` (`2026-12-07 12:05:58 +0100`) — *Polish brand mark, disable code ligatures, and streamline headers/footer*
   - `dd46913` (`2026-12-07 12:12:42 +0100`) — *Restore VisualMania colored wordmark without header graph icon*
-  - `7fba104` (`2026-12-07 14:37:16 +0100`) — *Upgrade C++ engine and add State & Output visualizer* *(local `main`)*
+  - `7fba104` (`2026-12-07 14:37:16 +0100`) — *Upgrade C++ engine and add State & Output visualizer*
+  - `6b9bde2` (`2026-12-07 14:55:13 +0100`) — *Add version history changelog*
+  - `613cfc1` (`2026-12-07 14:58:25 +0100`) — *Update introduction and remove repository status note*
+  - `e0d40bc` (`2026-12-07 15:00:00 +0100`) — *Remove timeline comparison section from CHANGELOG*
+  - `a921237` (`2026-12-07 16:19:36 +0100`) — *Add per-browser trace budgets and fix execution, sharing and visualization errors*
+  - `320b437` (`2026-12-07 16:24:09 +0100`) — *Document execution limits and audit fixes in the changelog*
+  - `81ed16b` (`2026-12-07 16:28:27 +0100`) — *Merge pull request #1 from undht/codex/visualmania-reliability*
+  - `4045eda` (`2026-12-07 17:53:50 +0100`) — *Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features*
+  - `11a9d5b` (`2026-12-07 18:03:18 +0100`) — *Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters*
