@@ -1,3 +1,4 @@
+import { LimitSettings } from './LimitSettings';
 import React, { useState } from 'react';
 import { t } from '../i18n';
 import { CPP_PRESETS } from '../presets/cppPresets';
@@ -38,13 +39,17 @@ export const TopBar = React.memo(function TopBar() {
   const handleShare = async () => {
     const st = useWorkbenchStore.getState();
     const { shareWorkspaceToUrl } = await import('../utils/urlShare');
-    await shareWorkspaceToUrl({
+    const result = await shareWorkspaceToUrl({
       l: st.language,
       c: st.code,
       i: st.stdin,
       s: st.stepIndex,
       p: st.selectedPresetId,
     });
+    if (!result.copied) {
+      window.prompt(t(locale, 'limits.copy'), result.url);
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
@@ -68,15 +73,23 @@ export const TopBar = React.memo(function TopBar() {
         stageEl,
         totalSteps: st.trace.steps.length,
         currentStepIndex: st.stepIndex,
-        setStepIndex,
+        setStepIndex: index => {
+          if (useWorkbenchStore.getState().trace !== st.trace) throw new Error("Trace changed during export");
+          setStepIndex(index);
+        },
       });
+    } catch {
+      window.alert(t(locale, 'limits.exportError'));
     } finally {
+      if (useWorkbenchStore.getState().trace === st.trace) {
+        useWorkbenchStore.setState({ isPlaying: st.isPlaying, pendingPredictionStep: st.pendingPredictionStep });
+      }
       setExportingGif(false);
     }
   };
 
   return (
-    <header className="h-11 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
+    <header className="min-h-11 py-1 shrink-0 bg-elevated border-b border-subtle px-3 flex flex-wrap items-center justify-between gap-2 select-none">
       {/* Left: VisualMania wordmark + Language & Preset */}
       <div className="flex items-center gap-3 min-w-0">
         <span className="text-[17px] font-bold tracking-tight leading-none whitespace-nowrap">
@@ -126,7 +139,8 @@ export const TopBar = React.memo(function TopBar() {
       </div>
 
       {/* Right: ES | EN, Versus, Share, Export, Theme, Run */}
-      <div className="flex items-center gap-1 shrink-0">
+        <div className="flex flex-wrap items-center gap-1">
+          <LimitSettings />
         <div className="flex items-center bg-stage rounded-md p-0.5 mr-1">
           <button
             type="button"
@@ -167,7 +181,7 @@ export const TopBar = React.memo(function TopBar() {
 
         <button
           type="button"
-          onClick={() => void handleShare()}
+          onClick={() => void handleShare().catch(() => window.alert(t(locale, 'limits.invalid')))}
           className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1.5 transition-colors duration-100"
           style={copied ? { color: 'var(--accent-success)' } : undefined}
         >
@@ -219,7 +233,7 @@ export const TopBar = React.memo(function TopBar() {
           )}
         </button>
 
-        {isRunning ? (
+        {!versusMode && (isRunning ? (
           <button
             type="button"
             onClick={stopTrace}
@@ -238,7 +252,7 @@ export const TopBar = React.memo(function TopBar() {
             <PlayIcon className="w-3 h-3 fill-current" />
             <span>{t(locale, 'topbar.runTrace')}</span>
           </button>
-        )}
+        ))}
       </div>
     </header>
   );

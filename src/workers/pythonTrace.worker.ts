@@ -10,7 +10,8 @@ export interface PythonWorkerRequest {
   requestId: number;
   sourceCode: string;
   stdin: string;
-  maxSteps?: number;
+  maxSteps: number;
+  memoryMiB: number;
 }
 
 export type PythonWorkerResponse =
@@ -70,7 +71,7 @@ async function ensurePyodide(): Promise<PyodideInstance> {
 }
 
 self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
-  const { requestId, sourceCode, stdin, maxSteps = 2500 } = event.data;
+  const { requestId, sourceCode, stdin, maxSteps, memoryMiB } = event.data;
 
   try {
     const pyodide = await ensurePyodide();
@@ -79,10 +80,11 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
     pyodide.globals.set('_vm_arg_source', sourceCode);
     pyodide.globals.set('_vm_arg_stdin', stdin);
     pyodide.globals.set('_vm_arg_max_steps', maxSteps);
+    pyodide.globals.set('_vm_memory', memoryMiB);
     pyodide.globals.set('_vm_arg_directives', JSON.stringify(directives));
 
     const jsonStr = (await pyodide.runPythonAsync(
-      '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives)'
+      '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory))'
     )) as string;
 
     pyodide.globals.delete('_vm_arg_source');

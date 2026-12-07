@@ -18,6 +18,7 @@ export interface PrimitiveValue {
 }
 
 export interface ArrayValue {
+  readonly originalLength?: number;
   readonly kind: 'array';
   readonly typeName: string;
   readonly elementVids: readonly number[];
@@ -106,6 +107,9 @@ export interface KeyframeSnapshot {
 }
 
 export interface StepStateDiff {
+  removedGlobals?: string[];
+  removedLocals?: string[];
+  removedArgs?: string[];
   globalUpdates?: Record<string, number>;
   stackPopCount?: number;
   stackPushedFrames?: CompactCallFrame[];
@@ -233,7 +237,7 @@ export interface TraceMetadata {
 export interface TracePayload {
   schemaVersion: '2.0.0';
   language: Language;
-  status: 'ok' | 'compile_error' | 'runtime_error' | 'step_limit_exceeded' | 'aborted';
+  status: 'ok' | 'compile_error' | 'runtime_error' | 'step_limit_exceeded' | 'memory_limit_exceeded' | 'timeout' | 'aborted';
   sourceCode: string;
   stdin: string;
   fullStdout: string;
@@ -255,9 +259,7 @@ export interface TracePayload {
     arrayAccesses: Uint32Array;
     stlOps: Uint32Array;
     totalOps: Uint32Array;
-    estimatedComplexity: string;
   };
-  stepMeta?: Int32Array;
 }
 
 export interface ResolvedStepState {

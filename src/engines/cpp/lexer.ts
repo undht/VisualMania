@@ -1,3 +1,4 @@
+import { exact } from './integers';
 export type TokenType =
   | 'STRING'
   | 'CHAR'
@@ -12,6 +13,7 @@ export interface CppToken {
   type: TokenType;
   value: string | number;
   isFloat?: boolean;
+  wide?: boolean;
   line: number;
   col: number;
 }
@@ -145,8 +147,9 @@ export function tokenizeCpp(code: string): CppToken[] {
       if (ch === '0' && (code[i + 1] === 'x' || code[i + 1] === 'X')) {
         let hex = advance() + advance();
         while (i < code.length && /[0-9a-fA-F]/.test(code[i])) hex += advance();
+        const wide = /[lL]/.test(code[i] ?? '');
         while (i < code.length && /[lLuU]/.test(code[i])) advance();
-        tokens.push({ type: 'NUMBER', value: parseInt(hex, 16), isFloat: false, line: startLine, col: startCol });
+        tokens.push({ type: 'NUMBER', value: exact(BigInt(hex)), wide, line: startLine, col: startCol });
         continue;
       }
       if (ch === '0' && (code[i + 1] === 'b' || code[i + 1] === 'B')) {
@@ -154,8 +157,9 @@ export function tokenizeCpp(code: string): CppToken[] {
         advance();
         let bin = '';
         while (i < code.length && (code[i] === '0' || code[i] === '1')) bin += advance();
+        const wide = /[lL]/.test(code[i] ?? '');
         while (i < code.length && /[lLuU]/.test(code[i])) advance();
-        tokens.push({ type: 'NUMBER', value: parseInt(bin || '0', 2), isFloat: false, line: startLine, col: startCol });
+        tokens.push({ type: 'NUMBER', value: exact(BigInt('0b' + (bin || '0'))), wide, line: startLine, col: startCol });
         continue;
       }
 
@@ -165,10 +169,11 @@ export function tokenizeCpp(code: string): CppToken[] {
         if (code[i] === '.') isFloat = true;
         numStr += advance();
       }
+      const wide = /[lL]/.test(code[i] ?? '');
       while (i < code.length && /[lLuUfF]/.test(code[i])) advance();
       tokens.push({
         type: 'NUMBER',
-        value: Number(numStr),
+        value: isFloat ? Number(numStr) : exact(BigInt(numStr)), wide,
         isFloat,
         line: startLine,
         col: startCol,

@@ -1,0 +1,7 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+/assets/pythonTrace.worker-*.js
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; connect-src https://cdn.jsdelivr.net/pyodide/v0.27.5/full/; worker-src 'none'

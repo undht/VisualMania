@@ -1,8 +1,9 @@
-export const PYTHON_TRACER_SOURCE = String.raw`
+"""VisualMania Python trace engine. Loaded as text by Vite."""
 import ast
 import collections
 import heapq
 import io
+import itertools
 import json
 import sys
 import time
@@ -13,8 +14,36 @@ MAX_CONTAINER_ITEMS = 128
 MAX_DEPTH = 4
 
 
-class _StepLimitExceeded(Exception):
+class _StepLimitExceeded(BaseException):
     pass
+
+
+class _MemoryLimit(BaseException):
+    pass
+
+
+def _utf16(text):
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+class _Budget:
+    def __init__(self, mib):
+        self.remaining = mib * 1048576
+
+    def charge(self, size):
+        self.remaining -= size
+        if self.remaining < 0:
+            raise _MemoryLimit()
+
+    def observe(self, value):
+        # Check individual visible containers without charging them again on every step.
+        if isinstance(value, (list, tuple, dict, set, frozenset, bytes, bytearray, str, collections.deque)):
+            if sys.getsizeof(value, 0) > self.remaining:
+                raise _MemoryLimit()
+
+    def record(self, value):
+        self.charge(64 + 2 * len(json.dumps(value)))
+
 
 
 class _TrackingStdin:
@@ -24,17 +53,17 @@ class _TrackingStdin:
 
     def read(self, size=-1):
         out = self._buf.read(size)
-        self.consumed = self._buf.tell()
+        self.consumed += _utf16(out)
         return out
 
     def readline(self, size=-1):
         out = self._buf.readline(size)
-        self.consumed = self._buf.tell()
+        self.consumed += _utf16(out)
         return out
 
     def readlines(self, hint=-1):
         out = self._buf.readlines(hint)
-        self.consumed = self._buf.tell()
+        self.consumed += sum(map(_utf16, out))
         return out
 
     def __iter__(self):
@@ -57,13 +86,18 @@ class _TrackingStdin:
 
 
 class _TrackingStdout:
-    def __init__(self):
+    def __init__(self, budget):
+        self.budget = budget
+        self.units = 0
         self._chunks = []
         self._full = ""
         self.unflushed = False
 
     def write(self, s):
         text = str(s)
+        units = _utf16(text)
+        self.budget.charge(2 * units)
+        self.units += units
         if text:
             self.unflushed = True
         self._chunks.append(text)
@@ -98,7 +132,8 @@ def _infer_role(name: str) -> str:
 
 
 class _PyValuePool:
-    def __init__(self, heapq_obj_ids, heapq_var_names, stack_var_names):
+    def __init__(self, heapq_obj_ids, heapq_var_names, stack_var_names, budget):
+        self.budget = budget
         self.pool = []
         self._intern = {}
         self._heapq_obj_ids = heapq_obj_ids
@@ -110,6 +145,7 @@ class _PyValuePool:
         if existing is not None:
             return existing
         vid = len(self.pool)
+        self.budget.record(node)
         self.pool.append(node)
         self._intern[key] = vid
         return vid
@@ -127,6 +163,7 @@ class _PyValuePool:
                 {"kind": "primitive", "typeName": type_name, "value": value, "role": role},
             )
         vid = len(self.pool)
+        self.budget.charge(128 + 2 * len(str(value)))
         self.pool.append({"kind": "primitive", "typeName": type_name, "value": value, "role": role})
         return vid
 
@@ -134,6 +171,7 @@ class _PyValuePool:
         if seen_ids is None:
             seen_ids = set()
 
+        self.budget.observe(val)
         role = _infer_role(var_name) if var_name else "general"
 
         if val is None:
@@ -141,7 +179,7 @@ class _PyValuePool:
         if isinstance(val, bool):
             return self.alloc_primitive(val, "bool", role)
         if isinstance(val, int):
-            return self.alloc_primitive(val, "int", role)
+            return self.alloc_primitive(str(val) if abs(val) > 9007199254740991 else val, "int", role)
         if isinstance(val, float):
             if val != val:
                 return self.alloc_primitive("nan", "float", role)
@@ -195,11 +233,12 @@ class _PyValuePool:
             )
             is_2d = bool(val and isinstance(val[0], list))
             return self._intern_node(
-                ("array", "list", is_2d, elem_vids),
+                ("array", "list", is_2d, len(val), elem_vids),
                 {
                     "kind": "array",
                     "typeName": "list",
                     "elementVids": list(elem_vids),
+                    "originalLength": len(val),
                     "capacity": len(val),
                     "is2D": is_2d,
                 },
@@ -208,7 +247,7 @@ class _PyValuePool:
         if isinstance(val, collections.deque):
             elem_vids = tuple(
                 self.serialize(x, "", depth + 1, next_seen)
-                for x in list(val)[:MAX_CONTAINER_ITEMS]
+                for x in itertools.islice(val, MAX_CONTAINER_ITEMS)
             )
             return self._intern_node(
                 ("stl_linear", "deque", elem_vids),
@@ -243,9 +282,9 @@ class _PyValuePool:
 
         if isinstance(val, (set, frozenset)):
             try:
-                sorted_items = sorted(val, key=lambda x: (str(type(x)), repr(x)))
+                sorted_items = sorted(itertools.islice(val, MAX_CONTAINER_ITEMS), key=lambda x: (str(type(x)), repr(x)))
             except Exception:
-                sorted_items = list(val)
+                sorted_items = itertools.islice(val, MAX_CONTAINER_ITEMS)
             entries = []
             entry_keys = []
             for idx, item in enumerate(sorted_items):
@@ -278,12 +317,13 @@ class _PyValuePool:
                 for x in val[:MAX_CONTAINER_ITEMS]
             )
             return self._intern_node(
-                ("array", "tuple", elem_vids),
+                ("array", "tuple", len(val), elem_vids),
                 {
                     "kind": "array",
                     "typeName": "tuple",
                     "elementVids": list(elem_vids),
                     "capacity": len(val),
+                    "originalLength": len(val),
                     "is2D": False,
                 },
             )
@@ -291,7 +331,7 @@ class _PyValuePool:
         if hasattr(val, "__dict__"):
             fields = {}
             field_keys = []
-            for k, v in list(vars(val).items())[:MAX_CONTAINER_ITEMS]:
+            for k, v in itertools.islice(vars(val).items(), MAX_CONTAINER_ITEMS):
                 if str(k).startswith("_") or callable(v):
                     continue
                 f_vid = self.serialize(v, str(k), depth + 1, next_seen)
@@ -361,6 +401,7 @@ def _should_keep_var(name: str, val) -> bool:
 
 def _compute_diff(prev_globals, prev_stack, next_globals, next_stack):
     diff = {}
+    diff["removedGlobals"] = list(prev_globals.keys() - next_globals.keys())
     g_updates = {k: v for k, v in next_globals.items() if prev_globals.get(k) != v}
     if g_updates:
         diff["globalUpdates"] = g_updates
@@ -393,6 +434,8 @@ def _compute_diff(prev_globals, prev_stack, next_globals, next_stack):
     if next_stack and len(next_stack) == common_len:
         pt = prev_stack[common_len - 1]
         nt = next_stack[common_len - 1]
+        diff["removedLocals"] = list(pt["locals"].keys() - nt["locals"].keys())
+        diff["removedArgs"] = list(pt["args"].keys() - nt["args"].keys())
         arg_upd = {k: v for k, v in nt["args"].items() if pt["args"].get(k) != v}
         if arg_upd:
             diff["topFrameArgUpdates"] = arg_upd
@@ -544,7 +587,9 @@ def _analyze_ast(tree):
     return function_ranges, heapq_var_names, memo_return_lines
 
 
-def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, directives_json: str) -> str:
+def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, directives_json: str, memory_mib: int = 64) -> str:
+    budget = _Budget(memory_mib)
+    memory_limit = False
     start_ms = time.perf_counter()
     directives = json.loads(directives_json) if directives_json else []
     source_lines = source_code.splitlines()
@@ -594,10 +639,10 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             stack_var_names.add(d.get("targetVar"))
 
     heapq_obj_ids = set()
-    pool = _PyValuePool(heapq_obj_ids, heapq_var_names, stack_var_names)
+    pool = _PyValuePool(heapq_obj_ids, heapq_var_names, stack_var_names, budget)
 
     tracking_in = _TrackingStdin(stdin_text)
-    tracking_out = _TrackingStdout()
+    tracking_out = _TrackingStdout(budget)
     orig_stdin, orig_stdout = sys.stdin, sys.stdout
     orig_heappush = heapq.heappush
     orig_heappop = heapq.heappop
@@ -711,8 +756,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         diff = _compute_diff(state_ref["prev_globals"], state_ref["prev_stack"], g_vids, c_stack)
 
         step_index = len(steps)
-        if step_index > 0:
-            steps[step_index - 1]["nextLine"] = line_no
+
 
         if step_index % KEYFRAME_INTERVAL == 0:
             keyframes[str(step_index)] = {
@@ -731,7 +775,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 ],
             }
 
-        steps.append(
+        step = (
             {
                 "stepIndex": step_index,
                 "line": line_no,
@@ -741,13 +785,19 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 "mutations": muts,
                 "io": {
                     "stdinCharsConsumed": tracking_in.consumed,
-                    "stdoutLen": len(tracking_out.full),
+                    "stdoutLen": tracking_out.units,
                     "stdoutDelta": stdout_delta,
                 },
                 "narration": narration,
                 **({"milestone": milestone} if milestone else {}),
             }
         )
+        budget.record(step)
+        if str(step_index) in keyframes:
+            budget.record(keyframes[str(step_index)])
+        if step_index:
+            steps[-1]["nextLine"] = line_no
+        steps.append(step)
 
         state_ref["prev_globals"] = g_vids
         state_ref["prev_stack"] = c_stack
@@ -989,6 +1039,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
 
     runtime_error = None
     try:
+        budget.charge(2 * (_utf16(source_code) + _utf16(stdin_text)))
         sys.stdin = tracking_in
         sys.stdout = tracking_out
         heapq.heappush = wrapped_heappush
@@ -998,6 +1049,10 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         heapq.heapreplace = wrapped_heapreplace
         sys.settrace(trace_fn)
         exec(code_obj, user_globals, user_globals)
+    except (_MemoryLimit, MemoryError):
+        memory_limit = True
+        state_ref["truncated"] = True
+        keyframes.pop(str(len(steps)), None)
     except _StepLimitExceeded:
         state_ref["truncated"] = True
     except Exception as exc:
@@ -1126,7 +1181,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             used_targets.add(var_name)
 
     status = (
-        "runtime_error"
+        "memory_limit_exceeded" if memory_limit else "runtime_error"
         if runtime_error is not None
         else "step_limit_exceeded"
         if state_ref["truncated"]
@@ -1159,4 +1214,3 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             **({"interactiveLog": interactive_log} if interactive_mode else {}),
         }
     )
-`;

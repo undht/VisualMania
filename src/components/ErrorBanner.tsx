@@ -37,7 +37,10 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
     );
   }
 
-  if (!trace) return null;
+  if (!trace) return isRunning ? null : <p className="px-3 py-1 text-xs text-secondary">{t(locale, 'limits.dirty')}</p>;
+  if (trace.status === 'memory_limit_exceeded' || trace.status === 'timeout') {
+    return <p role="alert" className="px-3 py-2 text-xs text-amber-500">{t(locale, 'limits.' + trace.status)}</p>;
+  }
 
   if (trace.status === 'compile_error' || trace.status === 'runtime_error') {
     const errMsg =

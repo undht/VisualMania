@@ -6,6 +6,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "tsx --test tests/*.test.ts",
+    "test:native": "tsx tests/native.ts",
+    "test:python": "python -B -m unittest discover -s tests",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"

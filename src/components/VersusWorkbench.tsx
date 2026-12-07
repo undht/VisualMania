@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { Language, TracePayload } from '../types/trace';
+import type { TracePayload } from '../types/trace';
 import { getStdoutAtStep, resolveStepState } from '../types/traceHelpers';
-import { runCppTraceInWorker, runPythonTraceInWorker } from '../workers/traceClient';
+import { createTraceRunner } from '../workers/traceClient';
 import { ChevronLeftIcon, ChevronRightIcon, PlayIcon, RotateCcwIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
 
@@ -138,16 +138,6 @@ print(best)`,
   },
 ];
 
-async function runSideTrace(
-  lang: Language,
-  code: string,
-  stdin: string
-): Promise<TracePayload> {
-  return lang === 'python'
-    ? runPythonTraceInWorker(code, stdin, 2500)
-    : runCppTraceInWorker(code, stdin, 2500);
-}
-
 const MiniSidePane = React.memo(function MiniSidePane({
   label,
   code,
@@ -186,7 +176,11 @@ const MiniSidePane = React.memo(function MiniSidePane({
             : undefined
         }
       />
-
+      {trace && trace.status !== 'ok' && <p role="alert" className="px-2 text-xs text-amber-500">
+        {trace.status === 'memory_limit_exceeded' || trace.status === 'timeout' ? t(locale, 'limits.' + trace.status)
+          : trace.status === 'step_limit_exceeded' ? t(locale, 'diagnostics.truncated', { max: trace.steps.length })
+          : trace.runtimeError?.message ?? trace.compileErrors?.[0]?.message ?? trace.status}
+      </p>}
       <div className="h-7 shrink-0 bg-elevated border-b border-subtle px-2.5 flex items-center justify-between gap-2 text-xs">
         <span className="font-mono text-[11px] text-accent-primary tabular-nums">
           {step ? `L${step.line}` : '—'}
@@ -240,10 +234,24 @@ export default React.memo(function VersusWorkbench() {
   const [stepIndex, setStepIndex] = useState(0);
   const [running, setRunning] = useState(false);
 
+  const runner = useMemo(createTraceRunner, []);
+  const generation = React.useRef(0);
+  const invalidateResults = () => {
+    generation.current++;
+    runner.cancel();
+    setRunning(false);
+    setTraceA(null);
+    setTraceB(null);
+    setStepIndex(0);
+  };
   const runBoth = async (cA = codeA, cB = codeB, inp = sharedStdin) => {
+    const id = ++generation.current;
+    const { limits } = useWorkbenchStore.getState();
     setRunning(true);
-    const resA = await runSideTrace(language, cA, inp);
-    const resB = await runSideTrace(language, cB, inp);
+    const resA = await runner.run(language, cA, inp, limits);
+    if (id !== generation.current) return;
+    const resB = await runner.run(language, cB, inp, limits);
+    if (id !== generation.current) return;
     setTraceA(resA);
     setTraceB(resB);
     setStepIndex(0);
@@ -258,8 +266,8 @@ export default React.memo(function VersusWorkbench() {
     setCodeB(nextB);
     setSharedStdin(p.stdin);
     void runBoth(nextA, nextB, p.stdin);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [presetId, language]);
+    return () => { generation.current++; runner.cancel(); };
+  }, [presetId, language, runner]);
 
   const maxSteps = Math.max(traceA?.steps.length ?? 0, traceB?.steps.length ?? 0);
   const stepsA = traceA?.steps.length ?? 0;
@@ -292,7 +300,7 @@ export default React.memo(function VersusWorkbench() {
             <input
               type="text"
               value={sharedStdin.replace(/\n/g, ' | ')}
-              onChange={(e) => setSharedStdin(e.target.value.replace(/\s*\|\s*/g, '\n'))}
+              onChange={(e) => { invalidateResults(); setSharedStdin(e.target.value.replace(/\s*\|\s*/g, '\n')); }}
               className="h-6 w-44 px-1.5 bg-panel border border-subtle rounded font-mono text-[11px] text-primary outline-none"
             />
           </label>
@@ -310,12 +318,11 @@ export default React.memo(function VersusWorkbench() {
 
           <button
             type="button"
-            disabled={running}
-            onClick={() => void runBoth()}
+            onClick={() => { if (running) { generation.current++; runner.cancel(); setRunning(false); } else void runBoth(); }}
             className="h-7 px-2.5 inline-flex items-center gap-1 rounded-md text-xs font-semibold text-white bg-accent-run disabled:opacity-40 hover:opacity-90"
           >
             <PlayIcon className="w-3 h-3 fill-current" />
-            <span>{t(locale, 'versus.runBoth')}</span>
+            <span>{t(locale, running ? 'topbar.stop' : 'versus.runBoth')}</span>
           </button>
 
           <button
@@ -333,7 +340,7 @@ export default React.memo(function VersusWorkbench() {
         <MiniSidePane
           label={t(locale, 'versus.solutionA')}
           code={codeA}
-          onChangeCode={setCodeA}
+          onChangeCode={value => { invalidateResults(); setCodeA(value); }}
           trace={traceA}
           stepIndex={stepIndex}
           locale={locale}
@@ -341,7 +348,7 @@ export default React.memo(function VersusWorkbench() {
         <MiniSidePane
           label={t(locale, 'versus.solutionB')}
           code={codeB}
-          onChangeCode={setCodeB}
+          onChangeCode={value => { invalidateResults(); setCodeB(value); }}
           trace={traceB}
           stepIndex={stepIndex}
           locale={locale}

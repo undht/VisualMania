@@ -16,6 +16,7 @@ flowchart LR
     v21 --> v30["v3.0 LeetCode UI Debloat + CPU/RAM Overhaul (551efa8)"]
     v30 --> v302["v3.0.1-v3.0.2 Final Polish & Brand Wordmark (2186fe2, dd46913)"]
     v302 --> v31["v3.1 Alicante 3.0 C++ Upgrade + State & Output (7fba104)"]
+    v31 --> pending["Unreleased · Configurable limits and trace fixes (a921237)"]
 ```
 
 ---
@@ -31,6 +32,7 @@ flowchart LR
 | **v3.0** | `2026-12-07 11:15 – 11:50` | Gemini Chat (`9da943ab4d12cce1`, Turn 1) + Antigravity `2e355009` | `551efa8` | LeetCode-style 3-tier neutral UI debloat (zero neon/dot-grid/pill clutter) + deep CPU/RAM overhaul (zero-re-render playback, HiDPI `<canvas>` visualizers, 32-element chunked CoW, transferable `ArrayBuffer`s, idle Pyodide reclaim). |
 | **v3.0.1 / v3.0.2** | `2026-12-07 12:00 – 12:21` | Gemini Chat (`9da943ab4d12cce1`, Turn 2) + Antigravity `2e355009` | `2186fe2`, `dd46913` | Final anti-AI-slop polish (`2186fe2`: disabled code ligatures, muted CTA green, fixed `Entrada` truncation, slimmed narration/footer) + restored blue/red `VisualMania` wordmark (`dd46913`) + RAM benchmark vs. `pythontutor.org`. |
 | **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) + [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md) | `7fba104` *(local `main`)* | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
+| **Unreleased** | 2026-12-07 | [PR #1](https://github.com/undht/VisualMania/pull/1) | `a921237` | Per-browser execution limits, safer sharing, trace accuracy fixes and automated checks. |
 
 ---
 
@@ -164,6 +166,18 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - `npm run build` (`tsc --noEmit && vite build`): **Pass** (0 errors).
   - Built-in C++ presets: **`13 / 13`** pass (`status = ok`, all visualizers active).
   - Alicante 3.0 in VisualMania (`http://127.0.0.1:5173/`): **`20 / 20`** run with `status = ok` (0 compile/runtime/step-limit/console errors), **`17 / 17`** deterministic programs match `g++ -std=c++17` stdout byte-for-byte, and **`20 / 20`** render live visualizations.
+
+---
+
+### Unreleased
+
+[PR #1](https://github.com/undht/VisualMania/pull/1) · [Implementation](https://github.com/undht/VisualMania/commit/a92123747eea6b93cfadd115eb41753d513ff33d) · 2026-12-07
+
+- **Execution limits.** The Limits dialog saves settings in the current browser. Each C++, Python or Versus run defaults to 5,000 steps and 64 MiB of estimated trace storage. Users can select 1–100,000 steps and 1–256 MiB. Completed steps remain available when either limit is reached. Total browser memory can exceed the estimate.
+- **Sharing and execution.** Shared links open in a temporary preview and wait for the user to run the code. Users can return to their saved draft. Python starts a fresh worker for each run. Cancelled requests can no longer overwrite a newer run.
+- **Trace accuracy.** Fixed C++ block scope, large integer operations, boolean output and modulo by zero. Corrected deleted variables, Unicode offsets and large Python integers in the inspector. Replaced single-run Big-O guesses with observed event counts.
+- **Visualizers.** Added manual navigation for long arrays, improved wide bit masks and graph edge handling, escaped SVG labels and restored the selected step after GIF export errors.
+- **Maintenance and verification.** Extracted the Python tracer into a Python file. Added GitHub Actions checks. The production build, 51 automated tests and 13 output comparisons against GNU C++ passed for the implementation commit.
 
 ---
 

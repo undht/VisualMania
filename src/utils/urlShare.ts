@@ -13,21 +13,22 @@ const HASH_PREFIX = '#vm=';
 export async function encodeShareHash(
   payload: SharedWorkspacePayload
 ): Promise<string> {
-  const lz = await import('lz-string');
+  const { default: lz } = await import('lz-string');
   const json = JSON.stringify(payload);
   const compressed = lz.compressToEncodedURIComponent(json);
+  if (compressed.length > 12000 || json.length > 200000) throw new Error('Share too large');
   return `${HASH_PREFIX}${compressed}`;
 }
 
 export async function decodeShareHash(
   hash: string
 ): Promise<SharedWorkspacePayload | null> {
-  if (!hash || !hash.startsWith(HASH_PREFIX)) return null;
+  if (!hash || hash.length > 12004 || !hash.startsWith(HASH_PREFIX)) return null;
   try {
-    const lz = await import('lz-string');
+    const { default: lz } = await import('lz-string');
     const raw = hash.slice(HASH_PREFIX.length);
     const json = lz.decompressFromEncodedURIComponent(raw);
-    if (!json) return null;
+    if (!json || json.length > 200000) return null;
     const parsed = JSON.parse(json) as Partial<SharedWorkspacePayload>;
     if (
       (parsed.l !== 'cpp' && parsed.l !== 'python') ||
@@ -40,7 +41,7 @@ export async function decodeShareHash(
       l: parsed.l,
       c: parsed.c,
       i: parsed.i,
-      s: typeof parsed.s === 'number' ? parsed.s : 0,
+      s: typeof parsed.s === 'number' && Number.isSafeInteger(parsed.s) ? Math.max(0, parsed.s) : 0,
       p: typeof parsed.p === 'string' ? parsed.p : 'fib_memo',
     };
   } catch {
@@ -50,16 +51,13 @@ export async function decodeShareHash(
 
 export async function shareWorkspaceToUrl(
   payload: SharedWorkspacePayload
-): Promise<string> {
+): Promise<{ url: string; copied: boolean }> {
   const hash = await encodeShareHash(payload);
-  window.history.replaceState(null, '', hash);
-  const fullUrl = `${window.location.origin}${window.location.pathname}${hash}`;
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(fullUrl);
-    } catch {
-      // Clipboard may be blocked in non-HTTPS contexts; URL hash is still updated
-    }
+  const url = window.location.origin + window.location.pathname + hash;
+  try {
+    await navigator.clipboard.writeText(url);
+    return { url, copied: true };
+  } catch {
+    return { url, copied: false };
   }
-  return fullUrl;
 }

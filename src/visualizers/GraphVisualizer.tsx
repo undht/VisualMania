@@ -269,15 +269,15 @@ export default React.memo(function GraphVisualizer({
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
 
-  const { nodeIds, edges, directed, reverseSet } = useMemo(() => {
+  const { nodeIds, edges, directed, reverseSet, oversized } = useMemo(() => {
     if (!trace || !resolved) {
-      return { nodeIds: [] as number[], edges: [] as ParsedEdge[], directed: true, reverseSet: new Set<string>() };
+      return { nodeIds: [] as number[], edges: [] as ParsedEdge[], directed: true, reverseSet: new Set<string>(), oversized: false };
     }
     const pool = trace.valuePool;
     const vid = resolved.activeVarVids[varName];
     const target = vid !== undefined ? pool[vid] : undefined;
     if (!target || target.kind !== 'array') {
-      return { nodeIds: [], edges: [], directed: true, reverseSet: new Set<string>() };
+      return { nodeIds: [], edges: [], directed: true, reverseSet: new Set<string>(), oversized: false };
     }
 
     const format = String(options.format || '');
@@ -293,9 +293,13 @@ export default React.memo(function GraphVisualizer({
         : typeof options.n === 'string'
         ? getNum(pool, resolved.activeVarVids[options.n]) ?? 0
         : 0;
-    for (let i = 0; i < explicitN; i++) nodesSet.add(i);
+    const tooLarge = { nodeIds: [] as number[], edges: [] as ParsedEdge[], directed: explicitDirected, reverseSet: new Set<string>(), oversized: true };
+    if (explicitN > 2000) return tooLarge;
+    const first = options.base === 1 ? 1 : 0;
+    for (let i = 0; i < Math.min(explicitN, 2000); i++) nodesSet.add(i + first);
 
     const targetElems = readArrayElements(target);
+    if (targetElems.length > (format === 'edges' ? 5000 : 2000)) return tooLarge;
     if (format === 'edges') {
       targetElems.forEach((eVid, idx) => {
         const ev = pool[eVid];
@@ -303,7 +307,10 @@ export default React.memo(function GraphVisualizer({
         let u: number | null = null;
         let v: number | null = null;
         let w: number | null = null;
-        if (ev.kind === 'struct') {
+          if (ev.kind === 'pair') {
+            u = getNum(pool, ev.firstVid);
+            v = getNum(pool, ev.secondVid);
+          } else if (ev.kind === 'struct') {
           u = getNum(pool, ev.fields.u ?? ev.fields.a ?? ev.fields.from);
           v = getNum(pool, ev.fields.v ?? ev.fields.b ?? ev.fields.to);
           w = getNum(pool, ev.fields.w ?? ev.fields.weight ?? ev.fields.cost);
@@ -331,8 +338,10 @@ export default React.memo(function GraphVisualizer({
         const row = pool[rowVid];
         if (row?.kind !== 'array') return;
         readArrayElements(row).forEach((cellVid, v) => {
+          if (parsedEdges.length > 5000) return;
           const w = getNum(pool, cellVid);
-          if (w !== null && w > 0 && w < 1e8) {
+          const absent = options.absent === 'none' ? null : Number(options.absent ?? 0);
+          if (w !== null && Number.isFinite(w) && w !== absent) {
             parsedEdges.push({ id: `m_${u}_${v}`, u, v, w, edgeIndex: parsedEdges.length });
           }
         });
@@ -345,6 +354,7 @@ export default React.memo(function GraphVisualizer({
         const row = pool[rowVid];
         if (row?.kind !== 'array') return;
         readArrayElements(row).forEach((itemVid, j) => {
+          if (parsedEdges.length > 5000) return;
           const item = pool[itemVid];
           if (!item) return;
           if (item.kind === 'primitive' && typeof item.value === 'number') {
@@ -379,6 +389,7 @@ export default React.memo(function GraphVisualizer({
       });
     }
 
+    if (parsedEdges.length > 5000 || nodesSet.size > 2000) return tooLarge;
     const dirEdgeSet = new Set(parsedEdges.map((e) => `${e.u}->${e.v}`));
     const revSet = new Set<string>();
     for (const e of parsedEdges) {
@@ -388,8 +399,8 @@ export default React.memo(function GraphVisualizer({
     }
 
     const sortedNodes = Array.from(nodesSet).sort((a, b) => a - b);
-    return { nodeIds: sortedNodes, edges: parsedEdges, directed: explicitDirected, reverseSet: revSet };
-  }, [trace, resolved, varName, options.format, options.directed, options.n]);
+    return { nodeIds: sortedNodes, edges: parsedEdges, directed: explicitDirected, reverseSet: revSet, oversized: false };
+  }, [trace, resolved, varName, options.format, options.directed, options.n, options.absent, options.base]);
 
   // Deterministic circular base layout memoized solely by nodeIds signature
   const nodeSig = nodeIds.join(',');
@@ -504,6 +515,10 @@ export default React.memo(function GraphVisualizer({
     }
     return s;
   }, [resolved, distVar]);
+
+  if (oversized) return <p role="status" className="p-3 text-xs">{locale === 'es'
+    ? 'El grafo supera el límite visual de 2000 nodos o 5000 aristas.'
+    : 'Graph exceeds the display limit of 2000 nodes or 5000 edges.'}</p>;
 
   return (
     <div

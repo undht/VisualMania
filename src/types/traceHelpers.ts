@@ -1,3 +1,4 @@
+import type { TraceBudget } from '../engines/limits';
 import type {
   ArrayValue,
   BitsetValue,
@@ -60,6 +61,20 @@ function buildArrayChunks(elements: readonly number[]): number[][] {
  * and structural-sharing CoW helpers for containers.
  */
 export class ValuePoolBuilder {
+  private readonly countedChunks = new WeakSet<readonly number[]>();
+  constructor(private readonly budget?: TraceBudget) {}
+  private append(node: TraceValue) {
+    if (this.budget && node.kind === 'array' && node.chunks) {
+      this.budget.charge(160 + 8 * node.chunks.length);
+      for (const chunk of node.chunks) {
+        if (!this.countedChunks.has(chunk)) {
+          this.budget.charge(32 + 8 * chunk.length);
+          this.countedChunks.add(chunk);
+        }
+      }
+    } else this.budget?.record(node);
+    this.pool.push(node);
+  }
   private readonly pool: TraceValue[] = [];
   private readonly primitiveIntern = new Map<string, number>();
 
@@ -79,13 +94,13 @@ export class ValuePoolBuilder {
       if (existing !== undefined) return existing;
       const vid = this.pool.length;
       const node: PrimitiveValue = { kind: 'primitive', typeName, value, role };
-      this.pool.push(node);
+      this.append(node);
       this.primitiveIntern.set(key, vid);
       return vid;
     }
 
     const vid = this.pool.length;
-    this.pool.push({ kind: 'primitive', typeName, value, role });
+    this.append({ kind: 'primitive', typeName, value, role });
     return vid;
   }
 
@@ -107,7 +122,7 @@ export class ValuePoolBuilder {
         capacity: cap,
         is2D,
       };
-      this.pool.push(node);
+      this.append(node);
       return vid;
     }
     const node: ArrayValue = {
@@ -117,7 +132,7 @@ export class ValuePoolBuilder {
       capacity: cap,
       is2D,
     };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
@@ -138,7 +153,7 @@ export class ValuePoolBuilder {
       capacity,
       is2D,
     };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
@@ -154,7 +169,7 @@ export class ValuePoolBuilder {
       typeName,
       elementVids: [...elementVids],
     };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
@@ -172,7 +187,7 @@ export class ValuePoolBuilder {
       isMinHeap,
       heapNodeVids: [...heapNodeVids],
     };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
@@ -188,21 +203,21 @@ export class ValuePoolBuilder {
       typeName,
       entries: entries.map((e) => ({ ...e })),
     };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
   allocPair(typeName: string, firstVid: number, secondVid: number): number {
     const vid = this.pool.length;
     const node: PairValue = { kind: 'pair', typeName, firstVid, secondVid };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
   allocStruct(typeName: string, fields: Record<string, number>): number {
     const vid = this.pool.length;
     const node: StructValue = { kind: 'struct', typeName, fields: { ...fields } };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
@@ -210,7 +225,7 @@ export class ValuePoolBuilder {
     const vid = this.pool.length;
     const normalized = bits.padStart(width, '0').slice(-width);
     const node: BitsetValue = { kind: 'bitset', typeName, width, bits: normalized };
-    this.pool.push(node);
+    this.append(node);
     return vid;
   }
 
@@ -335,6 +350,8 @@ export function computeStepDiff(
 ): StepStateDiff {
   const diff: StepStateDiff = {};
 
+  const removed = Object.keys(prevGlobals).filter(k => !(k in nextGlobals));
+  if (removed.length) diff.removedGlobals = removed;
   const globalUpdates: Record<string, number> = {};
   let hasGlobalUpdates = false;
   for (const key of Object.keys(nextGlobals)) {
@@ -369,6 +386,8 @@ export function computeStepDiff(
     const prevTop = prevStack[commonLen - 1];
     const nextTop = nextStack[commonLen - 1];
 
+    const removedLocals = Object.keys(prevTop.locals).filter(k => !(k in nextTop.locals));
+    if (removedLocals.length) diff.removedLocals = removedLocals;
     const argUpdates: Record<string, number> = {};
     let hasArgUpdates = false;
     for (const k of Object.keys(nextTop.args)) {
@@ -402,6 +421,7 @@ export function applyStepDiff(
   callStack: CompactCallFrame[],
   diff: StepStateDiff
 ): void {
+  for (const k of diff.removedGlobals ?? []) delete globals[k];
   if (diff.globalUpdates) {
     for (const [k, vid] of Object.entries(diff.globalUpdates)) {
       globals[k] = vid;
@@ -420,6 +440,8 @@ export function applyStepDiff(
 
   const top = callStack[callStack.length - 1];
   if (top) {
+    for (const k of diff.removedLocals ?? []) delete top.locals[k];
+    for (const k of diff.removedArgs ?? []) delete top.args[k];
     if (diff.topFrameArgUpdates) {
       for (const [k, vid] of Object.entries(diff.topFrameArgUpdates)) {
         top.args[k] = vid;
@@ -566,7 +588,8 @@ export function formatTraceValueShort(
       for (let i = 0; i < count; i++) {
         parts.push(formatTraceValueShort(valuePool, getArrayElementAt(val, i), depth + 1));
       }
-      return `[${parts.join(', ')}${len > limit ? ', …' : ''}]`;
+      const suffix = val.originalLength && val.originalLength > len ? ` (${len}/${val.originalLength})` : '';
+      return `[${parts.join(', ')}${len > limit ? ', …' : ''}]${suffix}`;
     }
     case 'stl_linear': {
       const preview = val.elementVids

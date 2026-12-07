@@ -1,4 +1,22 @@
 {
+  "limits": {
+    "title": "Límites",
+    "steps": "Pasos máximos",
+    "memory": "Memoria de la traza (MiB)",
+    "help": "Se guardan en este navegador y se aplican a la próxima ejecución de C++, Python y a cada lado de Versus. La memoria es una estimación de la traza. El navegador, Pyodide y el propio programa pueden consumir más RAM.",
+    "save": "Guardar",
+    "reset": "Restablecer",
+    "cancel": "Cancelar",
+    "memory_limit_exceeded": "Se alcanzó el límite de memoria estimada de la traza. Se conservan los pasos completos.",
+    "timeout": "Tiempo de ejecución o carga agotado.",
+    "shared": "Vista temporal. Revisa el código antes de ejecutar. Python puede acceder a recursos del navegador. Tu borrador sigue guardado. Copia los cambios que quieras conservar antes de salir.",
+    "back": "Volver a mi borrador",
+    "storage": "No se pudo guardar el trabajo en este navegador. Copia tu código antes de salir.",
+    "copy": "Copia el enlace manualmente",
+    "invalid": "El enlace no es válido o supera el tamaño permitido.",
+    "dirty": "Ejecuta el programa para generar una nueva traza.",
+    "exportError": "No se pudo exportar esta visualización."
+  },
   "topbar": {
     "langCpp": "C++",
     "langPython": "Python",
@@ -29,6 +47,7 @@
     "noStdin": "Sin entrada",
     "edit": "Editar",
     "done": "Listo",
+    "oneStep": "1 paso",
     "stepsCount": "{count} pasos",
     "modeAll": "Todo",
     "modeAllTip": "Mostrar todo el archivo fuente",
@@ -148,7 +167,7 @@
   "diagnostics": {
     "compileError": "Error de compilación (Línea {line}): {message}",
     "runtimeError": "Error de ejecución (Línea {line}): {message}",
-    "aborted": "Ejecución detenida manualmente o por límite de tiempo en Web Worker.",
+    "aborted": "Ejecución cancelada.",
     "truncated": "Límite de {max} pasos alcanzado (traza recortada para proteger RAM).",
     "pyodideLoading": "Cargando motor Python 3 (Pyodide) desde CDN...",
     "pyodideError": "No se pudo cargar Pyodide desde CDN: {message}"
@@ -217,8 +236,11 @@
     "infiniteOrBase": "Límite de pasos alcanzado: posible bucle infinito o caso base faltante."
   },
   "ops": {
+    "conditions": "Condiciones",
+    "recursion": "Recursión",
+    "writes": "Cambios indexados",
     "label": "Ops",
-    "tooltip": "Perfil de operaciones acumuladas (comparaciones, llamadas, accesos a arrays)"
+    "tooltip": "Eventos observados durante la ejecución"
   },
   "predict": {
     "toggle": "Predice",

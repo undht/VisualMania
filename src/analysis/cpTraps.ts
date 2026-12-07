@@ -115,8 +115,7 @@ export function detectCpTraps(
     /\bwhile\s*\(\s*(?:true|1)\s*\)/.test(sourceCode) || /\bwhile\s+True\s*:/.test(sourceCode);
 
   if (
-    trace?.status === 'step_limit_exceeded' ||
-    (hasInfiniteLoopSyntax && !hasLoopBreak)
+    hasInfiniteLoopSyntax && !hasLoopBreak
   ) {
     traps.push({
       id: 'infinite_loop',

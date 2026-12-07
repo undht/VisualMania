@@ -47,15 +47,11 @@ function extractBitwiseOp(lineText: string): string | null {
   return m ? m[1] : null;
 }
 
-function getIntValue(val: TraceValue | undefined): number | null {
-  if (!val) return null;
-  if (val.kind === 'primitive' && typeof val.value === 'number') {
-    return Math.trunc(val.value);
-  }
-  if (val.kind === 'bitset') {
-    return parseInt(val.bits || '0', 2);
-  }
-  return null;
+function getIntValue(val: TraceValue | undefined): bigint | null {
+  if (val?.kind === 'bitset') return BigInt('0b' + (val.bits || '0'));
+  if (val?.kind !== 'primitive') return null;
+  if (typeof val.value === 'number' && Number.isFinite(val.value)) return BigInt(Math.trunc(val.value));
+  return /^-?\d+$/.test(String(val.value)) ? BigInt(val.value) : null;
 }
 
 export interface BitmaskVisualizerProps {
@@ -92,10 +88,10 @@ export default React.memo(function BitmaskVisualizer({
 
   const explicitWidth = typeof options.width === 'number' ? options.width : 0;
   const width = useMemo(() => {
-    if (currVal?.kind === 'bitset') return currVal.width;
-    if (explicitWidth > 0) return explicitWidth;
-    const maxVal = Math.max(1, currNum ?? 0, prevNum ?? 0);
-    return Math.min(16, Math.max(4, maxVal.toString(2).length));
+    const size = (n: bigint | null) => n === null ? 0 : n < 0n ? Math.max(32, (~n).toString(2).length + 1) : n.toString(2).length;
+    const requested = currVal?.kind === 'bitset' ? currVal.width :
+      explicitWidth > 0 ? explicitWidth : Math.max(4, size(currNum), size(prevNum));
+    return Math.min(1024, Math.max(1, Math.trunc(requested)));
   }, [currVal, explicitWidth, currNum, prevNum]);
 
   const itemsArr = useMemo(() => {
@@ -116,18 +112,18 @@ export default React.memo(function BitmaskVisualizer({
     return null;
   }
 
-  const changedMask = prevNum !== null ? currNum ^ prevNum : 0;
+  const changedMask = prevNum !== null ? currNum ^ prevNum : 0n;
   const bits = Array.from({ length: width }, (_, k) => {
     const bitIdx = width - 1 - k;
-    const bit: '0' | '1' = ((currNum >>> bitIdx) & 1) === 1 ? '1' : '0';
-    const isChanged = ((changedMask >>> bitIdx) & 1) === 1;
+    const bit: '0' | '1' = ((currNum >> BigInt(bitIdx)) & 1n) === 1n ? '1' : '0';
+    const isChanged = ((changedMask >> BigInt(bitIdx)) & 1n) === 1n;
     return { bitIdx, bit, isChanged };
   });
 
   const activeIndices: number[] = [];
   let popcount = 0;
   for (let b = 0; b < width; b++) {
-    if (((currNum >>> b) & 1) === 1) {
+    if (((currNum >> BigInt(b)) & 1n) === 1n) {
       popcount++;
       activeIndices.push(b);
     }
@@ -141,7 +137,7 @@ export default React.memo(function BitmaskVisualizer({
     >
       <PanelHeader
         title={`${t(locale, 'viz.bitmaskTitle')} · ${varName}`}
-        meta={`dec=${currNum} hex=0x${(currNum >>> 0).toString(16).toUpperCase()} pop=${popcount}`}
+        meta={`dec=${currNum} hex=0x${BigInt.asUintN(width, currNum).toString(16).toUpperCase()} pop=${popcount}`}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={

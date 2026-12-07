@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { CallGraphNode, TracePayload } from '../types/trace';
 import { resolveStepState } from '../types/traceHelpers';
-import { registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
 
 interface LayoutNode extends CallGraphNode {
   x: number;
@@ -156,7 +156,7 @@ function buildTreeSvg(frame: TreeFrameData, baseLabel: string, memoPrefix: strin
     if (isRet && to.returnValueSummary && to.returnValueSummary !== 'void') {
       parts.push(
         `<rect x="${midX - 22}" y="${midY - 9}" width="44" height="18" rx="3" fill="${pal.bgPanel}" stroke="#EAB308" stroke-width="1"/>`,
-        `<text x="${midX}" y="${midY + 3.5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="#EAB308">↑ ${to.returnValueSummary}</text>`
+        `<text x="${midX}" y="${midY + 3.5}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="#EAB308">↑ ${escapeXml(to.returnValueSummary)}</text>`
       );
     }
   }
@@ -193,9 +193,9 @@ function buildTreeSvg(frame: TreeFrameData, baseLabel: string, memoPrefix: strin
       : `ret = ${node.returnValueSummary}`;
     parts.push(
       `<rect x="${node.x - node.w / 2}" y="${node.y - node.h / 2}" width="${node.w}" height="${node.h}" rx="5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`,
-      `<text x="${node.x}" y="${node.y + (isRet ? -4 : 4)}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="${pal.textPrimary}">${node.functionName}(${node.argsSummary})</text>`,
+      `<text x="${node.x}" y="${node.y + (isRet ? -4 : 4)}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="${pal.textPrimary}">${escapeXml(node.functionName)}(${escapeXml(node.argsSummary)})</text>`,
       isRet
-        ? `<text x="${node.x}" y="${node.y + 13}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600" fill="${isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary}">${retLabel}</text>`
+        ? `<text x="${node.x}" y="${node.y + 13}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600" fill="${isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary}">${escapeXml(retLabel)}</text>`
         : ''
     );
   }

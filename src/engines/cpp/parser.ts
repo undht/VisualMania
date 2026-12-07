@@ -775,8 +775,8 @@ export class CppParser {
       this.pos++;
       return {
         kind: 'Literal',
-        value: Number(tok.value),
-        cppType: tok.isFloat ? 'double' : 'int',
+        value: tok.value,
+        cppType: tok.isFloat ? 'double' : tok.wide || Number(tok.value) > 2147483647 ? 'long long' : 'int',
         line: tok.line,
       };
     }
