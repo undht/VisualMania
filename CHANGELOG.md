@@ -34,19 +34,6 @@ flowchart LR
 
 ---
 
-## Actual Timeline vs. Initial Estimate
-
-Your initial rough estimate (*Google Sites -> Cloudflare -> Python+C++ & UI debloat -> 3.1 bug fixes*) captured the main themes accurately, while the conversation logs and Git history clarify the exact sequence and separation between **v2.0/v2.1** and **v3.0**:
-
-| Aspect | Rough Estimate | Verified Reality from History & Commits |
-|---|---|---|
-| **Google Sites Origin (`v1.0`)** | First version was built on Google Sites | Remembered by you as the pre-Antigravity v1 hosting context. Note: no Google Sites URL or config appears inside the exported Gemini PDFs or inside the uploaded `media_1796592622724_ad480896.ts` monolith (`v1.0` single-file C++ React code). |
-| **Python + C++ Support (`v2.0`) vs. Cloudflare (`v2.1`)** | Cloudflare came in v2, Python + C++ came later in v3 | **Dual Python + C++ support actually came first in `v2.0` (`e6b918e`, `2026-12-06 23:37 +01:00`)** alongside modularization into Antigravity Pasos 1–4. Publishing happened right afterward (`v2.1`): GitHub (`e6b918e`) -> GitHub Pages build succeeded but Pages was disabled -> Vercel (`2414859`, blocked by new-account verification) -> **Cloudflare Workers Static Assets (`1b4a0f1`, `23:59 +01:00`)**. |
-| **Lightweight & UI Debloat (`v3.0`)** | Grouped together with Python + C++ support in v3 | Happened **the next morning (`2026-12-07 11:49 +01:00`, commit `551efa8`)** after the codebase was already live on Cloudflare. You pasted the full v2 project description and UI screenshot into Gemini (*Optimizing VisualMania UI/RAM*), then applied the LeetCode-style anti-AI-slop redesign and HiDPI `<canvas>` / hot-path RAM overhaul across 37 files (`551efa8`), followed by `v3.0.1` (`2186fe2`) and `v3.0.2` (`dd46913`). |
-| **3.1 Bug-Fix Patch (`v3.1`)** | 3.1 patch fixed bugs | **Accurate!** At `2026-12-07 13:47 +01:00`, auditing 20 real Olympiad C++ files (`Alicante 3.0`) revealed only `2/20` worked (`0/20` visualized). Commit `7fba104` fixed parser/lexer/tracer bugs and added `StateConsoleVisualizer`, reaching **`20/20`** execution and visualization. |
-
----
-
 ## Detailed Version-by-Version Changelog
 
 ### v0.1 — Origin Spark & Niche Validation (Gemini Web Chats)
