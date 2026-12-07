@@ -1,12 +1,10 @@
 import { parseVizDirectives } from '../engines/directives';
-import {
-  PYODIDE_CDN_INDEX_URL,
-  PYTHON_TRACER_SOURCE,
-} from '../engines/python';
+import { PYTHON_TRACER_SOURCE } from '../engines/python';
 import type { TracePayload } from '../types/trace';
 import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
 
 export interface PythonWorkerRequest {
+  indexURL: string;
   requestId: number;
   sourceCode: string;
   stdin: string;
@@ -71,7 +69,7 @@ function hardenWorkerScope(): void {
 let pyodidePromise: Promise<PyodideInstance> | null = null;
 let scopeHardened = false;
 
-async function ensurePyodide(): Promise<PyodideInstance> {
+async function ensurePyodide(indexURL: string): Promise<PyodideInstance> {
   if (pyodidePromise) return pyodidePromise;
 
   trustedPostMessage({
@@ -80,12 +78,12 @@ async function ensurePyodide(): Promise<PyodideInstance> {
   } satisfies PythonWorkerResponse);
 
   pyodidePromise = (async () => {
-    const moduleUrl = `${PYODIDE_CDN_INDEX_URL}pyodide.mjs`;
+    const moduleUrl = `${indexURL}pyodide.mjs`;
     const pyodideMod = (await import(/* @vite-ignore */ moduleUrl)) as {
       loadPyodide: (opts: { indexURL: string }) => Promise<PyodideInstance>;
     };
     const instance = await pyodideMod.loadPyodide({
-      indexURL: PYODIDE_CDN_INDEX_URL,
+      indexURL,
     });
     await instance.runPythonAsync(PYTHON_TRACER_SOURCE);
     if (!scopeHardened) {
@@ -111,7 +109,7 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
   const { requestId, sourceCode, stdin, maxSteps, memoryMiB } = event.data;
 
   try {
-    const pyodide = await ensurePyodide();
+    const pyodide = await ensurePyodide(event.data.indexURL);
     const directives = parseVizDirectives(sourceCode);
 
     pyodide.globals.set('_vm_arg_source', sourceCode);

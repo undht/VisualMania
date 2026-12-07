@@ -202,8 +202,8 @@
     "runtimeError": "Runtime Error (Line {line}): {message}",
     "aborted": "Execution cancelled.",
     "truncated": "Step limit ({max}) reached; trace truncated to protect RAM.",
-    "pyodideLoading": "Loading Python 3 (Pyodide) engine from CDN...",
-    "pyodideError": "Failed to load Pyodide from CDN: {message}"
+    "pyodideLoading": "Loading Python 3 (Pyodide) engine...",
+    "pyodideError": "Failed to load Pyodide: {message}"
   },
   "presets": {
     "fib_memo_title": "[Recursion Tree] Fibonacci + Memoization",

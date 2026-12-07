@@ -1,7 +1,7 @@
-// VisualMania Service Worker — caches app shell (stale-while-revalidate) and immutable Pyodide wheels (cache-first).
-const APP_CACHE = 'vm-app-v2';
+// VisualMania Service Worker — caches app shell (stale-while-revalidate) and Pyodide runtime files (cache-first).
+const APP_CACHE = 'vm-app-v3';
 const PYODIDE_CACHE = 'vm-pyodide-v0.27.5';
-const PYODIDE_PREFIX = 'https://cdn.jsdelivr.net/pyodide/v0.27.5/full/';
+const PYODIDE_PREFIX = new URL('./pyodide/', self.registration.scope).href;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -34,7 +34,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = req.url;
 
-  // Immutable Pyodide CDN artifacts: cache-first for fast repeat / offline Python tracing
+  // Immutable local Pyodide assets: cache-first for fast repeat / offline Python tracing
   if (url.startsWith(PYODIDE_PREFIX)) {
     event.respondWith(
       caches.open(PYODIDE_CACHE).then(async (cache) => {

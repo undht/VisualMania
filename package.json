@@ -5,10 +5,12 @@
   "description": "Step-by-step C++ & Python competitive programming visualizer running 100% in the browser.",
   "type": "module",
   "scripts": {
+    "predev": "node prepare-python.mjs",
     "dev": "vite",
     "test": "tsx --test tests/*.test.ts",
     "test:native": "tsx tests/native.ts",
     "test:python": "node -e \"const {spawnSync}=require('node:child_process');const py=[process.env.PYTHON,'python3','python'].filter(Boolean).find(c=>spawnSync(c,['--version'],{stdio:'ignore'}).status===0);if(!py){console.error('Python 3 executable not found');process.exit(1);}const r=spawnSync(py,['-B','-m','unittest','discover','-s','tests'],{stdio:'inherit'});process.exit(r.status??1);\"",
+    "prebuild": "node prepare-python.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
@@ -24,6 +26,7 @@
     "@codemirror/view": "^6.35.0",
     "@lezer/highlight": "^1.2.1",
     "lz-string": "^1.5.0",
+    "pyodide": "0.27.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^5.0.0"

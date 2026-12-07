@@ -202,8 +202,8 @@
     "runtimeError": "Error de ejecución (Línea {line}): {message}",
     "aborted": "Ejecución cancelada.",
     "truncated": "Límite de {max} pasos alcanzado (traza recortada para proteger RAM).",
-    "pyodideLoading": "Cargando motor Python 3 (Pyodide) desde CDN...",
-    "pyodideError": "No se pudo cargar Pyodide desde CDN: {message}"
+    "pyodideLoading": "Cargando motor Python 3 (Pyodide)...",
+    "pyodideError": "No se pudo cargar Pyodide: {message}"
   },
   "presets": {
     "fib_memo_title": "[Árbol Recursión] Fibonacci + Memoización",

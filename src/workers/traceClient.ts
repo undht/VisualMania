@@ -223,6 +223,7 @@ export function createTraceRunner() {
             }
           };
           warmPyWorker.postMessage({
+            indexURL: new URL('pyodide/', document.baseURI).href,
             requestId,
             sourceCode,
             stdin,
