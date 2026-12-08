@@ -309,3 +309,45 @@ test('formatTraceValueShort and ZRAM roundtrip preserve NdArrayValue and DataFra
   assert.equal(dsTrace.valuePool[st.activeVarVids.df].kind, 'dataframe');
   zram.dispose();
 });
+
+import {
+  buildInteractivePresentationHtml,
+  collectStepExportData,
+  computeRecursionFocusCamera,
+} from '../src/utils/exportPresentation';
+import { CPP_PRESETS } from '../src/presets/cppPresets';
+
+test('exportPresentation computes dynamic recursion camera, progressive active-fn code, and interactive HTML deck', () => {
+  const fib = CPP_PRESETS.find((p) => p.id === 'fib_memo')!;
+  const trace = executeCppTrace(fib.code, fib.stdin);
+  assert.equal(trace.status, 'ok');
+
+  const midStep = Math.floor(trace.steps.length / 2);
+  const camMid = computeRecursionFocusCamera(trace, midStep, 'fib');
+  assert.ok(camMid.zoom >= 1 && camMid.zoom <= 2.35);
+  assert.ok(camMid.cx > 0 && camMid.cx < 1);
+  assert.ok(camMid.cy > 0 && camMid.cy < 1);
+
+  const camEnd = computeRecursionFocusCamera(trace, trace.steps.length - 1, 'fib');
+  assert.equal(camEnd.zoom, 1);
+
+  const snap = collectStepExportData(trace, midStep, 'es');
+  assert.ok(snap.codeLines.length > 0);
+  assert.ok(snap.codeLines.some((l) => l.isCurrent));
+
+  const html = buildInteractivePresentationHtml({
+    slides: [{ ...snap, svgMarkup: '<svg viewBox="0 0 100 100"></svg>', svgWidth: 100, svgHeight: 100 }],
+    title: 'fib_memo',
+    locale: 'es',
+    theme: 'dark',
+    style: 'manim',
+    orientation: 'vertical',
+    speed: 0.25,
+    dynamicZoom: true,
+    typewriter: true,
+  });
+  assert.ok(html.includes('class="slide vertical"'));
+  assert.ok(html.includes('data-style="manim"'));
+  assert.ok(html.includes('VisualMania'));
+  assert.ok(html.includes('0.25x'));
+});

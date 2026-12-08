@@ -14,6 +14,7 @@ import {
   SunIcon,
   XIcon,
 } from './Icons';
+import { ExportStudioModal } from './ExportStudioModal';
 import { LimitSettings } from './LimitSettings';
 
 export const TopBar = React.memo(function TopBar() {
@@ -31,37 +32,13 @@ export const TopBar = React.memo(function TopBar() {
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const stopTrace = useWorkbenchStore((s) => s.stopTrace);
-  const setStepIndex = useWorkbenchStore((s) => s.setStepIndex);
   const showToast = useWorkbenchStore((s) => s.showToast);
 
   const [copied, setCopied] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportingMedia, setExportingMedia] = useState(false);
   const [manualShareUrl, setManualShareUrl] = useState<string | null>(null);
 
-  const exportWrapRef = useRef<HTMLDivElement | null>(null);
   const shareDialogRef = useRef<HTMLDialogElement | null>(null);
-
-  useEffect(() => {
-    if (!exportOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (exportWrapRef.current && !exportWrapRef.current.contains(e.target as Node)) {
-        setExportOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setExportOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [exportOpen]);
 
   useEffect(() => {
     if (manualShareUrl && shareDialogRef.current && !shareDialogRef.current.open) {
@@ -89,52 +66,6 @@ export const TopBar = React.memo(function TopBar() {
     } catch (err) {
       const isLarge = err instanceof Error && /large/i.test(err.message);
       showToast(t(locale, isLarge ? 'limits.shareTooLarge' : 'limits.invalid'), 'warn');
-    }
-  };
-
-  const handleExportSvg = async () => {
-    setExportOpen(false);
-    const stageEl = document.querySelector<HTMLElement>('[data-viz-stage="primary"]');
-    const { exportActiveVisualizerSvg } = await import('../utils/exportVisualizer');
-    const ok = exportActiveVisualizerSvg(stageEl);
-    if (!ok) showToast(t(locale, 'limits.exportError'), 'warn');
-  };
-
-  const runMediaExport = async (kind: 'gif' | 'webm') => {
-    setExportOpen(false);
-    const st = useWorkbenchStore.getState();
-    const stageEl = document.querySelector<HTMLElement>('[data-viz-stage="primary"]');
-    if (!stageEl || !st.trace) {
-      showToast(t(locale, 'limits.exportError'), 'warn');
-      return;
-    }
-    setExportingMedia(true);
-    try {
-      const mod = await import('../utils/exportVisualizer');
-      const fn =
-        kind === 'webm' ? mod.exportActiveVisualizerWebm : mod.exportActiveVisualizerGif;
-      const ok = await fn({
-        stageEl,
-        totalSteps: st.trace.steps.length,
-        currentStepIndex: st.stepIndex,
-        setStepIndex: (index) => {
-          if (useWorkbenchStore.getState().trace !== st.trace) {
-            throw new Error('Trace changed during export');
-          }
-          setStepIndex(index);
-        },
-      });
-      if (!ok) showToast(t(locale, 'limits.exportError'), 'warn');
-    } catch {
-      showToast(t(locale, 'limits.exportError'), 'error');
-    } finally {
-      if (useWorkbenchStore.getState().trace === st.trace) {
-        useWorkbenchStore.setState({
-          isPlaying: st.isPlaying,
-          pendingPredictionStep: st.pendingPredictionStep,
-        });
-      }
-      setExportingMedia(false);
     }
   };
 
@@ -260,44 +191,14 @@ export const TopBar = React.memo(function TopBar() {
             <span>{copied ? t(locale, 'topbar.copied') : t(locale, 'topbar.share')}</span>
           </button>
 
-          <div ref={exportWrapRef} className="relative">
-            <button
-              type="button"
-              disabled={exportingMedia}
-              onClick={() => setExportOpen((o) => !o)}
-              className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 inline-flex items-center gap-1.5 transition-colors duration-100"
-            >
-              <DownloadIcon className="w-3.5 h-3.5" />
-              <span>
-                {exportingMedia ? t(locale, 'topbar.exporting') : t(locale, 'topbar.export')}
-              </span>
-            </button>
-            {exportOpen && (
-              <div className="absolute right-0 top-8 z-40 w-36 bg-elevated border border-active rounded-md py-1 flex flex-col text-xs">
-                <button
-                  type="button"
-                  onClick={() => void handleExportSvg()}
-                  className="px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-                >
-                  {t(locale, 'topbar.exportSvg')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void runMediaExport('gif')}
-                  className="px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-                >
-                  {t(locale, 'topbar.exportGif')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void runMediaExport('webm')}
-                  className="px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-                >
-                  {t(locale, 'topbar.exportWebm')}
-                </button>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1.5 transition-colors duration-100"
+          >
+            <DownloadIcon className="w-3.5 h-3.5" />
+            <span>{t(locale, 'topbar.export')}</span>
+          </button>
 
           <button
             type="button"
@@ -383,6 +284,7 @@ export const TopBar = React.memo(function TopBar() {
           </div>
         </div>
       </dialog>
+      <ExportStudioModal open={exportOpen} onClose={() => setExportOpen(false)} />
     </>
   );
 });

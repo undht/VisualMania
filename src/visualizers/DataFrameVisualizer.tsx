@@ -299,8 +299,10 @@ const NdArrayCanvasView = React.memo(function NdArrayCanvasView({
 
   useEffect(() => {
     if (canvasRef.current) {
-      registerCanvasSvgExporter(canvasRef.current, () =>
-        buildNdArraySvg(lastFrameRef.current, themeRef.current === 'dark')
+      registerCanvasSvgExporter(
+        canvasRef.current,
+        () => buildNdArraySvg(lastFrameRef.current, themeRef.current === 'dark'),
+        () => drawRef.current()
       );
     }
     let rafId: number | null = null;

@@ -1006,7 +1006,11 @@ export default React.memo(function ArrayPointersVisualizer({
 
   useEffect(() => {
     if (canvasRef.current) {
-      registerCanvasSvgExporter(canvasRef.current, () => buildArraySvg(lastFrameRef.current));
+      registerCanvasSvgExporter(
+        canvasRef.current,
+        () => buildArraySvg(lastFrameRef.current),
+        () => drawRef.current()
+      );
     }
 
     let rafId: number | null = null;

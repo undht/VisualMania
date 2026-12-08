@@ -993,7 +993,7 @@ export function executeFastPythonTrace(
       const narr: NarrationEvent =
         retVal.kind === 'none'
           ? { key: 'narr.returnVoid', params: { fn: frame.functionName } }
-          : { key: 'narr.returnVal', params: { fn: frame.functionName, val: retShort } };
+          : { key: 'narr.returnVal', params: { fn: `${frame.functionName}()`, val: retShort } };
       emitStep(retLine, 'return', narr, 'return');
       returnVidByFrame.delete(frame.frameId);
     },

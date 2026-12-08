@@ -2896,6 +2896,12 @@ export function executeCppTrace(
 
         const fnDecl = funcMap[name];
         if (fnDecl) {
+          if (suppressSnapshots === 0 && callStack.length > 0) {
+            const prevStep = steps[steps.length - 1];
+            if (!prevStep || prevStep.line !== expr.line || prevStep.eventType === 'return') {
+              snapshotStep(expr.line, 'line', { key: 'narr.exprPlain' });
+            }
+          }
           return { kind: 'vid', vid: callUserFunction(fnDecl, evalVids, expr.line) };
         }
 
@@ -3390,12 +3396,18 @@ export function executeCppTrace(
         return { type: 'continue' };
 
       case 'ReturnStmt': {
+        const activeFrame = callStack[callStack.length - 1];
+        if (suppressSnapshots === 0) {
+          const prevStep = steps[steps.length - 1];
+          if (!prevStep || prevStep.line !== stmt.line) {
+            snapshotStep(stmt.line, 'line', { key: 'narr.exprPlain' });
+          }
+        }
         const muts: MutationRecord[] = [];
         const isVoid = !stmt.value;
         const retVid = stmt.value
           ? expectVid(evalExpr(stmt.value, muts), stmt.line)
           : pool.allocPrimitive('void', 'void');
-        const activeFrame = callStack[callStack.length - 1];
         activeFrame.returnValueVid = retVid;
 
         if (suppressSnapshots === 0) {
@@ -3416,6 +3428,12 @@ export function executeCppTrace(
           }
         }
 
+        const activeArgsSummary = Object.entries(activeFrame.args)
+          .map(([k, v]) => `${k}=${formatTraceValueShort(pool.toPool(), v)}`)
+          .join(', ');
+        const fnWithArgs = activeArgsSummary
+          ? `${activeFrame.functionName}(${activeArgsSummary})`
+          : `${activeFrame.functionName}()`;
         snapshotStep(
           stmt.line,
           'return',
@@ -3424,7 +3442,7 @@ export function executeCppTrace(
             : {
                 key: 'narr.returnVal',
                 params: {
-                  fn: activeFrame.functionName,
+                  fn: fnWithArgs,
                   val: formatTraceValueShort(pool.toPool(), retVid),
                 },
               },

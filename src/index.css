@@ -151,14 +151,16 @@ button {
   background-color: transparent;
 }
 
-.cm-workbench-host .cm-exec-current {
-  background-color: rgba(59, 130, 246, 0.14) !important;
-  box-shadow: inset 2px 0 0 0 #3B82F6;
+.cm-workbench-host .cm-exec-current,
+.cm-exec-current {
+  background-color: rgba(59, 130, 246, 0.16) !important;
+  box-shadow: inset 3px 0 0 0 #3B82F6;
 }
 
-.cm-workbench-host .cm-exec-next {
-  background-color: rgba(234, 179, 8, 0.08) !important;
-  box-shadow: inset 2px 0 0 0 #EAB308;
+.cm-workbench-host .cm-exec-next,
+.cm-exec-next {
+  background-color: rgba(234, 179, 8, 0.12) !important;
+  box-shadow: inset 3px 0 0 0 #EAB308;
 }
 
 .cm-workbench-host .cm-tooltip {

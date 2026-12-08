@@ -1384,7 +1384,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 if arg is None:
                     narr = {"key": "narr.returnVoid", "params": {"fn": fn_name}}
                 else:
-                    narr = {"key": "narr.returnVal", "params": {"fn": fn_name, "val": ret_short}}
+                    narr = {"key": "narr.returnVal", "params": {"fn": f"{fn_name}()", "val": ret_short}}
 
                 emit_step(ret_line, "return", narr, milestone="return")
                 if active_frames and active_frames[-1]["frameId"] == meta["frameId"]:

@@ -397,14 +397,17 @@ export default React.memo(function RecursionTreeVisualizer({
 
   useEffect(() => {
     if (canvasRef.current) {
-      registerCanvasSvgExporter(canvasRef.current, () =>
-        lastFrameRef.current
-          ? buildTreeSvg(
-              lastFrameRef.current,
-              t(localeRef.current, 'viz.baseCase'),
-              t(localeRef.current, 'viz.memoPrefix')
-            )
-          : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>'
+      registerCanvasSvgExporter(
+        canvasRef.current,
+        () =>
+          lastFrameRef.current
+            ? buildTreeSvg(
+                lastFrameRef.current,
+                t(localeRef.current, 'viz.baseCase'),
+                t(localeRef.current, 'viz.memoPrefix')
+              )
+            : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>',
+        drawCanvas
       );
     }
 

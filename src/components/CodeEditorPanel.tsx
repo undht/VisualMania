@@ -198,6 +198,35 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
     const activeFnName = topFrame?.functionName ?? null;
     const range = activeFnName ? trace.functionRanges[activeFnName] : undefined;
     if (!range) {
+      if (codeViewMode === 'progressive') {
+        const shownTop = new Set<number>();
+        for (let i = 0; i <= stepIndex; i++) {
+          const ln = getStepLine(trace, i);
+          if (ln >= 1 && ln <= codeLines.length) shownTop.add(ln);
+        }
+        if (currentStep.line >= 1 && currentStep.line <= codeLines.length) shownTop.add(currentStep.line);
+        if (currentStep.nextLine && currentStep.nextLine >= 1 && currentStep.nextLine <= codeLines.length) {
+          shownTop.add(currentStep.nextLine);
+        }
+        const sortedTop = Array.from(shownTop).sort((a, b) => a - b);
+        const topItems: Array<
+          | { type: 'line'; lineNum: number; text: string }
+          | { type: 'gap'; from: number; to: number }
+        > = [];
+        for (let i = 0; i < sortedTop.length; i++) {
+          const ln = sortedTop[i];
+          if (i > 0 && ln - sortedTop[i - 1] > 1) {
+            topItems.push({ type: 'gap', from: sortedTop[i - 1] + 1, to: ln - 1 });
+          }
+          topItems.push({ type: 'line', lineNum: ln, text: codeLines[ln - 1] ?? '' });
+        }
+        const maxTop = sortedTop[sortedTop.length - 1] || 1;
+        return {
+          activeFnName,
+          items: topItems,
+          hiddenAheadCount: Math.max(0, codeLines.length - maxTop),
+        };
+      }
       return {
         activeFnName,
         items: codeLines.map((text, idx) => ({ type: 'line' as const, lineNum: idx + 1, text })),
@@ -317,10 +346,18 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
               type="button"
               onClick={() => toggleBreakpoint(item.lineNum)}
               title={t(locale, 'panel.breakpointTip')}
-              className="w-10 shrink-0 flex items-center justify-end gap-1.5 pr-2.5 select-none text-[11px] text-muted hover:text-accent-danger tabular-nums"
+              className="w-14 shrink-0 flex items-center justify-end gap-1 pr-2.5 select-none text-[11px] text-muted hover:text-accent-danger tabular-nums"
             >
               <span
-                className="w-[7px] h-[7px] rounded-full"
+                className="w-3 text-center text-[10px] font-bold leading-none"
+                style={{
+                  color: isCurrent ? '#3B82F6' : isNext ? '#EAB308' : 'transparent',
+                }}
+              >
+                {isCurrent ? '▶' : isNext ? '→' : '·'}
+              </span>
+              <span
+                className="w-[7px] h-[7px] rounded-full shrink-0"
                 style={{ backgroundColor: hasBp ? '#F67070' : 'transparent' }}
               />
               <span>{item.lineNum}</span>

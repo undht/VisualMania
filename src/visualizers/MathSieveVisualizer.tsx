@@ -512,8 +512,10 @@ export default React.memo(function MathSieveVisualizer({
 
   useEffect(() => {
     if (canvasRef.current) {
-      registerCanvasSvgExporter(canvasRef.current, () =>
-        buildMathSieveSvg(lastFrameRef.current)
+      registerCanvasSvgExporter(
+        canvasRef.current,
+        () => buildMathSieveSvg(lastFrameRef.current),
+        () => drawRef.current()
       );
     }
 

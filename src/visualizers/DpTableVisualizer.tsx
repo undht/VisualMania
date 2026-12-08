@@ -504,10 +504,13 @@ export default React.memo(function DpTableVisualizer({
 
   useEffect(() => {
     if (canvasRef.current) {
-      registerCanvasSvgExporter(canvasRef.current, () =>
-        lastFrameRef.current
-          ? buildDpSvg(lastFrameRef.current)
-          : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>'
+      registerCanvasSvgExporter(
+        canvasRef.current,
+        () =>
+          lastFrameRef.current
+            ? buildDpSvg(lastFrameRef.current)
+            : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>',
+        () => drawRef.current()
       );
     }
 

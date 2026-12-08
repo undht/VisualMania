@@ -483,7 +483,11 @@ export default React.memo(function GridVisualizer({
 
   useEffect(() => {
     if (canvasRef.current) {
-      registerCanvasSvgExporter(canvasRef.current, () => buildGridSvg(frameRef.current));
+      registerCanvasSvgExporter(
+        canvasRef.current,
+        () => buildGridSvg(frameRef.current),
+        () => drawRef.current()
+      );
     }
     let rafId: number | null = null;
     const scheduleDraw = () => {
