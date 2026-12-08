@@ -12,7 +12,7 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
   const pyodideError = useWorkbenchStore((s) => s.pyodideError);
   const setCodeViewMode = useWorkbenchStore((s) => s.setCodeViewMode);
 
-  if (language === 'python' && isRunning && pyodideStatus === 'loading') {
+  if (language === 'python' && isRunning && (pyodideStatus === 'loading' || pyodideStatus === 'loading_ds')) {
     return (
       <div className="h-8 shrink-0 px-3 bg-elevated border-b border-subtle flex items-center gap-2 text-xs">
         <span
@@ -20,7 +20,7 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
           style={{ backgroundColor: '#3B82F6' }}
         />
         <span className="truncate text-primary">
-          {t(locale, 'diagnostics.pyodideLoading')}
+          {t(locale, pyodideStatus === 'loading_ds' ? 'diagnostics.dsLoading' : 'diagnostics.pyodideLoading')}
         </span>
       </div>
     );

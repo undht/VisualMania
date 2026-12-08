@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { CPP_PRESETS } from '../presets/cppPresets';
-import { PYTHON_PRESETS } from '../presets/pythonPresets';
+import { PYTHON_CP_PRESETS, PYTHON_DS_PRESETS } from '../presets/pythonPresets';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import {
   CheckIcon,
@@ -180,11 +180,30 @@ export const TopBar = React.memo(function TopBar() {
               onChange={(e) => selectPreset(e.target.value)}
               className="h-7 px-2 text-xs font-medium bg-stage border border-subtle hover:border-active focus:border-active text-primary rounded-md outline-none max-w-[215px] truncate transition-colors duration-100"
             >
-              {(language === 'python' ? PYTHON_PRESETS : CPP_PRESETS).map((p) => (
-                <option key={p.id} value={p.id}>
-                  {t(locale, p.titleKey)}
-                </option>
-              ))}
+              {language === 'python' ? (
+                <>
+                  <optgroup label={t(locale, 'topbar.presetGroupCp')}>
+                    {PYTHON_CP_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {t(locale, p.titleKey)}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label={t(locale, 'topbar.presetGroupDs')}>
+                    {PYTHON_DS_PRESETS.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {t(locale, p.titleKey)}
+                      </option>
+                    ))}
+                  </optgroup>
+                </>
+              ) : (
+                CPP_PRESETS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {t(locale, p.titleKey)}
+                  </option>
+                ))
+              )}
             </select>
           </div>
         </div>

@@ -722,10 +722,10 @@ export default React.memo(function VersusWorkbench() {
         </div>
       </div>
 
-      {language === 'python' && running && pyStatus === 'loading' && (
+      {language === 'python' && running && (pyStatus === 'loading' || pyStatus === 'loading_ds') && (
         <div className="h-7 shrink-0 px-3 bg-elevated border-b border-subtle flex items-center gap-2 text-xs text-primary">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#3B82F6' }} />
-          <span>{t(locale, 'diagnostics.pyodideLoading')}</span>
+          <span>{t(locale, pyStatus === 'loading_ds' ? 'diagnostics.dsLoading' : 'diagnostics.pyodideLoading')}</span>
         </div>
       )}
       {language === 'python' && pyStatus === 'error' && pyError && (

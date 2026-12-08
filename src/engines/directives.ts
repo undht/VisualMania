@@ -28,6 +28,11 @@ const TYPE_MAP: Record<string, ViewType> = {
   linked_list: 'tree_list',
   tree_list: 'tree_list',
   trie: 'trie',
+  dataframe: 'dataframe',
+  df: 'dataframe',
+  series: 'dataframe',
+  ndarray: 'dataframe',
+  tensor: 'dataframe',
 };
 
 export function parseVizDirectives(sourceCode: string): VizDirective[] {

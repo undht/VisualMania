@@ -20,6 +20,7 @@ const StateConsoleVisualizer = lazy(() => import('./StateConsoleVisualizer'));
 const GridVisualizer = lazy(() => import('./GridVisualizer'));
 const TreeListVisualizer = lazy(() => import('./TreeListVisualizer'));
 const TrieVisualizer = lazy(() => import('./TrieVisualizer'));
+const DataFrameVisualizer = lazy(() => import('./DataFrameVisualizer'));
 
 const HERO_VIEW_TYPES = new Set([
   'recursion_tree',
@@ -33,6 +34,7 @@ const HERO_VIEW_TYPES = new Set([
   'grid_maze',
   'tree_list',
   'trie',
+  'dataframe',
 ]);
 
 function VisualizerFallback({ label }: { label: string }) {
@@ -177,6 +179,16 @@ export function renderViewByDescriptor(
   } else if (view.type === 'trie') {
     node = (
       <TrieVisualizer
+        key={view.id}
+        viewId={view.id}
+        varName={targetVar}
+        options={view.options}
+        isMaximized={isMaximized}
+      />
+    );
+  } else if (view.type === 'dataframe') {
+    node = (
+      <DataFrameVisualizer
         key={view.id}
         viewId={view.id}
         varName={targetVar}

@@ -4,6 +4,7 @@ export interface CpPreset {
   descKey: string;
   stdin: string;
   code: string;
+  category?: 'cp' | 'ds';
 }
 
 export const CPP_PRESETS: CpPreset[] = [

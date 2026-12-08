@@ -81,6 +81,35 @@ export interface BitsetValue {
   readonly bits: string;
 }
 
+export interface NdArrayValue {
+  readonly kind: 'ndarray';
+  readonly typeName: string;
+  readonly dtype: string;
+  readonly shape: readonly number[];
+  readonly sampleRows: number;
+  readonly sampleCols: number;
+  readonly values: readonly (number | string | boolean | null)[];
+  readonly min?: number | null;
+  readonly max?: number | null;
+  readonly mean?: number | null;
+  readonly nanCount?: number;
+  readonly truncated?: boolean;
+}
+
+export interface DataFrameValue {
+  readonly kind: 'dataframe';
+  readonly typeName: 'DataFrame' | 'Series';
+  readonly columns: readonly string[];
+  readonly dtypes: readonly string[];
+  readonly indexLabels: readonly string[];
+  readonly rows: readonly (readonly (number | string | boolean | null)[])[];
+  readonly totalRows: number;
+  readonly totalCols: number;
+  readonly truncatedRows?: boolean;
+  readonly truncatedCols?: boolean;
+  readonly nullCount?: number;
+}
+
 export type TraceValue =
   | PrimitiveValue
   | ArrayValue
@@ -89,7 +118,9 @@ export type TraceValue =
   | StlAssociativeValue
   | PairValue
   | StructValue
-  | BitsetValue;
+  | BitsetValue
+  | NdArrayValue
+  | DataFrameValue;
 
 export interface CompactCallFrame {
   frameId: string;
@@ -186,7 +217,8 @@ export type ViewType =
   | 'math_sieve'
   | 'grid_maze'
   | 'tree_list'
-  | 'trie';
+  | 'trie'
+  | 'dataframe';
 
 export interface InteractiveExchange {
   stepIndex: number;

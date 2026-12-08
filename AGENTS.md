@@ -17,7 +17,9 @@ This file is automatically loaded by **Antigravity** and **Codex** (and other `A
 - **Frontend:** Vite 6, React 18, strict TypeScript, Tailwind CSS 3, Zustand 5, **CodeMirror 6** (`@codemirror/lang-cpp` + lazy `@codemirror/lang-python`; never switch back to Monaco).
 - **Execution Engines (Off Main Thread):**
   - **C++ (`src/engines/cpp/` + `src/workers/cppTrace.worker.ts`):** Custom lexer, parser, AST, and step tracer supporting CP idioms (`<bits/stdc++.h>`, STL containers, `pair`, `stringstream`, `<random>`, scientific literals, digit separators, macros, casts, lambdas, optional strict 32/64-bit integer wrap, 256-bit BigInt guard). Tested against 20 real Olympiad problems (`Alicante 3.0`: `20/20` execute & visualize) plus 16 native `g++` preset comparisons.
-  - **Python 3 (`src/engines/python/tracer.py` + `src/workers/pythonTrace.worker.ts`):** Real CPython via **self-hosted on-demand Pyodide `v0.27.5`** (`package.json` dependency copied into gitignored `public/pyodide/` by `prepare-python.mjs` during `predev`/`prebuild`). Zero RAM/download cost while working in C++.
+  - **Python 3 (2-Tier Hybrid Engine):**
+    - **Tier 1 Default (`src/engines/python/fast/` + `src/engines/python/router.ts` + `src/workers/pyFastTrace.worker.ts`):** Pure-TypeScript Python 3 lexer, parser, explicit-stack VM (`BigInt`, Euclidean `//`/`%`, CP stdlib, `@lru_cache` memo hits) and tracer (`<5ms` boot, `~5-10 MB` RAM, `connect-src 'none'`, `15s` idle TTL) handling ~95% of CP Python programs without booting WASM.
+    - **Tier 2 Sandbox (`public/py-sandbox.html` + `src/workers/pyodideSandboxClient.ts` + `src/engines/python/tracer.py`):** Real CPython + lazy on-demand `numpy` & `pandas` wheels (`prepare-python.mjs`, SHA-256 verified, all assets `< 25 MiB`) hosted inside an opaque-origin `<iframe sandbox="allow-scripts">` (`origin === 'null'`, parent-proxied buffers over `MessageChannel`, zero direct network access, `30s` idle TTL).
   - **Worker Pool (`src/workers/traceClient.ts`):** Reusable warm C++ (`15s` idle TTL) and Pyodide (`30s` idle TTL) workers per workbench with `reclaimIdleMemory()` on background/hidden tabs, request-ID cancellation safety (cancelled runs can never overwrite newer runs), and `15s` execution / `45s` Pyodide load timeouts.
 - **Trace Data Model & Active RAM Compression (`src/types/trace.ts`, `src/types/traceHelpers.ts`, `src/types/traceZram.ts`):**
   - Unified `TracePayload` (`schemaVersion: '2.0.0'`), Copy-on-Write `valuePool` with bounded structural hash-consing (`32,768` cap), `Uint32Array` 32-element chunked CoW arrays, full keyframes every 32 steps + `StepStateDiff` deltas, single-buffer `fullStdout` + `stdoutLen`, and `WeakMap`-keyed per-trace LRU step caches.
@@ -29,7 +31,7 @@ This file is automatically loaded by **Antigravity** and **Codex** (and other `A
 
 ## 3. Visualizers, Presets & Didactic Features
 
-- **14 Lazy-Loaded Visualizers (`src/visualizers/`):**
+- **15 Lazy-Loaded Visualizers (`src/visualizers/`):**
   1. `RecursionTreeVisualizer` (HiDPI `<canvas>`)
   2. `ArrayPointersVisualizer` (1D cells / bars / binary search / 2D fallback, windowed for large arrays with manual range slider)
   3. `StlContainerVisualizer` (`stack`, `queue`, `deque`, `priority_queue` heap tree, `map`, `set`, `bitset`)
@@ -44,11 +46,12 @@ This file is automatically loaded by **Antigravity** and **Codex** (and other `A
   12. `GridVisualizer` (HiDPI `<canvas>` 2D character grids & mazes; tracks scalar `(r, c)` / `(i, j)` AND `pair<int, int>` / 2-tuple coords like `x`, `y`, `cur`, `next`; smart fire/tree/empty vs maze coloring; non-destructive focus/mutation rings)
   13. `TreeListVisualizer` (Binary Trees & Linked Lists)
   14. `TrieVisualizer` (Prefix Trees / *Árbol de Prefijos*)
+  15. `DataFrameVisualizer` (Pandas DataFrames/Series table with step diff & summary + HiDPI `<canvas>` NumPy tensor heatmap with `useZoomPan` and SVG export)
 - **Auto-Detection Rules (`src/engines/cpp/views.ts` & `src/engines/python/tracer.py`):**
   - Explicit `// @viz` / `# @viz` directives (`src/engines/directives.ts`) always take precedence.
   - Rectangular `vector<string>`, `string[N]`, `vector<vector<char>>`, `char[N][M]`, and Python `list[str]` / `list[list[str]]` grids (named like `tablero`, `bosque`, `mapa`, `grid`, `maze`, `board`, or unnamed grids mutated at `[r][c]` or using grid alphabets) auto-detect as `grid_maze`.
   - Keep ordinary word lists (`words`, `palabras`, etc.) as `array_pointers` and numeric 2D `grid` matrices as `dp_table`.
-- **32 Built-In Presets (`src/presets/`):** 16 C++ + 16 Python (mirrored IDs, including `grid_bfs`, `binary_tree`, `trie_words`).
+- **36 Built-In Presets (`src/presets/`):** 16 C++ + 16 Python CP (mirrored IDs) + 4 offline Python Data Science presets (`np_broadcast_matrix`, `np_mask_normalize`, `pd_cleaning_pipeline`, `pd_groupby_merge`) grouped via `<optgroup>` in `TopBar.tsx`.
 - **Offline Didactic & Debugging Tools:**
   - Watch Expressions (`src/analysis/watchEval.ts`), Conditional Breakpoints (`TimelineBar.tsx`), Data Watchpoints, Predict Overlay (`PredictOverlay.tsx`), CP Trap Detector (`cpTraps.ts`), Observed Event Ops Profiler (`opsProfiler.ts` — report observed counts, never fabricate single-run Big-O guesses), Multi-Test-Case Batch Runner with diff view (`StdinPanel.tsx`), side-by-side `VersusWorkbench.tsx` (`Visual | Code` tabs), `#vm=...` URL Sharing (`urlShare.ts` — always opens as a temporary preview without auto-running or overwriting saved drafts), and SVG + off-thread GIF (`gifExport.worker.ts`) + WebM export (`exportVisualizer.ts`).
 
@@ -77,7 +80,7 @@ Follow these user-approved design decisions unless explicitly asked to change th
 
 - **Trace Limits (`src/engines/limits.ts`, `LimitSettings.tsx`):** Per-browser persisted settings (`1–100,000` steps, default `5,000`; `1–256 MiB`, default `64 MiB`; optional `strictIntOverflow`). Completed steps must remain inspectable when a limit is hit.
 - **CSP & Sandbox (`public/_headers`, `pythonTrace.worker.ts`, `tracer.py`):**
-  - Keep document CSP (`/` and `/index.html`) separate from per-worker CSPs (`cppTrace.worker`, `gifExport.worker`, `pythonTrace.worker`, `sw.js`) with `connect-src 'self'` so Pyodide loads locally without loosening document policies.
+  - Keep document CSP (`/` and `/index.html`) separate from per-worker CSPs (`cppTrace.worker`, `gifExport.worker`, `pyFastTrace.worker` with `connect-src 'none'`, `pythonTrace.worker`, `sw.js`) with `connect-src 'self'` so Pyodide loads locally without loosening document policies.
   - Keep worker global locking in `pythonTrace.worker.ts` and the module allowlist + blocked builtins in `tracer.py`.
 - **Service Worker (`public/sw.js`):**
   - Use **network-first** for HTML navigations (so fresh deploys never serve stale HTML referencing deleted Vite chunk hashes), and **cache-first** for immutable `/assets/` and local `./pyodide/` runtime files. Bump `APP_CACHE` if caching behavior changes.
@@ -90,8 +93,8 @@ Follow these user-approved design decisions unless explicitly asked to change th
 npm ci                 # Required once after pulling 2ff45c7+ so node_modules/pyodide exists
 npm run dev            # Runs prepare-python.mjs -> vite dev server
 npm run typecheck      # tsc --noEmit
-npm test               # Node/TS test suite (63 tests)
-npm run test:python    # CPython tracer unit tests (10 tests)
+npm test               # Node/TS test suite (73 tests incl. Python Tier 1 differential & DS ZRAM suites)
+npm run test:python    # CPython tracer unit tests (13 tests incl. NumPy/Pandas serialization & sandbox)
 npm run test:native    # Compares C++ presets against native g++ (16 presets)
 npm run build          # prepare-python.mjs -> tsc --noEmit && vite build -> dist/
 npm run preview        # Local production preview on dist/
@@ -104,7 +107,5 @@ npm run preview        # Local production preview on dist/
 
 ## 7. Active Roadmap Status (Model Handoff)
 
-- **Completed (Phases 0–2):** Phase 0 (`f4a5e21` C++ structs/comparators/comma), Phase 1 (`34c4b9c` Minimalist Studio UI, cursor zoom/pan `useZoomPan`, canvas 1D/2D `ArrayPointersVisualizer`), Phase 2 (`v3.4.0` Browser ZRAM `traceZram.ts`, `Uint32Array` CoW + hash-consed `ValuePoolBuilder`, 15s/30s worker TTLs & `visibilitychange` RAM reclaim).
-- **Next (Phase 3):** Tier 1 pure-TS Python Bytecode VM default (~95% CP Python, <5 ms boot, ~5–10 MB RAM, zero WASM, `connect-src 'none'` worker) with seamless fallback to Tier 2 Pyodide when external libraries are needed.
-- **After (Phase 4):** Tier 2 Sandboxed Pyodide (`opaque-origin iframe`, locked `fetch`, trimmed stdlib, lazy self-hosted `numpy` + `pandas` wheels for Data Science learners, bounded `ndarray`/`DataFrame` snapshots, `DataFrameVisualizer` + DS presets).
+- **Completed (Phases 0–4):** Phase 0 (`f4a5e21` C++ structs/comparators/comma), Phase 1 (`34c4b9c` Minimalist Studio UI, cursor zoom/pan `useZoomPan`, canvas 1D/2D `ArrayPointersVisualizer`), Phase 2 (`v3.4.0` Browser ZRAM `traceZram.ts`, `Uint32Array` CoW + hash-consed `ValuePoolBuilder`, 15s/30s worker TTLs & `visibilitychange` RAM reclaim), Phase 3 (`v3.5.0` Tier 1 pure-TS Python VM default + `pyFastTrace.worker` + transparent Tier 2 Pyodide fallback + 16-preset CPython parity suite), Phase 4 (`v3.6.0` Opaque-origin iframe Pyodide sandbox, SHA-256 lazy NumPy/Pandas wheels `< 25 MiB`, bounded `NdArrayValue`/`DataFrameValue` snapshots, `DataFrameVisualizer`, and 4 DS presets).
 

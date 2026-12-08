@@ -1,6 +1,6 @@
 import type { CpPreset } from './cppPresets';
 
-export const PYTHON_PRESETS: CpPreset[] = [
+export const PYTHON_CP_PRESETS: CpPreset[] = [
   {
     id: 'fib_memo',
     titleKey: 'presets.fib_memo_title',
@@ -429,3 +429,83 @@ for w in words:
 print(f"Nodes={len(trie)}")`,
   },
 ];
+export const PYTHON_DS_PRESETS: CpPreset[] = [
+  {
+    id: 'np_broadcast_matrix',
+    category: 'ds',
+    titleKey: 'presets.np_broadcast_matrix_title',
+    descKey: 'presets.np_broadcast_matrix_desc',
+    stdin: '',
+    code: `import numpy as np
+
+A = np.array([[1, 2, 3], [4, 5, 6]], dtype=float)
+bias = np.array([10.0, 20.0, 30.0])
+shifted = A + bias
+weights = np.array([[1.0, 0.5], [0.0, 1.0], [2.0, -1.0]])
+proj = shifted @ weights
+high = proj[proj > 40]
+print(f"Shape={proj.shape} High={high.tolist()}")`,
+  },
+  {
+    id: 'np_mask_normalize',
+    category: 'ds',
+    titleKey: 'presets.np_mask_normalize_title',
+    descKey: 'presets.np_mask_normalize_desc',
+    stdin: '',
+    code: `import numpy as np
+
+scores = np.array([[72.0, 88.0, 95.0], [60.0, 45.0, 81.0], [90.0, 77.0, 68.0]])
+clipped = np.where(scores < 60.0, 60.0, scores)
+mean = clipped.mean()
+std = clipped.std()
+zscores = np.round((clipped - mean) / std, 2)
+passing = clipped >= 80.0
+print(f"Mean={mean:.1f} Passing={int(passing.sum())}")`,
+  },
+  {
+    id: 'pd_cleaning_pipeline',
+    category: 'ds',
+    titleKey: 'presets.pd_cleaning_pipeline_title',
+    descKey: 'presets.pd_cleaning_pipeline_desc',
+    stdin: '',
+    code: `import io
+import pandas as pd
+
+csv_data = """city,temp,humidity
+Madrid,28.0,35
+Valencia,,68
+Bilbao,19.5,82
+Sevilla,34.0,
+"""
+df = pd.read_csv(io.StringIO(csv_data))
+df["temp"] = df["temp"].fillna(df["temp"].mean())
+df["humidity"] = df["humidity"].fillna(df["humidity"].median())
+df["comfort"] = (df["temp"] - 0.1 * df["humidity"]).round(1)
+df = df.sort_values("comfort", ascending=False).reset_index(drop=True)
+print(df[["city", "comfort"]].to_string(index=False))`,
+  },
+  {
+    id: 'pd_groupby_merge',
+    category: 'ds',
+    titleKey: 'presets.pd_groupby_merge_title',
+    descKey: 'presets.pd_groupby_merge_desc',
+    stdin: '',
+    code: `import pandas as pd
+
+sales = pd.DataFrame({
+    "dept": ["AI", "AI", "Web", "Web", "Data"],
+    "revenue": [120, 180, 90, 110, 150],
+    "units": [4, 6, 3, 5, 5],
+})
+summary = sales.groupby("dept", as_index=False).agg(
+    total_rev=("revenue", "sum"),
+    avg_units=("units", "mean"),
+)
+targets = pd.DataFrame({"dept": ["AI", "Web", "Data"], "goal": [250, 220, 140]})
+report = pd.merge(summary, targets, on="dept")
+report["met_goal"] = report["total_rev"] >= report["goal"]
+print(report[["dept", "total_rev", "met_goal"]].to_string(index=False))`,
+  },
+];
+
+export const PYTHON_PRESETS: CpPreset[] = [...PYTHON_CP_PRESETS, ...PYTHON_DS_PRESETS];

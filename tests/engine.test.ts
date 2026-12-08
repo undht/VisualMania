@@ -8,7 +8,7 @@ import { executeCppTrace as run } from '../src/engines/cpp/tracer';
 import { normalizeLimits } from '../src/engines/limits';
 import { parseVizDirectives } from '../src/engines/directives';
 import { CPP_PRESETS } from '../src/presets/cppPresets';
-import { PYTHON_PRESETS } from '../src/presets/pythonPresets';
+import { PYTHON_CP_PRESETS } from '../src/presets/pythonPresets';
 import { clearStepCache, resolveStepState, getStdoutAtStep, parseTraceNumber } from '../src/types/traceHelpers';
 import { buildOpsProfile } from '../src/analysis/opsProfiler';
 import { detectCpTraps } from '../src/analysis/cpTraps';
@@ -31,7 +31,7 @@ const PYTHON_BIN =
     .find((cmd) => spawnSync(cmd, ['--version'], { stdio: 'ignore' }).status === 0) ?? 'python3';
 
 for (const p of CPP_PRESETS) test('C++ ' + p.id, () => replay(run(p.code, p.stdin)));
-for (const p of PYTHON_PRESETS) test('Python ' + p.id, () => {
+for (const p of PYTHON_CP_PRESETS) test('Python ' + p.id, () => {
   const result = spawnSync(PYTHON_BIN, ['-B', '-X', 'utf8', 'tests/trace_bridge.py'], {
     input: JSON.stringify([p.code, p.stdin, 5000, JSON.stringify(parseVizDirectives(p.code))]),
     encoding: 'utf8', maxBuffer: 16 * 1024 * 1024

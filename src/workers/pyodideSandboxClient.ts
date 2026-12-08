@@ -1,0 +1,336 @@
+import { parseVizDirectives } from '../engines/directives';
+import type { TracePayload } from '../types/trace';
+import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
+
+export type SandboxStatus = 'idle' | 'loading' | 'loading_ds' | 'ready' | 'error';
+
+interface PyodideLockPackage {
+  name: string;
+  file_name: string;
+  sha256: string;
+  depends?: string[];
+}
+
+interface PyodideLockFile {
+  packages: Record<string, PyodideLockPackage>;
+}
+
+const CORE_ASSETS = [
+  'pyodide.asm.js',
+  'pyodide.js',
+  'pyodide.asm.wasm',
+  'pyodide-lock.json',
+  'python_stdlib.zip',
+] as const;
+
+/** Detects whether user code imports NumPy or Pandas so wheels load strictly on demand. */
+export function detectRequiredDsPackages(sourceCode: string): string[] {
+  const needed = new Set<string>();
+  const lines = sourceCode.split('\n');
+  for (const raw of lines) {
+    const line = raw.replace(/#.*$/, '');
+    if (/\b(?:import|from)\s+pandas\b/.test(line)) {
+      needed.add('numpy');
+      needed.add('pandas');
+    } else if (/\b(?:import|from)\s+numpy\b/.test(line)) {
+      needed.add('numpy');
+    }
+  }
+  return Array.from(needed);
+}
+
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return '';
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  const bytes = new Uint8Array(digest);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+export interface SandboxRunParams {
+  requestId: number;
+  sourceCode: string;
+  stdin: string;
+  maxSteps: number;
+  memoryMiB: number;
+  onStatus?: (status: SandboxStatus, message?: string) => void;
+}
+
+/**
+ * Hosts Tier 2 Pyodide inside an opaque-origin `<iframe sandbox="allow-scripts">`
+ * (NO `allow-same-origin`). The parent fetches same-origin assets from `./pyodide/`,
+ * validates wheel SHA-256 digests against `pyodide-lock.json`, and transfers raw
+ * `ArrayBuffer`s to the sandbox via a dedicated `MessageChannel`.
+ */
+export class PyodideSandboxClient {
+  private iframe: HTMLIFrameElement | null = null;
+  private port: MessagePort | null = null;
+  private readyPromise: Promise<void> | null = null;
+  private lockData: PyodideLockFile | null = null;
+  private transferredAssets = new Set<string>();
+  private ackSeq = 0;
+  private pendingAcks = new Map<number, () => void>();
+  private activeRequest: {
+    requestId: number;
+    resolve: (payload: TracePayload) => void;
+    reject: (err: Error) => void;
+    onStatus?: (status: SandboxStatus, message?: string) => void;
+    sourceCode: string;
+    stdin: string;
+  } | null = null;
+  private disposed = false;
+
+  private get pyodideBaseUrl(): string {
+    return new URL('pyodide/', document.baseURI).href;
+  }
+
+  private get sandboxPageUrl(): string {
+    return new URL('py-sandbox.html', document.baseURI).href;
+  }
+
+  private async ensureIframe(): Promise<void> {
+    if (this.readyPromise) return this.readyPromise;
+
+    this.readyPromise = new Promise<void>((resolve, reject) => {
+      const iframe = document.createElement('iframe');
+      iframe.setAttribute('sandbox', 'allow-scripts');
+      iframe.setAttribute('aria-hidden', 'true');
+      iframe.style.display = 'none';
+      iframe.src = this.sandboxPageUrl;
+
+      const channel = new MessageChannel();
+      const port = channel.port1;
+
+      const bootTimer = setTimeout(() => {
+        reject(new Error('Python sandbox iframe timed out during bootstrap'));
+      }, 15_000);
+
+      port.onmessage = (event: MessageEvent) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object') return;
+
+        if (msg.type === 'SANDBOX_READY') {
+          clearTimeout(bootTimer);
+          resolve();
+          return;
+        }
+
+        if (msg.type === 'ASSETS_ACK') {
+          const cb = this.pendingAcks.get(msg.id);
+          if (cb) {
+            this.pendingAcks.delete(msg.id);
+            cb();
+          }
+          return;
+        }
+
+        const active = this.activeRequest;
+        if (!active) return;
+
+        if (msg.type === 'PYODIDE_STATUS') {
+          active.onStatus?.(msg.status as SandboxStatus, msg.message as string | undefined);
+          return;
+        }
+
+        if (msg.requestId !== active.requestId) return;
+
+        if (msg.type === 'TRACE_RESULT' && msg.payloadBuffer instanceof ArrayBuffer) {
+          this.activeRequest = null;
+          try {
+            const payload = JSON.parse(
+              new TextDecoder().decode(msg.payloadBuffer)
+            ) as TracePayload;
+            active.resolve(payload);
+          } catch (err) {
+            active.reject(err instanceof Error ? err : new Error(String(err)));
+          }
+          return;
+        }
+
+        if (msg.type === 'TRACE_ERROR') {
+          this.activeRequest = null;
+          const message = String(msg.message ?? 'Pyodide sandbox error');
+          active.resolve({
+            schemaVersion: '2.0.0',
+            language: 'python',
+            status: 'runtime_error',
+            sourceCode: active.sourceCode,
+            stdin: active.stdin,
+            fullStdout: '',
+            runtimeError: {
+              stepIndex: 0,
+              line: 1,
+              signal: 'PYODIDE_ERR',
+              message,
+            },
+            metadata: {
+              totalSteps: 0,
+              truncated: false,
+              executionTimeMs: 0,
+              interactiveMode: false,
+            },
+            directives: [],
+            detectedViews: [],
+            callGraphNodes: {},
+            functionRanges: {},
+            keyframeInterval: KEYFRAME_INTERVAL,
+            valuePool: [],
+            keyframes: {},
+            steps: [],
+          });
+        }
+      };
+
+      iframe.onload = () => {
+        if (this.disposed || !iframe.contentWindow) return;
+        iframe.contentWindow.postMessage({ type: 'VM_SANDBOX_INIT' }, '*', [channel.port2]);
+      };
+
+      iframe.onerror = () => {
+        clearTimeout(bootTimer);
+        reject(new Error('Failed to load Python sandbox iframe'));
+      };
+
+      this.iframe = iframe;
+      this.port = port;
+      port.start();
+      document.body.appendChild(iframe);
+    });
+
+    return this.readyPromise;
+  }
+
+  private async transferAssets(
+    files: Array<{ name: string; expectedSha256?: string }>
+  ): Promise<void> {
+    const missing = files.filter((f) => !this.transferredAssets.has(f.name));
+    if (missing.length === 0) return;
+
+    const base = this.pyodideBaseUrl;
+    const fetched = await Promise.all(
+      missing.map(async (f) => {
+        const resp = await fetch(`${base}${f.name}`);
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch Pyodide asset '${f.name}' (HTTP ${resp.status})`);
+        }
+        const buffer = await resp.arrayBuffer();
+        if (f.expectedSha256) {
+          const actual = await sha256Hex(buffer);
+          if (actual && actual !== f.expectedSha256) {
+            throw new Error(`SHA-256 verification failed for ${f.name}`);
+          }
+        }
+        if (f.name === 'pyodide-lock.json' && !this.lockData) {
+          this.lockData = JSON.parse(new TextDecoder().decode(buffer)) as PyodideLockFile;
+        }
+        return { name: f.name, buffer };
+      })
+    );
+
+    if (this.disposed || !this.port) return;
+    const id = ++this.ackSeq;
+    const transferList = fetched.map((a) => a.buffer);
+
+    await new Promise<void>((resolve) => {
+      this.pendingAcks.set(id, resolve);
+      this.port!.postMessage({ type: 'LOAD_ASSETS', id, assets: fetched }, transferList);
+    });
+
+    for (const f of missing) this.transferredAssets.add(f.name);
+  }
+
+  private resolveTransitiveWheels(rootPackages: string[]): Array<{ name: string; expectedSha256: string }> {
+    if (!this.lockData) return [];
+    const seen = new Set<string>();
+    const out: Array<{ name: string; expectedSha256: string }> = [];
+    const walk = (pkgName: string) => {
+      if (seen.has(pkgName)) return;
+      const entry = this.lockData?.packages?.[pkgName];
+      if (!entry) return;
+      seen.add(pkgName);
+      out.push({ name: entry.file_name, expectedSha256: entry.sha256 });
+      for (const dep of entry.depends ?? []) walk(dep);
+    };
+    for (const root of rootPackages) walk(root);
+    return out;
+  }
+
+  async run(params: SandboxRunParams): Promise<TracePayload> {
+    if (this.disposed) throw new Error('Sandbox client disposed');
+    await this.ensureIframe();
+
+    const dsPackages = detectRequiredDsPackages(params.sourceCode);
+    const needsCoreTransfer = CORE_ASSETS.some((name) => !this.transferredAssets.has(name));
+    if (needsCoreTransfer) {
+      params.onStatus?.('loading');
+      await this.transferAssets(CORE_ASSETS.map((name) => ({ name })));
+    }
+
+    if (dsPackages.length > 0) {
+      const wheels = this.resolveTransitiveWheels(dsPackages);
+      const needsWheels = wheels.some((w) => !this.transferredAssets.has(w.name));
+      if (needsWheels) {
+        params.onStatus?.('loading_ds');
+        await this.transferAssets(wheels);
+      }
+    }
+
+    if (this.disposed || !this.port) {
+      throw new Error('Sandbox terminated before execution');
+    }
+
+    const directivesJson = JSON.stringify(parseVizDirectives(params.sourceCode));
+    const { PYTHON_TRACER_SOURCE } = await import('../engines/python');
+
+    return new Promise<TracePayload>((resolve, reject) => {
+      this.activeRequest = {
+        requestId: params.requestId,
+        resolve,
+        reject,
+        onStatus: params.onStatus,
+        sourceCode: params.sourceCode,
+        stdin: params.stdin,
+      };
+      this.port!.postMessage({
+        type: 'RUN_TRACE',
+        requestId: params.requestId,
+        sourceCode: params.sourceCode,
+        stdin: params.stdin,
+        maxSteps: params.maxSteps,
+        memoryMiB: params.memoryMiB,
+        directivesJson,
+        tracerSource: PYTHON_TRACER_SOURCE,
+        packagesToLoad: dsPackages,
+      });
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.pendingAcks.clear();
+    if (this.activeRequest) {
+      this.activeRequest = null;
+    }
+    if (this.port) {
+      try {
+        this.port.close();
+      } catch {
+        // ignore
+      }
+      this.port = null;
+    }
+    if (this.iframe) {
+      try {
+        this.iframe.remove();
+      } catch {
+        // ignore
+      }
+      this.iframe = null;
+    }
+    this.transferredAssets.clear();
+    this.readyPromise = null;
+  }
+}

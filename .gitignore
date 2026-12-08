@@ -1,4 +1,5 @@
-node_modules/
-dist/
-/public/pyodide/
-.vercel/
+node_modules
+dist
+public/pyodide
+__pycache__
+*.pyc

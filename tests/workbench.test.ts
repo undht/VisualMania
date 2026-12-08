@@ -232,3 +232,80 @@ test('store jumpToNextBreakpoint, setStepIndex on cold pages, and reclaimBackgro
   store.setState({ trace: null, breakpoints: [], stepIndex: 0 });
 });
 
+
+import { formatTraceValueShort } from '../src/types/traceHelpers';
+import { detectRequiredDsPackages } from '../src/workers/pyodideSandboxClient';
+import type { DataFrameValue, NdArrayValue, TracePayload } from '../src/types/trace';
+
+test('formatTraceValueShort and ZRAM roundtrip preserve NdArrayValue and DataFrameValue', async () => {
+  const nd: NdArrayValue = {
+    kind: 'ndarray',
+    typeName: 'ndarray',
+    dtype: 'float64',
+    shape: [3, 4],
+    sampleRows: 3,
+    sampleCols: 4,
+    values: [1, 2, 3, 4, 5, 6, null, 8, 9, 10, 11, 12],
+    min: 1,
+    max: 12,
+    mean: 6.45,
+    nanCount: 1,
+  };
+  const df: DataFrameValue = {
+    kind: 'dataframe',
+    typeName: 'DataFrame',
+    columns: ['city', 'temp'],
+    dtypes: ['object', 'float64'],
+    indexLabels: ['0', '1'],
+    rows: [['Madrid', 28.0], ['Valencia', null]],
+    totalRows: 120,
+    totalCols: 2,
+    truncatedRows: true,
+    nullCount: 1,
+  };
+  const pool = [nd, df];
+  assert.equal(formatTraceValueShort(pool, 0), 'ndarray(3×4, float64)');
+  assert.equal(formatTraceValueShort(pool, 1), 'DataFrame(120×2)');
+
+  assert.deepEqual(detectRequiredDsPackages('import math\nprint(math.pi)'), []);
+  assert.deepEqual(detectRequiredDsPackages('import numpy as np'), ['numpy']);
+  assert.deepEqual(detectRequiredDsPackages('import pandas as pd').sort(), ['numpy', 'pandas']);
+
+  const steps = Array.from({ length: 300 }, (_, i) => ({
+    stepIndex: i,
+    line: 1,
+    nextLine: i + 1 < 300 ? 1 : null,
+    eventType: 'line' as const,
+    diff: i === 0 ? { globalUpdates: { arr: 0, df: 1 } } : {},
+    mutations: [],
+    io: { stdinCharsConsumed: 0, stdoutLen: 0, stdoutDelta: '' },
+    narration: { key: 'narr.exprPlain' },
+  }));
+  const dsTrace: TracePayload = {
+    schemaVersion: '2.0.0',
+    language: 'python',
+    status: 'ok',
+    sourceCode: 'import pandas as pd',
+    stdin: '',
+    fullStdout: '',
+    metadata: { totalSteps: steps.length, truncated: false, executionTimeMs: 1, interactiveMode: false },
+    directives: [],
+    detectedViews: [{ id: 'v_df', type: 'dataframe', confidence: 1, primaryVars: ['df'], options: {}, title: 'df' }],
+    callGraphNodes: {},
+    functionRanges: {},
+    keyframeInterval: 32,
+    valuePool: pool,
+    keyframes: { 0: { stepIndex: 0, globals: { arr: 0, df: 1 }, callStack: [] } },
+    steps,
+  };
+  const zram = attachTraceZram(dsTrace, { autoCompress: false, keepStepIndex: 0 });
+  assert.ok(zram);
+  await zram.compressAllCold(0, 1);
+  assert.equal(zram.isStepHot(280), false);
+  await zram.ensureStepHot(280);
+  const st = resolveStepState(dsTrace, 280);
+  assert.ok(st);
+  assert.equal(dsTrace.valuePool[st.activeVarVids.arr].kind, 'ndarray');
+  assert.equal(dsTrace.valuePool[st.activeVarVids.df].kind, 'dataframe');
+  zram.dispose();
+});

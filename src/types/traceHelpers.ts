@@ -769,5 +769,9 @@ export function formatTraceValueShort(
     }
     case 'bitset':
       return val.bits;
+    case 'ndarray':
+      return `ndarray(${val.shape.join('×')}, ${val.dtype})`;
+    case 'dataframe':
+      return `${val.typeName}(${val.totalRows}×${val.totalCols})`;
   }
 }

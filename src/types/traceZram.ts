@@ -82,8 +82,21 @@ async function runByteStream(
   return out;
 }
 
+let zramFormat: 'deflate-raw' | 'deflate' | null = null;
+
+function getZramFormat(): 'deflate-raw' | 'deflate' {
+  if (zramFormat) return zramFormat;
+  try {
+    new CompressionStream('deflate-raw');
+    zramFormat = 'deflate-raw';
+  } catch {
+    zramFormat = 'deflate';
+  }
+  return zramFormat;
+}
+
 async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
-  const stream = new CompressionStream('deflate-raw') as unknown as TransformStream<
+  const stream = new CompressionStream(getZramFormat()) as unknown as TransformStream<
     Uint8Array,
     Uint8Array
   >;
@@ -91,7 +104,7 @@ async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
 }
 
 async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
-  const stream = new DecompressionStream('deflate-raw') as unknown as TransformStream<
+  const stream = new DecompressionStream(getZramFormat()) as unknown as TransformStream<
     Uint8Array,
     Uint8Array
   >;

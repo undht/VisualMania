@@ -46,7 +46,9 @@
     "exporting": "Exporting...",
     "exportSvg": "Export SVG",
     "exportGif": "Export GIF",
-    "exportWebm": "Export WebM"
+    "exportWebm": "Export WebM",
+    "presetGroupCp": "Competitive Programming",
+    "presetGroupDs": "Data Science (NumPy / Pandas)"
   },
   "panel": {
     "maximize": "Maximize panel",
@@ -206,7 +208,13 @@
     "gridTitle": "2D Grid / Maze",
     "trieTitle": "Trie Prefix Tree",
     "nodesCount": "{count} nodes",
-    "cellsCount": "{rows}×{cols}"
+    "cellsCount": "{rows}×{cols}",
+    "dataframeTitle": "DataFrame",
+    "seriesTitle": "Series",
+    "ndarrayTitle": "NumPy Tensor",
+    "dfSummary": "Summary",
+    "dfTruncated": "Showing {shownRows} / {totalRows} rows · {shownCols} / {totalCols} cols",
+    "tensorSlice": "Slice {slice}"
   },
   "diagnostics": {
     "compileError": "Compile Error (Line {line}): {message}",
@@ -214,7 +222,8 @@
     "aborted": "Execution cancelled.",
     "truncated": "Step limit ({max}) reached; trace truncated to protect RAM.",
     "pyodideLoading": "Loading Python 3 (Pyodide) engine...",
-    "pyodideError": "Failed to load Pyodide: {message}"
+    "pyodideError": "Failed to load Pyodide: {message}",
+    "dsLoading": "Loading NumPy / Pandas..."
   },
   "presets": {
     "fib_memo_title": "[Recursion Tree] Fibonacci + Memoization",
@@ -248,7 +257,15 @@
     "binary_tree_title": "[Binary Tree] Inorder DFS & Node Links",
     "binary_tree_desc": "Visualizes tree nodes with left/right child indices as a hierarchical binary tree.",
     "trie_words_title": "[Trie] Prefix Tree Insert & Search",
-    "trie_words_desc": "Character-labeled prefix tree showing word insertions and end-of-word markers."
+    "trie_words_desc": "Character-labeled prefix tree showing word insertions and end-of-word markers.",
+    "np_broadcast_matrix_title": "[NumPy] Broadcasting & Matrix Product",
+    "np_broadcast_matrix_desc": "Array creation, broadcasting addition, matrix multiplication (@), and boolean slicing.",
+    "np_mask_normalize_title": "[NumPy] Boolean Masks & Z-Score Normalize",
+    "np_mask_normalize_desc": "Conditional clipping with np.where, mean/std stats, and z-score normalization.",
+    "pd_cleaning_pipeline_title": "[Pandas] CSV Cleaning & Missing Values",
+    "pd_cleaning_pipeline_desc": "In-memory StringIO CSV parsing, fillna imputation, derived columns, and sorting.",
+    "pd_groupby_merge_title": "[Pandas] GroupBy Aggregation & Merge",
+    "pd_groupby_merge_desc": "Department aggregation via groupby().agg() joined against goals with pd.merge()."
   },
   "narr": {
     "fastIo": "Configured fast C++ I/O",

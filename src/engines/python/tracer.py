@@ -9,6 +9,8 @@ import json
 import sys
 import time
 import traceback
+import math
+import zlib
 
 KEYFRAME_INTERVAL = 32
 MAX_CONTAINER_ITEMS = 128
@@ -22,6 +24,7 @@ _ALLOWED_MODULES = frozenset({
     "json", "math", "numbers", "operator", "pprint", "queue", "random", "re",
     "statistics", "string", "struct", "textwrap", "time", "types", "typing",
     "unicodedata", "weakref", "zlib",
+    "numpy", "pandas", "dateutil", "python_dateutil", "pytz", "six", "warnings", "csv",
 })
 
 _BLOCKED_BUILTINS = frozenset({
@@ -208,6 +211,236 @@ class _TrackingStdout:
         return self._full
 
 
+
+MAX_DF_ROWS = 50
+MAX_DF_COLS = 16
+MAX_NDARRAY_DIM = 64
+MAX_NDARRAY_CELLS = 4096
+
+
+def _is_numpy_ndarray(val):
+    t = type(val)
+    return t.__name__ == "ndarray" and (t.__module__ == "numpy" or t.__module__.startswith("numpy."))
+
+
+def _is_pandas_df(val):
+    t = type(val)
+    return t.__name__ == "DataFrame" and t.__module__.startswith("pandas")
+
+
+def _is_pandas_series(val):
+    t = type(val)
+    return t.__name__ == "Series" and t.__module__.startswith("pandas")
+
+
+def _sanitize_ds_scalar(val):
+    if val is None:
+        return None
+    t = type(val)
+    tmod = getattr(t, "__module__", "")
+    tname = t.__name__
+    if tmod.startswith("pandas") and tname in ("NAType", "NaTType"):
+        return None
+    if tmod.startswith("numpy") and hasattr(val, "item") and not _is_numpy_ndarray(val):
+        try:
+            val = val.item()
+        except Exception:
+            return str(val)
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return str(val) if abs(val) > 9007199254740991 else val
+    if isinstance(val, float):
+        if math.isnan(val):
+            return None
+        if math.isinf(val):
+            return "Inf" if val > 0 else "-Inf"
+        return val
+    if isinstance(val, str):
+        return val[:120]
+    if hasattr(val, "isoformat"):
+        try:
+            return str(val.isoformat())
+        except Exception:
+            pass
+    try:
+        if val != val:
+            return None
+    except Exception:
+        pass
+    return str(val)[:120]
+
+
+def _serialize_ndarray_node(val):
+    shape = [int(d) for d in getattr(val, "shape", ())]
+    dtype_str = str(getattr(val, "dtype", "object"))
+    ndim = len(shape)
+
+    # Reduce >=3D tensors to leading 2D slice [0, ..., :, :] for bounded viewport
+    view = val
+    while len(getattr(view, "shape", ())) > 2:
+        if view.shape[0] == 0:
+            view = view.reshape((0, 0))
+            break
+        view = view[0]
+
+    vshape = [int(d) for d in getattr(view, "shape", ())]
+    truncated = ndim > 2
+    if len(vshape) == 0:
+        sample_rows, sample_cols = 1, 1
+        raw_vals = [_sanitize_ds_scalar(view.item() if hasattr(view, "item") else view)]
+    elif len(vshape) == 1:
+        sample_rows = 1
+        sample_cols = min(vshape[0], MAX_NDARRAY_DIM)
+        if vshape[0] > MAX_NDARRAY_DIM:
+            truncated = True
+        sub = view[:sample_cols]
+        raw_vals = [_sanitize_ds_scalar(x) for x in sub.tolist()]
+    else:
+        sample_rows = min(vshape[0], MAX_NDARRAY_DIM)
+        sample_cols = min(vshape[1], MAX_NDARRAY_DIM)
+        if vshape[0] > MAX_NDARRAY_DIM or vshape[1] > MAX_NDARRAY_DIM:
+            truncated = True
+        if sample_rows * sample_cols > MAX_NDARRAY_CELLS:
+            sample_rows = max(1, MAX_NDARRAY_CELLS // max(1, sample_cols))
+            truncated = True
+        sub = view[:sample_rows, :sample_cols]
+        raw_vals = [_sanitize_ds_scalar(x) for row in sub.tolist() for x in row]
+
+    # Fast digest for zero-copy vid reuse across non-mutating steps
+    try:
+        nbytes = int(getattr(val, "nbytes", 0))
+        if nbytes <= 65536 and hasattr(val, "tobytes"):
+            digest = zlib.crc32(val.tobytes())
+        elif hasattr(val, "tobytes"):
+            raw_b = val.tobytes()
+            digest = zlib.crc32(raw_b[:16384] + raw_b[-16384:])
+        else:
+            digest = hash(tuple(raw_vals[:64]))
+    except Exception:
+        digest = hash(tuple(raw_vals[:64]))
+
+    finite_nums = []
+    nan_count = 0
+    for item in raw_vals:
+        if item is None:
+            nan_count += 1
+        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+            finite_nums.append(float(item))
+
+    min_v = min(finite_nums) if finite_nums else None
+    max_v = max(finite_nums) if finite_nums else None
+    mean_v = (sum(finite_nums) / len(finite_nums)) if finite_nums else None
+
+    key = ("ndarray", tuple(shape), dtype_str, digest)
+    node = {
+        "kind": "ndarray",
+        "typeName": "ndarray",
+        "dtype": dtype_str,
+        "shape": shape,
+        "sampleRows": sample_rows,
+        "sampleCols": sample_cols,
+        "values": raw_vals,
+        "min": min_v,
+        "max": max_v,
+        "mean": mean_v,
+        "nanCount": nan_count,
+        "truncated": truncated,
+    }
+    return key, node
+
+
+def _serialize_dataframe_node(val, is_series=False):
+    if is_series:
+        total_rows = int(len(val))
+        total_cols = 1
+        truncated_rows = total_rows > MAX_DF_ROWS
+        truncated_cols = False
+        sub = val.iloc[:MAX_DF_ROWS]
+        col_name = str(val.name) if getattr(val, "name", None) is not None else "value"
+        columns = [col_name]
+        dtypes = [str(getattr(val, "dtype", "object"))]
+        index_labels = [str(idx)[:32] for idx in sub.index.tolist()]
+        raw_col = sub.tolist()
+        rows = [[_sanitize_ds_scalar(x)] for x in raw_col]
+        null_count = sum(1 for r in rows if r[0] is None)
+        tail_sig = _sanitize_ds_scalar(val.iloc[-1]) if total_rows > MAX_DF_ROWS else None
+        key = (
+            "dataframe",
+            "Series",
+            total_rows,
+            col_name,
+            dtypes[0],
+            tuple(index_labels),
+            tuple(r[0] for r in rows),
+            tail_sig,
+        )
+        node = {
+            "kind": "dataframe",
+            "typeName": "Series",
+            "columns": columns,
+            "dtypes": dtypes,
+            "indexLabels": index_labels,
+            "rows": rows,
+            "totalRows": total_rows,
+            "totalCols": total_cols,
+            "truncatedRows": truncated_rows,
+            "truncatedCols": truncated_cols,
+            "nullCount": null_count,
+        }
+        return key, node
+
+    total_rows = int(val.shape[0])
+    total_cols = int(val.shape[1])
+    truncated_rows = total_rows > MAX_DF_ROWS
+    truncated_cols = total_cols > MAX_DF_COLS
+    sub = val.iloc[:MAX_DF_ROWS, :MAX_DF_COLS]
+    columns = [str(c)[:40] for c in sub.columns.tolist()]
+    dtypes = [str(dt) for dt in sub.dtypes.tolist()]
+    index_labels = [str(idx)[:32] for idx in sub.index.tolist()]
+    rows = []
+    null_count = 0
+    for raw_row in sub.itertuples(index=False, name=None):
+        clean_row = []
+        for cell in raw_row:
+            sc = _sanitize_ds_scalar(cell)
+            if sc is None:
+                null_count += 1
+            clean_row.append(sc)
+        rows.append(clean_row)
+    tail_sig = None
+    if truncated_rows and total_cols > 0:
+        try:
+            tail_sig = tuple(_sanitize_ds_scalar(x) for x in val.iloc[-1, : min(4, total_cols)].tolist())
+        except Exception:
+            tail_sig = None
+    key = (
+        "dataframe",
+        "DataFrame",
+        total_rows,
+        total_cols,
+        tuple(columns),
+        tuple(dtypes),
+        tuple(index_labels),
+        tuple(tuple(r) for r in rows),
+        tail_sig,
+    )
+    node = {
+        "kind": "dataframe",
+        "typeName": "DataFrame",
+        "columns": columns,
+        "dtypes": dtypes,
+        "indexLabels": index_labels,
+        "rows": rows,
+        "totalRows": total_rows,
+        "totalCols": total_cols,
+        "truncatedRows": truncated_rows,
+        "truncatedCols": truncated_cols,
+        "nullCount": null_count,
+    }
+    return key, node
+
+
 def _infer_role(name: str) -> str:
     if name in ("i", "j", "k", "idx", "step"):
         return "loop_counter"
@@ -271,7 +504,7 @@ class _PyValuePool:
         if isinstance(val, int):
             return self.alloc_primitive(str(val) if abs(val) > 9007199254740991 else val, "int", role)
         if isinstance(val, float):
-            if val != val:
+            if math.isnan(val):
                 return self.alloc_primitive("nan", "float", role)
             if val == float("inf"):
                 return self.alloc_primitive("inf", "float", role)
@@ -484,6 +717,11 @@ class _PyValuePool:
             parts = [f"{k}:{self.format_short(v, depth + 1)}" for k, v in list(node["fields"].items())[:4]]
             suffix = ", …" if len(node["fields"]) > 4 else ""
             return "{" + ", ".join(parts) + suffix + "}"
+        if kind == "ndarray":
+            dims = "×".join(map(str, node["shape"]))
+            return f"ndarray({dims}, {node['dtype']})"
+        if kind == "dataframe":
+            return f"{node['typeName']}({node['totalRows']}×{node['totalCols']})"
         return str(node)
 
 
@@ -726,7 +964,8 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 "valuePool": [],
                 "keyframes": {},
                 "steps": [],
-            }
+            },
+            allow_nan=False,
         )
 
     function_ranges, heapq_var_names, memo_return_lines = _analyze_ast(tree)
@@ -1246,7 +1485,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 used_targets.add(ov)
 
     has_hero_directive = any(
-        d.get("type") in ("graph", "dp_table", "segment_tree", "ufds", "grid_maze", "tree_list", "trie") for d in directives
+        d.get("type") in ("graph", "dp_table", "segment_tree", "ufds", "grid_maze", "tree_list", "trie", "dataframe") for d in directives
     )
     if not has_hero_directive:
         recursive_fns = set()
@@ -1410,6 +1649,18 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
                 }
             )
             used_targets.add(var_name)
+        elif node["kind"] in ("dataframe", "ndarray"):
+            detected_views.append(
+                {
+                    "id": f"auto_df_{var_name}",
+                    "type": "dataframe",
+                    "confidence": 0.95,
+                    "primaryVars": [var_name],
+                    "options": {},
+                    "title": var_name,
+                }
+            )
+            used_targets.add(var_name)
         elif node["kind"] in ("stl_linear", "stl_heap", "stl_associative"):
             detected_views.append(
                 {
@@ -1455,5 +1706,6 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             "keyframes": keyframes,
             "steps": steps,
             **({"interactiveLog": interactive_log} if interactive_mode else {}),
-        }
+        },
+        allow_nan=False,
     )

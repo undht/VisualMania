@@ -1,3 +1,17 @@
+## [3.6.0] — Phase 4: Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer
+
+### Added
+- **Opaque-Origin Sandboxed Pyodide Host (`public/py-sandbox.html`, `src/workers/pyodideSandboxClient.ts`):** Isolated Tier 2 Pyodide execution inside an `<iframe sandbox="allow-scripts">` (without `allow-same-origin`, `origin === 'null'`) with locked network/storage APIs, dedicated `/py-sandbox.html` CSP in `public/_headers`, `vm-app-v4` cache bump in `public/sw.js`, and SHA-256 verified parent-proxied `ArrayBuffer` transfers over `MessageChannel`.
+- **Lazy Self-Hosted NumPy & Pandas Packaging (`prepare-python.mjs`):** Resolves and verifies transitive wheels for `numpy` and `pandas` from `pyodide-lock.json`, enforces Cloudflare Workers' `25 MiB` single-asset ceiling, and loads wheels strictly on demand when imported.
+- **Bounded Data Science Trace Model & `DataFrameVisualizer`:** Extended `TraceValue` (`NdArrayValue`, `DataFrameValue`) and `src/engines/python/tracer.py` with strict `allow_nan=False` JSON serialization, `50×16` / `64×64` viewport bounds, and digest-based `vid` reuse. Added `src/visualizers/DataFrameVisualizer.tsx` (DataFrame/Series diff table + HiDPI `<canvas>` tensor heatmap with `useZoomPan` & SVG export) and 4 offline DS presets grouped in `TopBar.tsx` with full ES/EN localization.
+
+## [3.5.0] — Phase 3: Tier 1 Pure-TypeScript Python Engine (CP Fast Path)
+
+### Added
+- **Pure-TS Python 3 Engine (`src/engines/python/fast/`):** Added `ast.ts`, `parser.ts`, `runtime.ts`, `stdlib.ts`, `vm.ts` (explicit generator-trampoline call stack, arbitrary-precision `BigInt`, Euclidean `//` & `%`, starred unpacking, extended slicing, comprehensions, `yield`, classes/methods, `try/except/finally`, `with`, and CP stdlib modules `sys`, `math`, `heapq`, `bisect`, `collections`, `itertools`, `functools`, `random`, `string`, `copy`, `io`, `operator`, `typing`), and `tracer.ts` emitting `TracePayload 2.0.0` via `ValuePoolBuilder` with view auto-detection parity.
+- **Engine Router & Networkless Worker:** Added `src/engines/python/router.ts` (`classifyPythonEngine`), `src/workers/pyFastTrace.worker.ts` (`connect-src 'none'` in `public/_headers`), and seamless automatic Tier 1 -> Tier 2 Pyodide fallback inside `src/workers/traceClient.ts` with `15s` idle worker TTL.
+- **Differential Parity Suite:** Added `tests/pythonFast.test.ts` verifying all 16 built-in Python presets route to `fast_ts` and match real CPython `stdout` and `detectedViews`, plus BigInt, `@lru_cache` `memo_hit`, limits, sandbox, and fallback tests.
+
 # VisualMania — Version History & Evolution
 
 ## Executive Overview
