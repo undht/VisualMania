@@ -302,6 +302,14 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### v3.6.1 — Export Studio & Background Tab Rendering
+#### Added
+- **Export Studio Modal & Interactive HTML Deck (`ExportStudioModal.tsx`, `exportPresentation.ts`):** Manim/Studio themes, 16:9 & 9:16 layouts, 0.25x/0.5x/1x speeds, single-pass typewriter reveal, dynamic recursion framing, and standalone HTML.
+- **Pure-TS WebM Muxer (`webmMuxer.ts`):** Client-side Matroska/WebM muxing for WebCodecs `VideoEncoder` streams.
+
+#### Fixed
+- **Background Tab Exports & 9:16 Camera (`exportVisualizer.ts`, `exportPresentation.ts`):** Prevented background tab stalls via `MessageChannel` yields, `navigator.locks`, `willReadFrequently: true`, and VP9/VP8 fallbacks; clamped 9:16 camera bounds (`0.5 / zoom`), disabled ligatures (`!=`), sanitized `\n`, and fixed active/next line highlights (`index.css`, `CodeEditorPanel.tsx`).
+
 ### v3.6.0 — Phase 4: Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer
 
 - **Date/Time:** `2026-12-08 15:55 +01:00` (commit timestamp)
