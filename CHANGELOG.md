@@ -19,6 +19,7 @@ flowchart LR
     v31 --> v32["v3.2 Hardening, 14 Visualizers, Debugging & Inter Polish (81ed16b, 4045eda, 11a9d5b)"]
     v32 --> v321["v3.2.1 Self-Hosted Pyodide & Split Worker CSP (2ff45c7)"]
     v321 --> v322["v3.2.2 Auto 2D String/Char Grids & GridVisualizer Upgrade (75ecb9c)"]
+    v322 --> v323["v3.2.3 C++ Struct Methods, Operator Overloads & Custom Comparators"]
 ```
 
 ---
@@ -37,6 +38,7 @@ flowchart LR
 | **v3.2** | `2026-12-07 16:19 – 18:13` | [PR #1](https://github.com/undht/VisualMania/pull/1) (`DavidFB-13`) + Antigravity `2e355009` (`undht`) | `a921237`, `81ed16b`, `4045eda`, `11a9d5b`, `cabbcd6` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
 | **v3.2.1** | `2026-12-07 19:32 – 21:23` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) (`DavidFB-13`) | `2ff45c7`, `43e994b` | VisualMania serves Pyodide `0.27.5` directly from the same origin (`prepare-python.mjs`), splits document vs. worker CSPs in `public/_headers`, and refreshes the app cache (`vm-app-v3`). |
 | **v3.2.2** | `2026-12-07 19:31` *(rebased `19:38`)* | Antigravity `2e355009` (`undht`) | `75ecb9c` | Auto-detects `vector<string>`, `vector<vector<char>>`, and Python `list[str]`/`list[list[str]]` character matrices as 2D grids; upgrades `GridVisualizer` (`pair<int, int>` coords, semantic fire/tree/empty/maze colors, non-destructive focus rings) and switches `public/sw.js` HTML navigations to network-first. |
+| **v3.2.3** | `2026-12-08 11:18` | Antigravity (`undht`) | — | Adds C++ `struct`/`class` methods, constructors, `this->field`, `operator()`/`operator<` overloads, custom `priority_queue`/`sort` functor comparators, comma expressions (`u--, v--;`), and expanded `GraphVisualizer` struct edge fallbacks. |
 
 ---
 
@@ -240,6 +242,20 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - **Verification Results:**
   - `npm run typecheck`: **Pass**; `npm test`: **`56 / 56`** pass; `npm run test:python`: **`10 / 10`** pass.
   - Live browser verification confirmed 2D character grid rendering for `vector<string> tablero` (*Incendio Forestal* BFS) with zero console/page errors.
+
+---
+
+### v3.2.3 — C++ Struct Methods, Operator Overloading, Custom Comparators & Comma Operator
+
+- **Date/Time:** `2026-12-08 11:18 +01:00`
+- **Source:** Antigravity (`undht`)
+- **Details:**
+  - **Lexer & AST (`lexer.ts`, `ast.ts`):** Added `operator`, `class`, `public`, `private`, `protected`, `static`, `inline`, `explicit`, and `this` keywords, plus `StructMethodDecl` and `methods` on `StructDecl`.
+  - **Parser (`parser.ts`):** Added `parseParamList()`, full `struct`/`class` member parsing (constructors with member initializer lists, `operator()` / `operator<` / comparison & arithmetic operator overloads, member methods, access labels, and early type registration for self-referential method parameters like `const Node &a`), local `struct`/`class` statements, `->` postfix member/method access, and `parseCommaExpression()` in full-expression contexts (`u--, v--;`, `for` clauses, conditionals, returns, and parenthesized expressions).
+  - **Tracer (`tracer.ts`):** Added `callStructMethod` / `callStructCtor` execution with `this->field` / `this->method()` resolution, `extractTemplateArgs()` + `extractHeapComparator()` for `priority_queue<T, Container, Comparator>` custom struct functors, `struct` `operator<` fallback in `compareVids` (used by default `priority_queue`, `sort`, `set`/`map`, `min`/`max`, and `BinaryExpr`), `sort(..., Comparator())` functor support, struct field coercion in `coerceInitList` and `emplace`/`emplace_back`, and `const` range-for writeback skipping.
+  - **Visualizer (`GraphVisualizer.tsx`):** Expanded adjacency-list `struct` edge fallbacks (`v`/`to`/`node`/`dest`/`vertex`/`first` and `w`/`weight`/`cost`/`dist`/`d`/`second`).
+- **Verification Results:**
+  - `npm run typecheck`, `npm test` (**`57 / 57`**, including verbatim weighted Dijkstra with `priority_queue<Node, vector<Node>, Comparator>` and `u--, v--;` cross-checked against native `g++ -std=c++17`), `npm run test:python` (**`10 / 10`**), `npm run test:native` (**`16 / 16`** presets vs. `g++`), and `npm run build` (**Pass**).
 
 ---
 

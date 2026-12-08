@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { executeCppTrace as run } from '../src/engines/cpp/tracer';
 import { normalizeLimits } from '../src/engines/limits';
 import { parseVizDirectives } from '../src/engines/directives';
@@ -168,4 +171,146 @@ int main() {
   // Numeric 2D grid keeps dp_table
   const numGrid = cpp('vector<vector<int>> grid = {{1, 2}, {3, 4}};');
   assert.equal(numGrid.detectedViews.find((v) => v.primaryVars[0] === 'grid')?.type, 'dp_table');
+});
+
+test('C++ struct methods, operator overloads, custom priority_queue comparator, and comma expressions', () => {
+  const dijkstraCode = `#include <bits/stdc++.h>
+
+using namespace std;
+
+typedef long long ll;
+
+struct Node {
+  ll v, w;
+};
+
+struct Comparator {
+  bool operator() (const Node &a, const Node &b) {
+    return a.w > b.w;
+  }
+};
+
+int main() {
+  ios::sync_with_stdio(0);
+  cin.tie(0);
+  int t=1;
+  while (t--) {
+    int n, m; cin >> n >> m;
+
+    vector<vector<Node>> adj(n);
+    vector<ll> dist(n, INT_MAX);
+
+    for (int i = 0; i < m; i++) {
+      int u, v; cin >> u >> v;
+      ll w; cin >> w;
+      u--, v--;
+      adj[u].push_back({v, w});
+      adj[v].push_back({u, w});
+    }
+
+    priority_queue<Node, vector<Node>, Comparator> pq;
+
+    dist[0] = 0LL;
+    pq.push({0,0LL});
+
+    while(!pq.empty()) {
+      Node currNode = pq.top();
+      int u = currNode.v;
+      ll currDist = currNode.w;
+      pq.pop();
+
+      if (currDist > dist[u]) continue;
+
+      for (const Node & vv : adj[u]) {
+        int v = vv.v;
+        ll newDist = vv.w;
+        if (dist[v] > currDist + newDist) {
+          dist[v] = currDist + newDist;
+          pq.push({v, currDist + newDist});
+        }
+      }
+    }
+
+    cout << dist[n-1] << '\\n';
+  }
+
+  return 0;
+}`;
+  const dijkstraInput = '4 5\n1 4 100\n1 2 2\n2 4 10\n2 3 3\n3 4 1\n';
+  const dijkstraTrace = run(dijkstraCode, dijkstraInput);
+  replay(dijkstraTrace);
+  assert.equal(dijkstraTrace.fullStdout, '6\n');
+  assert.equal(dijkstraTrace.detectedViews.find((v) => v.primaryVars[0] === 'adj')?.type, 'graph');
+  assert.equal(dijkstraTrace.detectedViews.find((v) => v.primaryVars[0] === 'pq')?.type, 'stl_container');
+
+  // Differential check against native g++ when available
+  if (spawnSync('g++', ['--version'], { stdio: 'ignore' }).status === 0) {
+    const dir = mkdtempSync(join(tmpdir(), 'visualmania-dijkstra-'));
+    try {
+      const srcPath = join(dir, 'dijkstra.cpp');
+      const exePath = join(dir, process.platform === 'win32' ? 'dijkstra.exe' : 'dijkstra');
+      writeFileSync(srcPath, dijkstraCode);
+      execFileSync('g++', ['-std=c++17', srcPath, '-o', exePath], { timeout: 60000 });
+      const nativeStdout = execFileSync(exePath, { input: dijkstraInput, encoding: 'utf8', timeout: 5000 }).replaceAll('\r\n', '\n');
+      assert.equal(dijkstraTrace.fullStdout, nativeStdout);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // Struct operator< inside priority_queue<Edge> and sort(edges.begin(), edges.end())
+  const opLtCode = `#include <bits/stdc++.h>
+using namespace std;
+struct Edge {
+  int u, w;
+  bool operator<(const Edge &o) const {
+    return w > o.w;
+  }
+};
+int main() {
+  priority_queue<Edge> pq;
+  pq.push({1, 30});
+  pq.push({2, 10});
+  pq.push({3, 20});
+  cout << pq.top().u << ",";
+  pq.pop();
+  cout << pq.top().u << "|";
+  vector<Edge> edges = {{1, 30}, {2, 10}, {3, 20}};
+  sort(edges.begin(), edges.end());
+  for (const auto &e : edges) cout << e.u;
+  return 0;
+}`;
+  const opLtTrace = run(opLtCode);
+  replay(opLtTrace);
+  assert.equal(opLtTrace.fullStdout, '2,3|132');
+
+  // Struct constructors, member methods, this->field, Comparator() functor in sort(), and comma expressions
+  const methodCommaCode = `#include <bits/stdc++.h>
+using namespace std;
+struct Item {
+  int v, w;
+  Item(int v, int w) : v(v), w(w) {}
+  int cost() const { return this->v + this->w; }
+  void bump(int w) { this->w += w; }
+};
+struct Cmp {
+  bool operator()(const Item &a, const Item &b) const {
+    return a.cost() < b.cost();
+  }
+};
+int main() {
+  Item x(2, 5);
+  x.bump(3);
+  vector<Item> items = {x, Item(1, 2)};
+  sort(items.begin(), items.end(), Cmp());
+  int u = 3, v = 5;
+  u--, v--;
+  int s = 0;
+  for (int l = 0, r = 4; l < r; l++, r--) s += l + r;
+  cout << items[0].cost() << "," << items[1].cost() << "," << u << "," << v << "," << s;
+  return 0;
+}`;
+  const methodCommaTrace = run(methodCommaCode);
+  replay(methodCommaTrace);
+  assert.equal(methodCommaTrace.fullStdout, '3,10,2,4,8');
 });

@@ -30,7 +30,9 @@ import type {
   InitListExpr,
   LambdaExpr,
   StmtNode,
+  StructDecl,
   StructFieldDecl,
+  StructMethodDecl,
   TypeSpec,
 } from './ast';
 import { tokenizeCpp } from './lexer';
@@ -84,6 +86,27 @@ function extractInnerElementBase(containerTypeName: string): string | undefined 
     name += containerTypeName[i++];
   }
   return name || undefined;
+}
+
+function extractTemplateArgs(cppType: string): string[] {
+  const lt = cppType.indexOf('<');
+  const gt = cppType.lastIndexOf('>');
+  if (lt === -1 || gt <= lt) return [];
+  const out: string[] = [];
+  let depth = 0;
+  let start = lt + 1;
+  for (let i = lt + 1; i < gt; i++) {
+    const ch = cppType[i];
+    if (ch === '<') depth++;
+    else if (ch === '>') depth--;
+    else if (ch === ',' && depth === 0) {
+      out.push(cppType.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  const tail = cppType.slice(start, gt).trim();
+  if (tail) out.push(tail);
+  return out;
 }
 
 function extractMapValueTypeName(mapTypeName: string): string | undefined {
@@ -168,9 +191,58 @@ export function executeCppTrace(
   }
 
   const structMap = new Map<string, StructFieldDecl[]>();
+  const structDefMap = new Map<string, StructDecl>();
   for (const s of ast.structs) {
     structMap.set(s.name, s.fields);
+    structDefMap.set(s.name, s);
   }
+
+  interface StructSelfContext {
+    structName: string;
+    fields: Record<string, number>;
+    shadowed: Set<string>;
+  }
+
+  const findStructMethod = (
+    structName: string,
+    methodName: string,
+    argCount?: number
+  ): StructMethodDecl | undefined => {
+    const def = structDefMap.get(structName);
+    if (!def) return undefined;
+    if (argCount !== undefined) {
+      const exactMatch = def.methods.find((m) => m.name === methodName && m.params.length === argCount);
+      if (exactMatch) return exactMatch;
+    }
+    return def.methods.find((m) => m.name === methodName);
+  };
+
+  const extractHeapComparator = (cppType: string): string | undefined => {
+    const tArgs = extractTemplateArgs(cppType);
+    const third = tArgs[2];
+    if (!third) return undefined;
+    const def = structDefMap.get(third);
+    if (def && def.methods.some((m) => m.name === 'operator()')) {
+      return third;
+    }
+    return undefined;
+  };
+
+  let callStructMethod!: (
+    structName: string,
+    method: StructMethodDecl,
+    selfRef: LValueRef | null,
+    selfVid: number | null,
+    argVids: number[],
+    callSiteLine: number | null
+  ) => number;
+  let callStructCtor!: (
+    structName: string,
+    ctor: StructMethodDecl,
+    fields: Record<string, number>,
+    argVids: number[],
+    callSiteLine: number | null
+  ) => number;
 
   const funcMap: Record<string, FunctionDecl> = {};
   const functionRanges: Record<string, FunctionRange> = {};
@@ -240,6 +312,7 @@ export function executeCppTrace(
   const streamStates = new Map<string, { text: string; pos: number; eof: boolean; fail: boolean }>();
   const lambdaVars = new Map<string, { lambda: LambdaExpr; capturedFrameIdx: number }>();
   const lambdaCaptures = new Map<string, number>();
+  const structSelfStack: Array<StructSelfContext | null> = [];
 
   const nextMt32 = (key: string): number => {
     let t = ((mtStates.get(key) ?? 5489) + 0x6d2b79f5) | 0;
@@ -325,7 +398,10 @@ export function executeCppTrace(
       return pool.allocStlLinear(base, typeSpec.cppType, []);
     }
     if (base === 'priority_queue') {
-      const isMin = typeSpec.cppType.includes('greater');
+      const thirdArg = typeSpec.args?.[2];
+      const isMin = thirdArg
+        ? thirdArg.base === 'greater'
+        : extractTemplateArgs(typeSpec.cppType)[2]?.startsWith('greater') ?? false;
       return pool.allocStlHeap('priority_queue', typeSpec.cppType, isMin, []);
     }
     if (
@@ -350,13 +426,7 @@ export function executeCppTrace(
       return pool.allocBitset(typeSpec.cppType, width, '0'.repeat(width));
     }
     if (structMap.has(base)) {
-      const fields: Record<string, number> = {};
-      for (const f of structMap.get(base)!) {
-        fields[f.name] = f.defaultExpr
-          ? expectVid(evalExpr(f.defaultExpr), 1)
-          : defaultVidForType(f.typeSpec);
-      }
-      return pool.allocStruct(base, fields);
+      return constructStructVid(base, null, 1);
     }
     return pool.allocPrimitive(0, base, role);
   };
@@ -428,6 +498,33 @@ export function executeCppTrace(
     return vid;
   };
 
+  const constructStructVid = (
+    structName: string,
+    evalArgs: number[] | null,
+    line: number
+  ): number => {
+    const fieldDefs = structMap.get(structName) ?? [];
+    const fields: Record<string, number> = {};
+    for (const f of fieldDefs) {
+      fields[f.name] = f.defaultExpr
+        ? expectVid(evalExpr(f.defaultExpr), line)
+        : defaultVidForType(f.typeSpec);
+    }
+    const argCount = evalArgs ? evalArgs.length : 0;
+    const ctor = findStructMethod(structName, structName, argCount);
+    if (ctor?.isCtor && ctor.params.length === argCount) {
+      return callStructCtor(structName, ctor, fields, evalArgs ?? [], line);
+    }
+    if (evalArgs && evalArgs.length > 0) {
+      fieldDefs.forEach((f, idx) => {
+        if (evalArgs[idx] !== undefined) {
+          fields[f.name] = coerceScalarVid(evalArgs[idx], f.typeSpec.base);
+        }
+      });
+    }
+    return pool.allocStruct(structName, fields);
+  };
+
   const isTruthyVid = (vid: number): boolean => {
     const val = pool.get(vid);
     if (!val) return false;
@@ -441,7 +538,7 @@ export function executeCppTrace(
     return true;
   };
 
-  const compareVids = (aVid: number, bVid: number): number => {
+  const compareVids = (aVid: number, bVid: number, line = 1): number => {
     const a = pool.get(aVid);
     const b = pool.get(bVid);
     if (a.kind === 'primitive' && b.kind === 'primitive') {
@@ -457,23 +554,66 @@ export function executeCppTrace(
       return String(a.value).localeCompare(String(b.value));
     }
     if (a.kind === 'pair' && b.kind === 'pair') {
-      const firstCmp = compareVids(a.firstVid, b.firstVid);
+      const firstCmp = compareVids(a.firstVid, b.firstVid, line);
       if (firstCmp !== 0) return firstCmp;
-      return compareVids(a.secondVid, b.secondVid);
+      return compareVids(a.secondVid, b.secondVid, line);
+    }
+    if (a.kind === 'struct' && b.kind === 'struct' && a.typeName === b.typeName) {
+      const opLt = findStructMethod(a.typeName, 'operator<', 1);
+      if (opLt) {
+        suppressSnapshots++;
+        try {
+          const ltRes = callStructMethod(a.typeName, opLt, null, aVid, [bVid], line);
+          if (isTruthyVid(ltRes)) return -1;
+          const gtRes = callStructMethod(a.typeName, opLt, null, bVid, [aVid], line);
+          if (isTruthyVid(gtRes)) return 1;
+          return 0;
+        } finally {
+          suppressSnapshots--;
+        }
+      }
     }
     return formatTraceValueShort(pool.toPool(), aVid).localeCompare(
       formatTraceValueShort(pool.toPool(), bVid)
     );
   };
 
-  const heapPushVids = (nodeVids: readonly number[], itemVid: number, isMinHeap: boolean): number[] => {
+  const hasLowerHeapPriority = (
+    aVid: number,
+    bVid: number,
+    isMinHeap: boolean,
+    cmpStructName?: string,
+    line = 1
+  ): boolean => {
+    if (cmpStructName) {
+      const opCall = findStructMethod(cmpStructName, 'operator()', 2);
+      if (opCall) {
+        suppressSnapshots++;
+        try {
+          const cmpSelfVid = constructStructVid(cmpStructName, null, line);
+          const resVid = callStructMethod(cmpStructName, opCall, null, cmpSelfVid, [aVid, bVid], line);
+          return isTruthyVid(resVid);
+        } finally {
+          suppressSnapshots--;
+        }
+      }
+    }
+    const cmp = compareVids(aVid, bVid, line);
+    return isMinHeap ? cmp > 0 : cmp < 0;
+  };
+
+  const heapPushVids = (
+    nodeVids: readonly number[],
+    itemVid: number,
+    isMinHeap: boolean,
+    cmpStructName?: string,
+    line = 1
+  ): number[] => {
     const next = [...nodeVids, itemVid];
     let idx = next.length - 1;
     while (idx > 0) {
       const parent = Math.floor((idx - 1) / 2);
-      const cmp = compareVids(next[idx], next[parent]);
-      const shouldSwap = isMinHeap ? cmp < 0 : cmp > 0;
-      if (!shouldSwap) break;
+      if (!hasLowerHeapPriority(next[parent], next[idx], isMinHeap, cmpStructName, line)) break;
       const tmp = next[idx];
       next[idx] = next[parent];
       next[parent] = tmp;
@@ -482,7 +622,12 @@ export function executeCppTrace(
     return next;
   };
 
-  const heapPopVids = (nodeVids: readonly number[], isMinHeap: boolean): number[] => {
+  const heapPopVids = (
+    nodeVids: readonly number[],
+    isMinHeap: boolean,
+    cmpStructName?: string,
+    line = 1
+  ): number[] => {
     if (nodeVids.length === 0) return [];
     const next = [...nodeVids];
     const last = next.pop()!;
@@ -494,13 +639,11 @@ export function executeCppTrace(
       let best = idx;
       const l = 2 * idx + 1;
       const r = 2 * idx + 2;
-      if (l < n) {
-        const cmpL = compareVids(next[l], next[best]);
-        if (isMinHeap ? cmpL < 0 : cmpL > 0) best = l;
+      if (l < n && hasLowerHeapPriority(next[best], next[l], isMinHeap, cmpStructName, line)) {
+        best = l;
       }
-      if (r < n) {
-        const cmpR = compareVids(next[r], next[best]);
-        if (isMinHeap ? cmpR < 0 : cmpR > 0) best = r;
+      if (r < n && hasLowerHeapPriority(next[best], next[r], isMinHeap, cmpStructName, line)) {
+        best = r;
       }
       if (best === idx) break;
       const tmp = next[idx];
@@ -721,6 +864,25 @@ export function executeCppTrace(
       );
     }
 
+    if (expectedBase && structMap.has(expectedBase)) {
+      const fieldDefs = structMap.get(expectedBase)!;
+      const fields: Record<string, number> = {};
+      fieldDefs.forEach((f, idx) => {
+        const astItem = initList.items[idx];
+        if (!astItem) {
+          fields[f.name] = f.defaultExpr
+            ? expectVid(evalExpr(f.defaultExpr, pendingMutations), initList.line)
+            : defaultVidForType(f.typeSpec);
+        } else if (astItem.kind === 'InitList') {
+          fields[f.name] = coerceInitList(astItem, f.typeSpec.base, f.typeSpec, pendingMutations);
+        } else {
+          const rawVid = expectVid(evalExpr(astItem, pendingMutations), initList.line);
+          fields[f.name] = coerceScalarVid(rawVid, f.typeSpec.base);
+        }
+      });
+      return pool.allocStruct(expectedBase, fields);
+    }
+
     const itemVids = initList.items.map((it) => {
       const raw =
         it.kind === 'InitList'
@@ -745,16 +907,6 @@ export function executeCppTrace(
           itemVids[1] ?? pool.allocPrimitive(0, 'int')
         );
       }
-    }
-
-    if (expectedBase && structMap.has(expectedBase)) {
-      const fieldDefs = structMap.get(expectedBase)!;
-      const fields: Record<string, number> = {};
-      fieldDefs.forEach((f, idx) => {
-        fields[f.name] =
-          itemVids[idx] !== undefined ? itemVids[idx] : defaultVidForType(f.typeSpec);
-      });
-      return pool.allocStruct(expectedBase, fields);
     }
 
     if (expectedBase === 'vector' || !expectedBase) {
@@ -905,6 +1057,25 @@ export function executeCppTrace(
     }
 
     if (expr.kind === 'MemberExpr') {
+      if (expr.object.kind === 'Ident' && expr.object.name === 'this') {
+        const ctx = structSelfStack[structSelfStack.length - 1];
+        if (!ctx || !Object.prototype.hasOwnProperty.call(ctx.fields, expr.member)) {
+          throw { line: expr.line, message: `Unknown member 'this->${expr.member}'` };
+        }
+        const field = expr.member;
+        return {
+          varName: `this->${field}`,
+          indices: [],
+          get: () => ctx.fields[field],
+          set: (newVid: number) => {
+            ctx.fields[field] = newVid;
+            const activeFrame = callStack[callStack.length - 1];
+            if (activeFrame && !ctx.shadowed.has(field)) {
+              activeFrame.locals[field] = newVid;
+            }
+          },
+        };
+      }
       const parentRef = resolveLValue(expr.object);
       const parentVid = parentRef.get();
       const parentVal = pool.get(parentVid);
@@ -1054,7 +1225,10 @@ export function executeCppTrace(
           isConst: false,
           cppType: 'int',
         };
-        const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : defaultVidForType(elemType);
+        const fillVid =
+          evalArgs[1] !== undefined
+            ? coerceScalarVid(evalArgs[1], elemType.base)
+            : defaultVidForType(elemType);
         budget.check(count * 16);
         const elemVids = Array.from({ length: count }, () => fillVid);
         vid = pool.allocArray(typeSpec.cppType, elemVids, count, is2DArrayType(typeSpec));
@@ -1108,6 +1282,16 @@ export function executeCppTrace(
           evalArgs[0] ?? defaultVidForType(typeSpec.args?.[0]),
           evalArgs[1] ?? defaultVidForType(typeSpec.args?.[1])
         );
+      } else if (structMap.has(typeSpec.base)) {
+        if (
+          evalArgs.length === 1 &&
+          pool.get(evalArgs[0]).kind === 'struct' &&
+          (pool.get(evalArgs[0]) as { typeName: string }).typeName === typeSpec.base
+        ) {
+          vid = evalArgs[0];
+        } else {
+          vid = constructStructVid(typeSpec.base, evalArgs, line);
+        }
       } else if (evalArgs.length === 1) {
         const v = pool.get(evalArgs[0]);
         if (v.kind === 'primitive') {
@@ -1201,7 +1385,12 @@ export function executeCppTrace(
           const cntVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
           const count = cntVal?.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(cntVal))) : 0;
           const elemType = expr.typeSpec.args?.[0];
-          const fillVid = evalArgs[1] !== undefined ? evalArgs[1] : defaultVidForType(elemType);
+          const fillVid =
+            evalArgs[1] !== undefined
+              ? elemType
+                ? coerceScalarVid(evalArgs[1], elemType.base)
+                : evalArgs[1]
+              : defaultVidForType(elemType);
           budget.check(count * 16);
           const elemVids = Array.from({ length: count }, () => fillVid);
           return {
@@ -1244,6 +1433,16 @@ export function executeCppTrace(
               : '0';
           return { kind: 'vid', vid: pool.allocBitset(expr.typeSpec.cppType, width, bits) };
         }
+        if (structMap.has(expr.typeSpec.base)) {
+          if (
+            evalArgs.length === 1 &&
+            pool.get(evalArgs[0]).kind === 'struct' &&
+            (pool.get(evalArgs[0]) as { typeName: string }).typeName === expr.typeSpec.base
+          ) {
+            return { kind: 'vid', vid: evalArgs[0] };
+          }
+          return { kind: 'vid', vid: constructStructVid(expr.typeSpec.base, evalArgs, expr.line) };
+        }
         if (evalArgs.length === 1) {
           const v = pool.get(evalArgs[0]);
           if (v.kind === 'primitive') {
@@ -1282,6 +1481,13 @@ export function executeCppTrace(
       }
 
       case 'MemberExpr': {
+        if (expr.object.kind === 'Ident' && expr.object.name === 'this') {
+          const ctx = structSelfStack[structSelfStack.length - 1];
+          if (ctx && Object.prototype.hasOwnProperty.call(ctx.fields, expr.member)) {
+            return { kind: 'vid', vid: ctx.fields[expr.member] };
+          }
+          throw { line: expr.line, message: `Unknown member 'this->${expr.member}'` };
+        }
         const r = evalExpr(expr.object, pendingMutations);
         const objVid = expectVid(r, expr.line);
         const obj = pool.get(objVid);
@@ -1367,6 +1573,10 @@ export function executeCppTrace(
       }
 
       case 'BinaryExpr': {
+        if (expr.op === ',') {
+          evalExpr(expr.left, pendingMutations);
+          return evalExpr(expr.right, pendingMutations);
+        }
         if (expr.op === '&&') {
           const lVid = expectVid(evalExpr(expr.left, pendingMutations), expr.line);
           if (!isTruthyVid(lVid)) return { kind: 'vid', vid: pool.allocPrimitive(false, 'bool') };
@@ -1510,6 +1720,26 @@ export function executeCppTrace(
           if (expr.op === '<=') return { kind: 'vid', vid: pool.allocPrimitive(cmp <= 0, 'bool') };
           if (expr.op === '>') return { kind: 'vid', vid: pool.allocPrimitive(cmp > 0, 'bool') };
           if (expr.op === '>=') return { kind: 'vid', vid: pool.allocPrimitive(cmp >= 0, 'bool') };
+        }
+
+        if (
+          l.kind === 'struct' &&
+          r.kind === 'struct' &&
+          l.typeName === r.typeName &&
+          ['<', '>', '<=', '>=', '==', '!=', '+', '-', '*'].includes(expr.op)
+        ) {
+          const opMethod = findStructMethod(l.typeName, `operator${expr.op}`, 1);
+          if (opMethod) {
+            suppressSnapshots++;
+            try {
+              return {
+                kind: 'vid',
+                vid: callStructMethod(l.typeName, opMethod, null, lVid, [rVid], expr.line),
+              };
+            } finally {
+              suppressSnapshots--;
+            }
+          }
         }
 
         const lv = l.kind === 'primitive' ? l.value : 0;
@@ -1702,8 +1932,47 @@ export function executeCppTrace(
           throw { line: expr.line, message: `Unsupported method '.${m}()' on 'cin'` };
         }
 
-        const ref = resolveLValue(expr.object);
-        const objVid = ref.get();
+        if (expr.object.kind === 'Ident' && expr.object.name === 'this') {
+          const ctx = structSelfStack[structSelfStack.length - 1];
+          if (!ctx) throw { line: expr.line, message: `'this' used outside struct method` };
+          const evalArgs = expr.args.map((a) =>
+            a.kind === 'InitList'
+              ? coerceInitList(a, undefined, undefined, pendingMutations)
+              : expectVid(evalExpr(a, pendingMutations), expr.line)
+          );
+          const method = findStructMethod(ctx.structName, m, evalArgs.length);
+          if (!method) {
+            throw { line: expr.line, message: `Unsupported method 'this->${m}()' on '${ctx.structName}'` };
+          }
+          const thisRef: LValueRef = {
+            varName: 'this',
+            indices: [],
+            get: () => pool.allocStruct(ctx.structName, ctx.fields),
+            set: (nv) => {
+              const st = pool.get(nv);
+              if (st.kind === 'struct') {
+                Object.assign(ctx.fields, st.fields);
+                const activeFrame = callStack[callStack.length - 1];
+                if (activeFrame) {
+                  for (const [k, v] of Object.entries(st.fields)) {
+                    if (!ctx.shadowed.has(k)) activeFrame.locals[k] = v;
+                  }
+                }
+              }
+            },
+          };
+          return {
+            kind: 'vid',
+            vid: callStructMethod(ctx.structName, method, thisRef, thisRef.get(), evalArgs, expr.line),
+          };
+        }
+
+        const isLValueTarget =
+          expr.object.kind === 'Ident' ||
+          expr.object.kind === 'IndexExpr' ||
+          expr.object.kind === 'MemberExpr';
+        const ref: LValueRef | null = isLValueTarget ? resolveLValue(expr.object) : null;
+        const objVid = ref ? ref.get() : expectVid(evalExpr(expr.object, pendingMutations), expr.line);
         const obj = pool.get(objVid);
         const innerElemBase = 'typeName' in obj ? extractInnerElementBase(obj.typeName) : undefined;
         const evalArgs = expr.args.map((a) =>
@@ -1711,6 +1980,18 @@ export function executeCppTrace(
             ? coerceInitList(a, innerElemBase, undefined, pendingMutations)
             : expectVid(evalExpr(a, pendingMutations), expr.line)
         );
+        if (!ref) {
+          if (obj.kind === 'struct') {
+            const method = findStructMethod(obj.typeName, m, evalArgs.length);
+            if (method) {
+              return {
+                kind: 'vid',
+                vid: callStructMethod(obj.typeName, method, null, objVid, evalArgs, expr.line),
+              };
+            }
+          }
+          throw { line: expr.line, message: `Unsupported method '.${m}()' on temporary expression` };
+        }
 
         if (obj.kind === 'primitive' && STREAM_TYPES.has(obj.typeName)) {
           const st = getStreamState(ref.varName);
@@ -1830,7 +2111,13 @@ export function executeCppTrace(
           if (m === 'front') return { kind: 'vid', vid: getArrayElementAt(obj, 0)! };
           if (m === 'push_back' || m === 'emplace_back') {
             let itemVid: number;
-            if (m === 'emplace_back' && evalArgs.length === 2) {
+            if (m === 'emplace_back' && innerElemBase && structMap.has(innerElemBase)) {
+              const firstVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : undefined;
+              itemVid =
+                evalArgs.length === 1 && firstVal?.kind === 'struct' && firstVal.typeName === innerElemBase
+                  ? evalArgs[0]
+                  : constructStructVid(innerElemBase, evalArgs, expr.line);
+            } else if (m === 'emplace_back' && evalArgs.length === 2) {
               itemVid = pool.allocPair('pair<auto, auto>', evalArgs[0], evalArgs[1]);
             } else {
               itemVid = evalArgs[0];
@@ -1961,9 +2248,19 @@ export function executeCppTrace(
             }
             return { kind: 'vid', vid: obj.heapNodeVids[0] };
           }
+          const cmpStructName = extractHeapComparator(obj.typeName);
           if (m === 'push' || m === 'emplace') {
-            const itemVid = evalArgs.length === 2 ? pool.allocPair('pair', evalArgs[0], evalArgs[1]) : evalArgs[0];
-            const nextNodes = heapPushVids(obj.heapNodeVids, itemVid, obj.isMinHeap);
+            let itemVid: number;
+            if (m === 'emplace' && innerElemBase && structMap.has(innerElemBase)) {
+              const firstVal = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : undefined;
+              itemVid =
+                evalArgs.length === 1 && firstVal?.kind === 'struct' && firstVal.typeName === innerElemBase
+                  ? evalArgs[0]
+                  : constructStructVid(innerElemBase, evalArgs, expr.line);
+            } else {
+              itemVid = evalArgs.length === 2 ? pool.allocPair('pair', evalArgs[0], evalArgs[1]) : evalArgs[0];
+            }
+            const nextNodes = heapPushVids(obj.heapNodeVids, itemVid, obj.isMinHeap, cmpStructName, expr.line);
             ref.set(pool.allocStlHeap(obj.container, obj.typeName, obj.isMinHeap, nextNodes));
             pendingMutations.push({
               path: ref.varName,
@@ -1979,7 +2276,7 @@ export function executeCppTrace(
               throw { line: expr.line, message: `Called .pop() on empty priority_queue '${ref.varName}'` };
             }
             const poppedVid = obj.heapNodeVids[0];
-            const nextNodes = heapPopVids(obj.heapNodeVids, obj.isMinHeap);
+            const nextNodes = heapPopVids(obj.heapNodeVids, obj.isMinHeap, cmpStructName, expr.line);
             ref.set(pool.allocStlHeap(obj.container, obj.typeName, obj.isMinHeap, nextNodes));
             pendingMutations.push({
               path: ref.varName,
@@ -2101,6 +2398,16 @@ export function executeCppTrace(
               newSummary: nextBits,
             });
             return { kind: 'vid', vid: pool.allocPrimitive(0, 'void') };
+          }
+        }
+
+        if (obj.kind === 'struct') {
+          const method = findStructMethod(obj.typeName, m, evalArgs.length);
+          if (method) {
+            return {
+              kind: 'vid',
+              vid: callStructMethod(obj.typeName, method, ref, objVid, evalArgs, expr.line),
+            };
           }
         }
 
@@ -2261,6 +2568,28 @@ export function executeCppTrace(
                 return isTruthyVid(resVid) ? -1 : 1;
               } finally {
                 suppressSnapshots--;
+              }
+            }
+            if (cmpArg.kind === 'vid') {
+              const cmpObj = pool.get(cmpArg.vid);
+              if (cmpObj.kind === 'struct') {
+                const opCall = findStructMethod(cmpObj.typeName, 'operator()', 2);
+                if (opCall) {
+                  suppressSnapshots++;
+                  try {
+                    const resVid = callStructMethod(
+                      cmpObj.typeName,
+                      opCall,
+                      null,
+                      cmpArg.vid,
+                      [aVid, bVid],
+                      expr.line
+                    );
+                    return isTruthyVid(resVid) ? -1 : 1;
+                  } finally {
+                    suppressSnapshots--;
+                  }
+                }
               }
             }
             return compareVids(aVid, bVid);
@@ -2427,20 +2756,26 @@ export function executeCppTrace(
         if (name === 'min' && evalVids.length === 2) {
           const a = pool.get(evalVids[0]);
           const b = pool.get(evalVids[1]);
-          if (a.kind === 'primitive' && b.kind === 'primitive') {
+          if (
+            (a.kind === 'primitive' && b.kind === 'primitive') ||
+            (a.kind === 'struct' && b.kind === 'struct' && a.typeName === b.typeName)
+          ) {
             return {
               kind: 'vid',
-              vid: compareVids(evalVids[0], evalVids[1]) <= 0 ? evalVids[0] : evalVids[1],
+              vid: compareVids(evalVids[0], evalVids[1], expr.line) <= 0 ? evalVids[0] : evalVids[1],
             };
           }
         }
         if (name === 'max' && evalVids.length === 2) {
           const a = pool.get(evalVids[0]);
           const b = pool.get(evalVids[1]);
-          if (a.kind === 'primitive' && b.kind === 'primitive') {
+          if (
+            (a.kind === 'primitive' && b.kind === 'primitive') ||
+            (a.kind === 'struct' && b.kind === 'struct' && a.typeName === b.typeName)
+          ) {
             return {
               kind: 'vid',
-              vid: compareVids(evalVids[0], evalVids[1]) >= 0 ? evalVids[0] : evalVids[1],
+              vid: compareVids(evalVids[0], evalVids[1], expr.line) >= 0 ? evalVids[0] : evalVids[1],
             };
           }
         }
@@ -2567,6 +2902,24 @@ export function executeCppTrace(
         const callableVar = lookupVar(name);
         if (callableVar) {
           const v = pool.get(callableVar.scope[name]);
+          if (v.kind === 'struct') {
+            const opCall = findStructMethod(v.typeName, 'operator()', evalVids.length);
+            if (opCall) {
+              const varRef: LValueRef = {
+                varName: name,
+                indices: [],
+                get: () => callableVar.scope[name],
+                set: (nv) => {
+                  callableVar.scope[name] = nv;
+                  trackVarVid(name, nv);
+                },
+              };
+              return {
+                kind: 'vid',
+                vid: callStructMethod(v.typeName, opCall, varRef, callableVar.scope[name], evalVids, expr.line),
+              };
+            }
+          }
           if (v.kind === 'primitive') {
             if (v.typeName === 'random_device') {
               const seeds = [42, 1337, 271828, 314159];
@@ -2926,7 +3279,7 @@ export function executeCppTrace(
 
       case 'RangeForStmt': {
         let iterRef: LValueRef | null = null;
-        if (stmt.typeSpec.isRef && !stmt.bindings) {
+        if (stmt.typeSpec.isRef && !stmt.typeSpec.isConst && !stmt.bindings) {
           try {
             iterRef = resolveLValue(stmt.iterable);
           } catch {
@@ -3240,6 +3593,177 @@ export function executeCppTrace(
 
     callStack.pop();
     return sig && sig.type === 'return' ? sig.vid : pool.allocPrimitive(0, 'void');
+  };
+
+  callStructMethod = (
+    structName,
+    method,
+    selfRef,
+    selfVid,
+    argVids,
+    callSiteLine
+  ) => {
+    const frameId = `f_${++frameCounter}`;
+    const parentFrame = callStack.length > 0 ? callStack[callStack.length - 1] : null;
+    const argsObj: Record<string, number> = {};
+    method.params.forEach((p, idx) => {
+      const vid = argVids[idx] ?? defaultVidForType(p.typeSpec, inferPrimitiveRole(p.name));
+      argsObj[p.name] = vid;
+      if (suppressSnapshots === 0) trackVarVid(p.name, vid);
+    });
+
+    const selfFields: Record<string, number> = {};
+    if (selfVid !== null) {
+      const selfObj = pool.get(selfVid);
+      if (selfObj.kind === 'struct') {
+        Object.assign(selfFields, selfObj.fields);
+      }
+    }
+    const shadowed = new Set<string>(Object.keys(argsObj));
+    const localsObj: Record<string, number> = {};
+    for (const [k, v] of Object.entries(selfFields)) {
+      if (!shadowed.has(k)) localsObj[k] = v;
+    }
+
+    const fnLabel = `${structName}::${method.name}`;
+    const argsSummary = method.params
+      .map((p) => `${p.name}=${formatTraceValueShort(pool.toPool(), argsObj[p.name])}`)
+      .join(', ');
+
+    if (suppressSnapshots === 0) {
+      callGraphNodes[frameId] = {
+        frameId,
+        parentFrameId: parentFrame ? parentFrame.frameId : null,
+        functionName: fnLabel,
+        argsSummary,
+        createdAtStep: steps.length,
+        returnedAtStep: null,
+        returnValueSummary: undefined,
+        outcome: 'normal',
+      };
+    }
+
+    callStack.push({
+      frameId,
+      functionName: fnLabel,
+      callSiteLine,
+      args: argsObj,
+      locals: localsObj,
+    });
+    structSelfStack.push({
+      structName,
+      fields: selfFields,
+      shadowed,
+    });
+
+    let sig: ExecSignal = null;
+    try {
+      if (suppressSnapshots === 0) {
+        snapshotStep(
+          method.line,
+          'call',
+          { key: 'narr.call', params: { fn: fnLabel, args: argsSummary } },
+          [],
+          '',
+          'call'
+        );
+      }
+      sig = execStmt(method.body);
+      if (selfRef && !method.isConst) {
+        const updatedFields: Record<string, number> = { ...selfFields };
+        for (const k of Object.keys(selfFields)) {
+          updatedFields[k] = shadowed.has(k) ? selfFields[k] : localsObj[k];
+        }
+        selfRef.set(pool.allocStruct(structName, updatedFields));
+      }
+      if (suppressSnapshots === 0) {
+        const retVid = sig && sig.type === 'return' ? sig.vid : pool.allocPrimitive(0, 'void');
+        const cg = callGraphNodes[frameId];
+        if (cg && cg.returnedAtStep === null) {
+          cg.returnedAtStep = steps.length;
+          const retObj = pool.get(retVid);
+          cg.returnValueSummary =
+            retObj.kind === 'primitive' && retObj.typeName === 'void'
+              ? 'void'
+              : formatTraceValueShort(pool.toPool(), retVid);
+          const hasChildren = Object.values(callGraphNodes).some((n) => n.parentFrameId === frameId);
+          if (!hasChildren) cg.outcome = 'base_case';
+        }
+        if (!sig || sig.type !== 'return') {
+          snapshotStep(
+            method.endLine || method.line,
+            'return',
+            { key: 'narr.fnFinished', params: { fn: fnLabel, args: argsSummary } },
+            [],
+            '',
+            'return'
+          );
+        }
+      }
+    } finally {
+      structSelfStack.pop();
+      callStack.pop();
+    }
+    return sig && sig.type === 'return' ? sig.vid : pool.allocPrimitive(0, 'void');
+  };
+
+  callStructCtor = (
+    structName,
+    ctor,
+    fields,
+    argVids,
+    callSiteLine
+  ) => {
+    const frameId = `f_${++frameCounter}`;
+    const argsObj: Record<string, number> = {};
+    ctor.params.forEach((p, idx) => {
+      const vid = argVids[idx] ?? defaultVidForType(p.typeSpec, inferPrimitiveRole(p.name));
+      argsObj[p.name] = vid;
+    });
+    const selfFields: Record<string, number> = { ...fields };
+    const shadowed = new Set<string>(Object.keys(argsObj));
+    const localsObj: Record<string, number> = {};
+    const fieldSpecMap = new Map((structMap.get(structName) ?? []).map((f) => [f.name, f.typeSpec]));
+
+    callStack.push({
+      frameId,
+      functionName: `${structName}::${ctor.name}`,
+      callSiteLine,
+      args: argsObj,
+      locals: localsObj,
+    });
+    structSelfStack.push({
+      structName,
+      fields: selfFields,
+      shadowed,
+    });
+    try {
+      for (const initItem of ctor.ctorInits ?? []) {
+        const rawVid = expectVid(evalExpr(initItem.expr), ctor.line);
+        const fSpec = fieldSpecMap.get(initItem.field);
+        const coerced = fSpec ? coerceScalarVid(rawVid, fSpec.base) : rawVid;
+        selfFields[initItem.field] = coerced;
+        if (!shadowed.has(initItem.field)) {
+          localsObj[initItem.field] = coerced;
+        }
+      }
+      for (const [k, v] of Object.entries(selfFields)) {
+        if (!shadowed.has(k) && !Object.prototype.hasOwnProperty.call(localsObj, k)) {
+          localsObj[k] = v;
+        }
+      }
+      if (ctor.body.statements.length > 0) {
+        execStmt(ctor.body);
+      }
+      const finalFields: Record<string, number> = { ...selfFields };
+      for (const k of Object.keys(selfFields)) {
+        finalFields[k] = shadowed.has(k) ? selfFields[k] : localsObj[k];
+      }
+      return pool.allocStruct(structName, finalFields);
+    } finally {
+      structSelfStack.pop();
+      callStack.pop();
+    }
   };
 
   let runtimeError: TracePayload['runtimeError'] = null;

@@ -21,7 +21,9 @@ export interface CppToken {
 export const CPP_KEYWORDS = new Set([
   'int', 'long', 'short', 'double', 'float', 'bool', 'char', 'string', 'void', 'auto',
   'size_t', 'int32_t', 'int64_t', 'uint32_t', 'uint64_t', 'ptrdiff_t',
-  'const', 'unsigned', 'signed', 'typedef', 'struct', 'if', 'else', 'for', 'while', 'do',
+  'const', 'unsigned', 'signed', 'typedef', 'struct', 'class', 'public', 'private', 'protected',
+  'static', 'inline', 'explicit', 'operator', 'this',
+  'if', 'else', 'for', 'while', 'do',
   'return', 'break', 'continue', 'true', 'false', 'using', 'namespace', 'vector', 'stack',
   'queue', 'deque', 'priority_queue', 'set', 'multiset', 'map', 'unordered_map',
   'unordered_set', 'pair', 'bitset', 'greater',

@@ -378,8 +378,24 @@ export default React.memo(function GraphVisualizer({
               }
             }
           } else if (item.kind === 'struct') {
-            const v = getNum(pool, item.fields.v ?? item.fields.to ?? item.fields.node);
-            const w = getNum(pool, item.fields.w ?? item.fields.weight ?? item.fields.cost);
+            const v = getNum(
+              pool,
+              item.fields.v ??
+                item.fields.to ??
+                item.fields.node ??
+                item.fields.dest ??
+                item.fields.vertex ??
+                item.fields.first
+            );
+            const w = getNum(
+              pool,
+              item.fields.w ??
+                item.fields.weight ??
+                item.fields.cost ??
+                item.fields.dist ??
+                item.fields.d ??
+                item.fields.second
+            );
             if (v !== null) {
               nodesSet.add(v);
               parsedEdges.push({ id: `a_${u}_${j}`, u, v, w, edgeIndex: parsedEdges.length });

@@ -10,6 +10,7 @@ import type {
   StmtNode,
   StructDecl,
   StructFieldDecl,
+  StructMethodDecl,
   TypeSpec,
   VarDeclStmt,
 } from './ast';
@@ -20,6 +21,7 @@ export class CppParser {
   private pos = 0;
   private readonly typeAliases = new Map<string, TypeSpec>();
   private readonly structTypes = new Map<string, StructFieldDecl[]>();
+  private readonly localStructs: StructDecl[] = [];
 
   constructor(tokens: CppToken[]) {
     this.tokens = tokens;
@@ -151,6 +153,7 @@ export class CppParser {
     const structs: StructDecl[] = [];
     const globals: VarDeclStmt[] = [];
     const functions: Array<FunctionDecl | FunctionProto> = [];
+    this.localStructs.length = 0;
 
     while (this.peek().type !== 'EOF') {
       if (this.peek().value === 'using') {
@@ -179,7 +182,7 @@ export class CppParser {
         continue;
       }
 
-      if (this.peek().value === 'struct') {
+      if (this.peek().value === 'struct' || this.peek().value === 'class') {
         const sDecl = this.parseStructDecl();
         structs.push(sDecl);
         continue;
@@ -209,21 +212,190 @@ export class CppParser {
       };
     }
 
-    return { structs, globals, functions };
+    return { structs: [...structs, ...this.localStructs], globals, functions };
+  }
+
+  private parseParamList(): ParamDecl[] {
+    this.consume('(');
+    const params: ParamDecl[] = [];
+    let idx = 0;
+    while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+      if (this.peek().value === 'void' && this.peek(1).value === ')') {
+        this.consume('void');
+        break;
+      }
+      const pType = this.parseType();
+      let pName = `_arg${idx}`;
+      if (this.peek().value !== ',' && this.peek().value !== ')' && this.peek().value !== '=') {
+        pName = String(this.consume().value);
+      }
+      if (this.match('=')) {
+        this.parseExpression();
+      }
+      params.push({ typeSpec: pType, name: pName });
+      idx++;
+      if (!this.match(',')) break;
+    }
+    this.consume(')');
+    return params;
   }
 
   private parseStructDecl(): StructDecl {
     const line = this.peek().line;
-    this.consume('struct');
+    this.consume(); // 'struct' or 'class'
     const name = String(this.consume().value);
-    this.consume('{');
+    if (this.match(';')) {
+      if (!this.structTypes.has(name)) {
+        this.structTypes.set(name, []);
+      }
+      return { kind: 'StructDecl', name, fields: [], methods: [], line };
+    }
+
     const fields: StructFieldDecl[] = [];
+    const methods: StructMethodDecl[] = [];
+    // Register early so self-referential method parameters (e.g. const Node &o) recognize the struct type.
+    this.structTypes.set(name, fields);
+
+    this.consume('{');
     while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+      if (this.match(';')) continue;
+
+      if (
+        ['public', 'private', 'protected'].includes(String(this.peek().value)) &&
+        this.peek(1).value === ':'
+      ) {
+        this.pos += 2;
+        continue;
+      }
+
+      while (['static', 'inline', 'explicit'].includes(String(this.peek().value))) {
+        this.pos++;
+      }
+
+      const memberLine = this.peek().line;
+
+      // Constructor: Node(...) [: field(expr), ...] { ... }
+      if (String(this.peek().value) === name && this.peek(1).value === '(') {
+        this.consume(name);
+        const params = this.parseParamList();
+        const ctorInits: Array<{ field: string; expr: ExprNode }> = [];
+        if (this.match(':')) {
+          do {
+            const fName = String(this.consume().value);
+            if (this.match('(')) {
+              const initExpr = this.peek().value === ')' ? null : this.parseExpression();
+              this.consume(')');
+              if (initExpr) ctorInits.push({ field: fName, expr: initExpr });
+            } else if (this.match('{')) {
+              const initExpr = this.peek().value === '}' ? null : this.parseExpression();
+              this.consume('}');
+              if (initExpr) ctorInits.push({ field: fName, expr: initExpr });
+            }
+          } while (this.match(','));
+        }
+        const ctorRet: TypeSpec = {
+          base: name,
+          args: [],
+          isRef: false,
+          isConst: false,
+          cppType: name,
+        };
+        if (this.match('=')) {
+          const spec = String(this.consume().value);
+          this.consume(';');
+          if (spec === 'default') {
+            methods.push({
+              name,
+              returnType: ctorRet,
+              params,
+              body: { kind: 'Block', statements: [], line: memberLine, endLine: memberLine },
+              isCtor: true,
+              ctorInits,
+              line: memberLine,
+              endLine: memberLine,
+            });
+          }
+          continue;
+        }
+        if (this.match(';')) continue;
+        const body = this.parseBlock();
+        methods.push({
+          name,
+          returnType: ctorRet,
+          params,
+          body,
+          isCtor: true,
+          ctorInits,
+          line: memberLine,
+          endLine: body.endLine,
+        });
+        continue;
+      }
+
       const fType = this.parseType();
-      const firstField = String(this.consume().value);
+
+      // Operator overload: bool operator() (...), bool operator<(...) const { ... }
+      if (String(this.peek().value) === 'operator') {
+        this.consume('operator');
+        let opName = 'operator';
+        if (this.match('(')) {
+          this.consume(')');
+          opName = 'operator()';
+        } else if (this.match('[')) {
+          this.consume(']');
+          opName = 'operator[]';
+        } else if (this.peek().type === 'OP') {
+          opName += String(this.consume().value);
+        } else {
+          const bad = this.peek();
+          throw {
+            line: bad.line,
+            column: bad.col,
+            message: `Unsupported operator overload 'operator${String(bad.value)}'`,
+          };
+        }
+        const params = this.parseParamList();
+        const isConst = this.match('const');
+        if (this.match(';')) continue;
+        if (this.match('=')) {
+          this.consume();
+          this.consume(';');
+          continue;
+        }
+        const body = this.parseBlock();
+        methods.push({
+          name: opName,
+          returnType: fType,
+          params,
+          body,
+          isConst,
+          line: memberLine,
+          endLine: body.endLine,
+        });
+        continue;
+      }
+
+      const firstMember = String(this.consume().value);
+      if (this.peek().value === '(') {
+        const params = this.parseParamList();
+        const isConst = this.match('const');
+        if (this.match(';')) continue;
+        const body = this.parseBlock();
+        methods.push({
+          name: firstMember,
+          returnType: fType,
+          params,
+          body,
+          isConst,
+          line: memberLine,
+          endLine: body.endLine,
+        });
+        continue;
+      }
+
       let defExpr: ExprNode | null = null;
       if (this.match('=')) defExpr = this.parseExpression();
-      fields.push({ typeSpec: fType, name: firstField, defaultExpr: defExpr });
+      fields.push({ typeSpec: fType, name: firstMember, defaultExpr: defExpr });
       while (this.match(',')) {
         const nextField = String(this.consume().value);
         let nextDef: ExprNode | null = null;
@@ -234,8 +406,7 @@ export class CppParser {
     }
     this.consume('}');
     this.match(';');
-    this.structTypes.set(name, fields);
-    return { kind: 'StructDecl', name, fields, line };
+    return { kind: 'StructDecl', name, fields, methods, line };
   }
 
   private isFunctionDeclarationAhead(): boolean {
@@ -273,15 +444,7 @@ export class CppParser {
     name: string,
     line: number
   ): FunctionDecl | FunctionProto {
-    this.consume('(');
-    const params: ParamDecl[] = [];
-    while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
-      const pType = this.parseType();
-      const pName = String(this.consume().value);
-      params.push({ typeSpec: pType, name: pName });
-      if (!this.match(',')) break;
-    }
-    this.consume(')');
+    const params = this.parseParamList();
     if (this.match(';')) {
       return { kind: 'FunctionProto', name, returnType, params, line };
     }
@@ -396,6 +559,11 @@ export class CppParser {
       return { kind: 'EmptyStmt', line: tok.line };
     }
 
+    if (tok.value === 'struct' || tok.value === 'class') {
+      this.localStructs.push(this.parseStructDecl());
+      return { kind: 'EmptyStmt', line: tok.line };
+    }
+
     // Fast I/O no-ops: ios_base::sync_with_stdio(0); / ios::sync_with_stdio(false); / cin.tie(0);
     if ((tok.value === 'ios_base' || tok.value === 'ios') && this.peek(1).value === '::') {
       while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
@@ -416,7 +584,7 @@ export class CppParser {
     if (tok.value === 'if') {
       this.consume('if');
       this.consume('(');
-      const cond = this.parseExpression();
+      const cond = this.parseCommaExpression();
       this.consume(')');
       const thenBranch = this.parseStatement();
       let elseBranch: StmtNode | null = null;
@@ -427,7 +595,7 @@ export class CppParser {
     if (tok.value === 'while') {
       this.consume('while');
       this.consume('(');
-      const cond = this.parseExpression();
+      const cond = this.parseCommaExpression();
       this.consume(')');
       const body = this.parseStatement();
       return { kind: 'WhileStmt', cond, body, line: tok.line };
@@ -438,7 +606,7 @@ export class CppParser {
       const body = this.parseStatement();
       this.consume('while');
       this.consume('(');
-      const cond = this.parseExpression();
+      const cond = this.parseCommaExpression();
       this.consume(')');
       this.consume(';');
       return { kind: 'DoWhileStmt', body, cond, line: tok.line };
@@ -487,17 +655,17 @@ export class CppParser {
           const n = String(this.consume().value);
           init = this.parseVarDeclRest(t, n, tok.line, false);
         } else {
-          init = { kind: 'ExprStmt', expr: this.parseExpression(), line: tok.line };
+          init = { kind: 'ExprStmt', expr: this.parseCommaExpression(), line: tok.line };
         }
       }
       this.consume(';');
 
       let cond: ExprNode | null = null;
-      if (this.peek().value !== ';') cond = this.parseExpression();
+      if (this.peek().value !== ';') cond = this.parseCommaExpression();
       this.consume(';');
 
       let update: ExprNode | null = null;
-      if (this.peek().value !== ')') update = this.parseExpression();
+      if (this.peek().value !== ')') update = this.parseCommaExpression();
       this.consume(')');
       const body = this.parseStatement();
       return { kind: 'ForStmt', init, cond, update, body, line: tok.line };
@@ -506,7 +674,7 @@ export class CppParser {
     if (tok.value === 'return') {
       this.consume('return');
       let value: ExprNode | null = null;
-      if (this.peek().value !== ';') value = this.parseExpression();
+      if (this.peek().value !== ';') value = this.parseCommaExpression();
       this.consume(';');
       return { kind: 'ReturnStmt', value, line: tok.line };
     }
@@ -559,7 +727,7 @@ export class CppParser {
 
     if (this.match(';')) return { kind: 'EmptyStmt', line: tok.line };
 
-    const expr = this.parseExpression();
+    const expr = this.parseCommaExpression();
     this.consume(';');
     return { kind: 'ExprStmt', expr, line: tok.line };
   }
@@ -581,6 +749,15 @@ export class CppParser {
       idx++;
     }
     return false;
+  }
+
+  private parseCommaExpression(): ExprNode {
+    let left = this.parseExpression();
+    while (this.peek().type === 'PUNC' && this.match(',')) {
+      const right = this.parseExpression();
+      left = { kind: 'BinaryExpr', op: ',', left, right, line: left.line };
+    }
+    return left;
   }
 
   private parseExpression(): ExprNode {
@@ -606,7 +783,7 @@ export class CppParser {
   private parseTernary(): ExprNode {
     const cond = this.parseLogicalOr();
     if (this.peek().type === 'OP' && this.match('?')) {
-      const thenExpr = this.parseExpression();
+      const thenExpr = this.parseCommaExpression();
       this.consume(':');
       const elseExpr = this.parseTernary();
       return { kind: 'TernaryExpr', cond, thenExpr, elseExpr, line: cond.line };
@@ -775,8 +952,8 @@ export class CppParser {
         const index = this.parseExpression();
         this.consume(']');
         expr = { kind: 'IndexExpr', object: expr, index, line: tok.line };
-      } else if (tok.type === 'PUNC' && tok.value === '.') {
-        this.consume('.');
+      } else if ((tok.type === 'PUNC' && tok.value === '.') || (tok.type === 'OP' && tok.value === '->')) {
+        this.pos++;
         const member = String(this.consume().value);
         if (this.peek().type === 'PUNC' && this.peek().value === '(') {
           this.consume('(');
@@ -896,7 +1073,7 @@ export class CppParser {
     }
     if (tok.value === '(') {
       this.consume('(');
-      const inner = this.parseExpression();
+      const inner = this.parseCommaExpression();
       this.consume(')');
       return inner;
     }

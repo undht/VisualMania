@@ -18,10 +18,23 @@ export interface StructFieldDecl {
   defaultExpr: ExprNode | null;
 }
 
+export interface StructMethodDecl {
+  name: string; // e.g. 'operator()', 'operator<', 'operator>', 'operator==', method name, or ctor name
+  returnType: TypeSpec;
+  params: ParamDecl[];
+  body: BlockStmt;
+  isConst?: boolean;
+  isCtor?: boolean;
+  ctorInits?: Array<{ field: string; expr: ExprNode }>;
+  line: number;
+  endLine: number;
+}
+
 export interface StructDecl {
   kind: 'StructDecl';
   name: string;
   fields: StructFieldDecl[];
+  methods: StructMethodDecl[];
   line: number;
 }
 
