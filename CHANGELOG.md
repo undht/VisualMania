@@ -1,17 +1,3 @@
-## [3.6.0] — Phase 4: Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer
-
-### Added
-- **Opaque-Origin Sandboxed Pyodide Host (`public/py-sandbox.html`, `src/workers/pyodideSandboxClient.ts`):** Isolated Tier 2 Pyodide execution inside an `<iframe sandbox="allow-scripts">` (without `allow-same-origin`, `origin === 'null'`) with locked network/storage APIs, dedicated `/py-sandbox.html` CSP in `public/_headers`, `vm-app-v4` cache bump in `public/sw.js`, and SHA-256 verified parent-proxied `ArrayBuffer` transfers over `MessageChannel`.
-- **Lazy Self-Hosted NumPy & Pandas Packaging (`prepare-python.mjs`):** Resolves and verifies transitive wheels for `numpy` and `pandas` from `pyodide-lock.json`, enforces Cloudflare Workers' `25 MiB` single-asset ceiling, and loads wheels strictly on demand when imported.
-- **Bounded Data Science Trace Model & `DataFrameVisualizer`:** Extended `TraceValue` (`NdArrayValue`, `DataFrameValue`) and `src/engines/python/tracer.py` with strict `allow_nan=False` JSON serialization, `50×16` / `64×64` viewport bounds, and digest-based `vid` reuse. Added `src/visualizers/DataFrameVisualizer.tsx` (DataFrame/Series diff table + HiDPI `<canvas>` tensor heatmap with `useZoomPan` & SVG export) and 4 offline DS presets grouped in `TopBar.tsx` with full ES/EN localization.
-
-## [3.5.0] — Phase 3: Tier 1 Pure-TypeScript Python Engine (CP Fast Path)
-
-### Added
-- **Pure-TS Python 3 Engine (`src/engines/python/fast/`):** Added `ast.ts`, `parser.ts`, `runtime.ts`, `stdlib.ts`, `vm.ts` (explicit generator-trampoline call stack, arbitrary-precision `BigInt`, Euclidean `//` & `%`, starred unpacking, extended slicing, comprehensions, `yield`, classes/methods, `try/except/finally`, `with`, and CP stdlib modules `sys`, `math`, `heapq`, `bisect`, `collections`, `itertools`, `functools`, `random`, `string`, `copy`, `io`, `operator`, `typing`), and `tracer.ts` emitting `TracePayload 2.0.0` via `ValuePoolBuilder` with view auto-detection parity.
-- **Engine Router & Networkless Worker:** Added `src/engines/python/router.ts` (`classifyPythonEngine`), `src/workers/pyFastTrace.worker.ts` (`connect-src 'none'` in `public/_headers`), and seamless automatic Tier 1 -> Tier 2 Pyodide fallback inside `src/workers/traceClient.ts` with `15s` idle worker TTL.
-- **Differential Parity Suite:** Added `tests/pythonFast.test.ts` verifying all 16 built-in Python presets route to `fast_ts` and match real CPython `stdout` and `detectedViews`, plus BigInt, `@lru_cache` `memo_hit`, limits, sandbox, and fallback tests.
-
 # VisualMania — Version History & Evolution
 
 ## Executive Overview
@@ -36,6 +22,8 @@ flowchart LR
     v322 --> v323["v3.2.3 C++ Struct Methods, Operator Overloads & Custom Comparators (f4a5e21)"]
     v323 --> v330["v3.3.0 Minimalist Studio UI, Unified Cursor Zoom/Pan & Canvas 1D/2D Arrays (34c4b9c)"]
     v330 --> v340["v3.4.0 Active RAM Compression (Browser ZRAM, Uint32Array ValuePool & Worker Reclaim)"]
+    v340 --> v350["v3.5.0 Tier 1 Pure-TypeScript Python Engine (CP Fast Path)"]
+    v350 --> v360["v3.6.0 Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer (a82e801)"]
 ```
 
 ---
@@ -57,6 +45,8 @@ flowchart LR
 | **v3.2.3** | `2026-12-08 11:18` | Antigravity (`undht`) | `f4a5e21` | Adds C++ `struct`/`class` methods, constructors, `this->field`, `operator()`/`operator<` overloads, custom `priority_queue`/`sort` functor comparators, comma expressions (`u--, v--;`), and expanded `GraphVisualizer` struct edge fallbacks. |
 | **v3.3.0** | `2026-12-08 12:00` | Antigravity (`undht`) | `34c4b9c` | Phase 1: Minimalist Low-RAM Studio UI (2-pane layout + single-mounted tabbed `WorkbenchDrawer`), NotebookLM-style cursor-centered mouse-wheel zoom & drag-pan across visualizers (`useZoomPan`), HiDPI `<canvas>` 1D/2D `ArrayPointersVisualizer`, trimmed font weights & lazy CodeMirror chunks. |
 | **v3.4.0** | `2026-12-08 12:30` | Antigravity (`undht`) | — | Phase 2: Browser ZRAM (`CompressionStream('deflate-raw')` 256-step cold paging + typed-array O(1) metadata), `Uint32Array` CoW array chunks + bounded structural hash-consing in `ValuePoolBuilder`, tightened worker TTLs (`15s`/`30s`), `visibilitychange` memory reclaim, and ZRAM status inside `LimitSettings`. |
+| **v3.5.0** | `2026-12-08 13:01 – 15:55` (commit timestamps) | GitHub commit history | `0ce9aca` (WIP), `a82e801` | Phase 3: Pure-TypeScript Python VM, networkless worker, automatic Pyodide fallback, and 16-preset CPython differential parity suite. |
+| **v3.6.0** | `2026-12-08 15:55` (commit timestamp) | GitHub commit history | `a82e801` | Phase 4: Opaque-origin Pyodide sandbox, lazy verified NumPy/Pandas wheels, bounded data science trace model, `DataFrameVisualizer`, and 4 offline DS presets. |
 
 ---
 
@@ -300,6 +290,30 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### v3.5.0 — Phase 3: Tier 1 Pure-TypeScript Python Engine (CP Fast Path)
+
+- **Date/Time:** `2026-12-08 13:01 – 15:55 +01:00` (commit timestamps)
+- **Source:** GitHub commit history
+- **Git Commits:** `0ce9aca` (work in progress), `a82e801` (completed in the combined v3.6.0 commit)
+- **Details:**
+  - **Pure-TS Python 3 Engine (`src/engines/python/fast/`):** Added `ast.ts`, `parser.ts`, `runtime.ts`, `stdlib.ts`, `vm.ts` (explicit generator-trampoline call stack, arbitrary-precision `BigInt`, Euclidean `//` & `%`, starred unpacking, extended slicing, comprehensions, `yield`, classes/methods, `try/except/finally`, `with`, and CP stdlib modules `sys`, `math`, `heapq`, `bisect`, `collections`, `itertools`, `functools`, `random`, `string`, `copy`, `io`, `operator`, `typing`), and `tracer.ts` emitting `TracePayload 2.0.0` via `ValuePoolBuilder` with view auto-detection parity.
+  - **Engine Router & Networkless Worker:** Added `src/engines/python/router.ts` (`classifyPythonEngine`), `src/workers/pyFastTrace.worker.ts` (`connect-src 'none'` in `public/_headers`), and seamless automatic Tier 1 -> Tier 2 Pyodide fallback inside `src/workers/traceClient.ts` with `15s` idle worker TTL.
+  - **Differential Parity Suite:** Added `tests/pythonFast.test.ts` verifying all 16 built-in Python presets route to `fast_ts` and match real CPython `stdout` and `detectedViews`, plus BigInt, `@lru_cache` `memo_hit`, limits, sandbox, and fallback tests.
+
+---
+
+### v3.6.0 — Phase 4: Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer
+
+- **Date/Time:** `2026-12-08 15:55 +01:00` (commit timestamp)
+- **Source:** GitHub commit history
+- **Git Commit:** `a82e801` (combined Phase 3 and Phase 4 implementation)
+- **Details:**
+  - **Opaque-Origin Sandboxed Pyodide Host (`public/py-sandbox.html`, `src/workers/pyodideSandboxClient.ts`):** Isolated Tier 2 Pyodide execution inside an `<iframe sandbox="allow-scripts">` (without `allow-same-origin`, `origin === 'null'`) with locked network/storage APIs, dedicated `/py-sandbox.html` CSP in `public/_headers`, `vm-app-v4` cache bump in `public/sw.js`, and SHA-256 verified parent-proxied `ArrayBuffer` transfers over `MessageChannel`.
+  - **Lazy Self-Hosted NumPy & Pandas Packaging (`prepare-python.mjs`):** Resolves and verifies transitive wheels for `numpy` and `pandas` from `pyodide-lock.json`, enforces Cloudflare Workers' `25 MiB` single-asset ceiling, and loads wheels strictly on demand when imported.
+  - **Bounded Data Science Trace Model & `DataFrameVisualizer`:** Extended `TraceValue` (`NdArrayValue`, `DataFrameValue`) and `src/engines/python/tracer.py` with strict `allow_nan=False` JSON serialization, `50×16` / `64×64` viewport bounds, and digest-based `vid` reuse. Added `src/visualizers/DataFrameVisualizer.tsx` (DataFrame/Series diff table + HiDPI `<canvas>` tensor heatmap with `useZoomPan` & SVG export) and 4 offline DS presets grouped in `TopBar.tsx` with full ES/EN localization.
+
+---
+
 ## Sources & Traceability
 
 - **Regular Gemini Web Chats (Exported PDFs provided in this session):**
@@ -336,3 +350,5 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - `2ff45c7` (`2026-12-07 19:32:00 +0100`, `DavidFB-13`) — *Serve Python locally, separate worker CSP and refresh the app cache*
   - `75ecb9c` (`2026-12-07 19:31:16 +0100`, `undht`) — *Auto-detect string/char matrices as 2D grids and upgrade GridVisualizer*
   - `43e994b` (`2026-12-07 21:23:25 +0100`, `DavidFB-13`) — *Document the v3.2.1 Python loading fix*
+  - `0ce9aca` (`2026-12-08 13:01:14 +0100`) — *v3.5.0-wip: add Tier 1 Python engine error types and lexer*
+  - `a82e801` (`2026-12-08 15:55:07 +0100`) — *feat: Phase 3 Tier-1 Python VM & Phase 4 sandboxed NumPy/Pandas visualizer (v3.6.0)*
