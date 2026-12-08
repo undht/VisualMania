@@ -438,6 +438,7 @@ export default React.memo(function RecursionTreeVisualizer({
 
   return (
     <div
+      data-viz-type="recursion_tree"
       className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
         isMaximized ? 'rounded-lg border border-subtle' : ''
       }`}
