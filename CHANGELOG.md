@@ -2,7 +2,7 @@
 
 ## Executive Overview
 
-**VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with hardened off-main-thread Web Workers, on-demand Pyodide (`v0.27.5`) WebAssembly execution, 14 specialized visualizers, deterministic offline learning & debugging tools, PWA offline caching, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
+**VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with hardened off-main-thread Web Workers, self-hosted on-demand Pyodide (`v0.27.5`) WebAssembly execution, 14 specialized visualizers, deterministic offline learning & debugging tools, PWA offline caching, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
 
 ---
 
@@ -17,7 +17,8 @@ flowchart LR
     v30 --> v302["v3.0.1-v3.0.2 Final Polish & Brand Wordmark (2186fe2, dd46913)"]
     v302 --> v31["v3.1 Alicante 3.0 C++ Upgrade + State & Output (7fba104)"]
     v31 --> v32["v3.2 Hardening, 14 Visualizers, Debugging & Inter Polish (81ed16b, 4045eda, 11a9d5b)"]
-    v32 --> v321["v3.2.1 Python loading fix (2ff45c7)"]
+    v32 --> v321["v3.2.1 Self-Hosted Pyodide & Split Worker CSP (2ff45c7)"]
+    v321 --> v322["v3.2.2 Auto 2D String/Char Grids & GridVisualizer Upgrade (75ecb9c)"]
 ```
 
 ---
@@ -33,8 +34,9 @@ flowchart LR
 | **v3.0** | `2026-12-07 11:15 – 11:50` | Gemini Chat (`9da943ab4d12cce1`, Turn 1) + Antigravity `2e355009` | `551efa8` | LeetCode-style 3-tier neutral UI debloat (zero neon/dot-grid/pill clutter) + deep CPU/RAM overhaul (zero-re-render playback, HiDPI `<canvas>` visualizers, 32-element chunked CoW, transferable `ArrayBuffer`s, idle Pyodide reclaim). |
 | **v3.0.1 / v3.0.2** | `2026-12-07 12:00 – 12:21` | Gemini Chat (`9da943ab4d12cce1`, Turn 2) + Antigravity `2e355009` | `2186fe2`, `dd46913` | Final anti-AI-slop polish (`2186fe2`: disabled code ligatures, muted CTA green, fixed `Entrada` truncation, slimmed narration/footer) + restored blue/red `VisualMania` wordmark (`dd46913`) + RAM benchmark vs. `pythontutor.org`. |
 | **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) + [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md) | `7fba104` | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
-| **v3.2** | `2026-12-07 16:19 – 18:03` | [PR #1](https://github.com/undht/VisualMania/pull/1) + Antigravity `2e355009` | `a921237`, `81ed16b`, `4045eda`, `11a9d5b` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
-| **v3.2.1** | `2026-12-07 19:32` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) | `2ff45c7` | VisualMania serves Pyodide directly and applies a separate security policy to the Python worker. |
+| **v3.2** | `2026-12-07 16:19 – 18:13` | [PR #1](https://github.com/undht/VisualMania/pull/1) (`DavidFB-13`) + Antigravity `2e355009` (`undht`) | `a921237`, `81ed16b`, `4045eda`, `11a9d5b`, `cabbcd6` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
+| **v3.2.1** | `2026-12-07 19:32 – 21:23` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) (`DavidFB-13`) | `2ff45c7`, `43e994b` | VisualMania serves Pyodide `0.27.5` directly from the same origin (`prepare-python.mjs`), splits document vs. worker CSPs in `public/_headers`, and refreshes the app cache (`vm-app-v3`). |
+| **v3.2.2** | `2026-12-07 19:31` *(rebased `19:38`)* | Antigravity `2e355009` (`undht`) | `75ecb9c` | Auto-detects `vector<string>`, `vector<vector<char>>`, and Python `list[str]`/`list[list[str]]` character matrices as 2D grids; upgrades `GridVisualizer` (`pair<int, int>` coords, semantic fire/tree/empty/maze colors, non-destructive focus rings) and switches `public/sw.js` HTML navigations to network-first. |
 
 ---
 
@@ -173,52 +175,71 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ### v3.2 — Reliability Audit, Security Hardening, 14 Visualizers, Pro Debugging & Inter Polish
 
-- **Date/Time:** `2026-12-07 16:19 – 18:03 +01:00`
+- **Date/Time:** `2026-12-07 16:19 – 18:13 +01:00`
 - **Sources:**
-  - [PR #1](https://github.com/undht/VisualMania/pull/1) (`codex/visualmania-reliability`)
-  - Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42)
+  - [PR #1](https://github.com/undht/VisualMania/pull/1) (`codex/visualmania-reliability`, `DavidFB-13`)
+  - Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`undht`)
 - **Git Commits:**
-  - `a92123747eea6b93cfadd115eb41753d513ff33d` (`16:19:36 +01:00`) — *"Add per-browser trace budgets and fix execution, sharing and visualization errors"* (`43 files changed, 1,164 insertions(+), 888 deletions(-)`)
-  - `320b437d7b9fc83a354f5c44a9cd89b54fd9e0ad` (`16:24:09 +01:00`) — *"Document execution limits and audit fixes in the changelog"*
-  - `81ed16b21d2aa1c3107210935fcdc1f0275b5d70` (`16:28:27 +01:00`) — *"Merge pull request #1 from undht/codex/visualmania-reliability"*
-  - `4045eda86ac93512ee0492ed4e468b425716098a` (`17:53:50 +01:00`) — *"Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features"* (`53 files changed, 5,143 insertions(+), 728 deletions(-)`)
-  - `11a9d5bc2d254837bbab7600ad776c864ea7ed50` (`18:03:18 +01:00`) — *"Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters"* (`17 files changed, 127 insertions(+), 73 deletions(-)`)
+  - `a92123747eea6b93cfadd115eb41753d513ff33d` (`16:19:36 +01:00`, `DavidFB-13`) — *"Add per-browser trace budgets and fix execution, sharing and visualization errors"* (`43 files changed, 1,164 insertions(+), 888 deletions(-)`)
+  - `320b437d7b9fc83a354f5c44a9cd89b54fd9e0ad` (`16:24:09 +01:00`, `DavidFB-13`) — *"Document execution limits and audit fixes in the changelog"*
+  - `81ed16b21d2aa1c3107210935fcdc1f0275b5d70` (`16:28:27 +01:00`, `David`) — *"Merge pull request #1 from undht/codex/visualmania-reliability"*
+  - `4045eda86ac93512ee0492ed4e468b425716098a` (`17:53:50 +01:00`, `undht`) — *"Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features"* (`53 files changed, 5,143 insertions(+), 728 deletions(-)`)
+  - `11a9d5bc2d254837bbab7600ad776c864ea7ed50` (`18:03:18 +01:00`, `undht`) — *"Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters"* (`17 files changed, 127 insertions(+), 73 deletions(-)`)
+  - `cabbcd66648d8ac05e73b0d6845eefe4f85b7d26` (`18:13:16 +01:00`, `undht`) — *"Document v3.2 release in CHANGELOG.md"*
 
-1. **Reliability Audit & Configurable Trace Budgets (`a921237`, merged in `81ed16b`)**
+1. **Reliability Audit & Configurable Trace Budgets (`a921237`, `320b437`, merged in `81ed16b` — `DavidFB-13`)**
    - **Execution limits:** Added the per-browser **Limits** dialog (`LimitSettings.tsx`, `limits.ts`) defaulting to `5,000` steps and `64 MiB` of estimated trace storage (configurable across `1–100,000` steps and `1–256 MiB`); completed steps stay inspectable when a limit is hit.
    - **Sharing & cancellation safety:** Shared `#vm=...` links now open in a temporary preview without auto-running or overwriting the user's saved draft, with a one-click return button; cancelled requests can no longer overwrite newer trace results.
    - **Trace accuracy & inspector fixes:** Fixed C++ block scoping, large integer operations, boolean output (`boolalpha`), and modulo-by-zero handling; fixed deleted variables, Unicode offsets, and arbitrary-precision Python integers in the inspector; replaced single-run Big-O guesses with observed event counts; added manual navigation for long arrays, improved wide bitmasks and graph edge handling, escaped SVG labels, restored step selection on GIF export failure, extracted `src/engines/python/tracer.py`, and added GitHub Actions CI (`.github/workflows/ci.yml`).
 
-2. **Security Hardening, Worker Architecture & C++ Engine Expansions (`4045eda`)**
-   - **Defense-in-depth headers & sandboxing:** Hardened [public/_headers](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/public/_headers) with dedicated per-worker `Content-Security-Policy` rules (`cppTrace.worker`, `gifExport.worker`, `pythonTrace.worker`, `sw.js`), `Referrer-Policy: no-referrer`, and `Permissions-Policy`. Locked worker globals in `pythonTrace.worker.ts` before user code execution and enforced an import allowlist, blocked dangerous builtins, and recursion/memory guards inside `src/engines/python/tracer.py`.
+2. **Security Hardening, Worker Architecture & C++ Engine Expansions (`4045eda` — `undht`)**
+   - **Defense-in-depth headers & sandboxing:** Hardened `public/_headers` with dedicated per-worker `Content-Security-Policy` rules (`cppTrace.worker`, `gifExport.worker`, `pythonTrace.worker`, `sw.js`), `Referrer-Policy: no-referrer`, and `Permissions-Policy`. Locked worker globals in `pythonTrace.worker.ts` before user code execution and enforced an import allowlist, blocked dangerous builtins, and recursion/memory guards inside `src/engines/python/tracer.py`.
    - **Warm reusable workers & memory efficiency:** Upgraded `traceClient.ts` to per-workbench reusable warm C++ and Pyodide workers with automatic idle TTL termination (fast `<50 ms` warm re-runs while reclaiming RAM automatically when idle or returning to C++), added zero-allocation `estimateBytes` tracking (`limits.ts`), migrated step caches to `WeakMap`-keyed per-trace maps (`traceHelpers.ts`), and wrapped panels/Versus in `ErrorBoundary.tsx`.
    - **C++ language & integer semantics:** Added an optional **Strict 32/64-bit integer overflow wrap** mode in `LimitSettings` (`strictIntOverflow`) plus a 256-bit BigInt precision guard (`integers.ts`), and expanded lexer/parser/tracer support for scientific literals, digit separators (`1'000'000`), macros, C++ casts, and lambdas.
 
-3. **3 New CP Visualizers, Pro Debugging, Export & Offline PWA (`4045eda`)**
+3. **3 New CP Visualizers, Pro Debugging, Export & Offline PWA (`4045eda` — `undht`)**
    - **14 visualizers & 32 presets (`16 C++ + 16 Python`):** Added 3 lazy-loaded visualizers (`GridVisualizer.tsx` for 2D grid BFS/DFS, `TreeListVisualizer.tsx` for Binary Trees & Linked Lists, and `TrieVisualizer.tsx` for Prefix Trees / *Árbol de Prefijos*) with `@viz` directives and 6 matching presets (`grid_bfs`, `binary_tree`, `trie_words` in C++ and Python).
    - **Debugging & test workflow:** Added **Watch Expressions** (`src/analysis/watchEval.ts` inside `VariableInspector.tsx`), **Conditional Breakpoints** (`TimelineBar.tsx`), data watchpoints, a **Multi-Test-Case Batch Runner** (`runAllTestCases`) with expected-vs-actual diff output in `StdinPanel.tsx`, and a stale-trace re-run badge in `NarrationBar.tsx`.
-   - **Versus, exports & PWA:** Upgraded `VersusWorkbench.tsx` with side-by-side `Visual | Code` tabs (`MiniTraceVisual`) and synchronized scrubbing; offloaded GIF encoding to `src/workers/gifExport.worker.ts` and added **WebM** video export (`exportActiveVisualizerWebm`); added accessible ARIA roles/labels and offline **PWA** support (`public/manifest.webmanifest` + `public/sw.js` caching the app shell and Pyodide `v0.27.5` assets).
+   - **Versus, exports & PWA:** Upgraded `VersusWorkbench.tsx` with side-by-side `Visual | Code` tabs (`MiniTraceVisual`) and synchronized scrubbing; offloaded GIF encoding to `src/workers/gifExport.worker.ts` and added **WebM** video export (`exportActiveVisualizerWebm`); added accessible ARIA roles/labels and offline **PWA** support (`public/manifest.webmanifest` + `public/sw.js`).
 
-4. **Inter Typography, Node-Perimeter Edge Clipping & 2D String-Grid Auto-Detection (`11a9d5b` + follow-up)**
+4. **Inter Typography & Node-Perimeter Edge Clipping (`11a9d5b` — `undht`)**
    - **Unified Inter typography:** Replaced `IBM Plex Sans` and non-editor monospace UI labels with **Inter** across all UI surfaces, panels, SVG/Canvas visualizers, and exports while preserving **JetBrains Mono** (`font-code` / `.cm-workbench-host`, ligatures disabled) strictly for code editors.
    - **Clean node-border edges:** Clipped SVG edges to node circle radii and added opaque `var(--bg-panel)` backing circles behind translucent active/end-of-word nodes across `TrieVisualizer`, `TreeListVisualizer`, `StlContainerVisualizer` (Heap), `UfdsVisualizer`, and `GraphVisualizer` so edges terminate cleanly on circle perimeters without bleeding behind node labels.
-   - **Automatic 2D character grid detection (`views.ts`, `tracer.py`, `GridVisualizer.tsx`):** Auto-detects 2D character grids stored as `vector<string>`, `string[N]`, `vector<vector<char>>`, `char[N][M]`, and Python `list[str]` / `list[list[str]]` (e.g., `tablero`, `bosque`, `mapa`, `grid`, `maze`, `board`, or unnamed rectangular grids) and renders them as a 2D matrix of individual character cells instead of a 1D vector of strings (while keeping word lists like `words` as 1D arrays and numeric 2D `grid` as DP tables). Upgraded `GridVisualizer` with `pair<int, int>` / 2-tuple coordinate tracking (`x`, `y`, `cur`, `next`, etc.), semantic fire/tree/empty/maze cell styling, non-destructive focus/mutation rings, partial row-input rendering, and network-first HTML caching in `public/sw.js` (`vm-app-v3`).
    - **Compact batch runner button:** Turned the `StdinPanel` batch Run All button into an icon-only `▶` button with tooltip so it never truncates when multiple test tabs are open.
 
 - **Verification Results:**
   - `npm run build` (`tsc --noEmit && vite build`): **Pass** (0 errors).
-  - `npm test`: **`56 / 56`** pass; `npm run test:python`: **`10 / 10`** pass; `npm run test:native` (vs. `g++`): **`16 / 16`** pass.
-  - Live browser verification confirmed Inter vs. JetBrains Mono font separation, clean Trie edge clipping with zero line bleed, 2D character grid rendering for `vector<string> tablero` (*Incendio Forestal* BFS), and zero console/page errors.
+  - `npm test`: **`55 / 55`** pass; `npm run test:python`: **`9 / 9`** pass; `npm run test:native` (vs. `g++`): **`16 / 16`** pass.
 
 ---
 
-### v3.2.1 — Python loading fix
+### v3.2.1 — Python Loading Fix (Self-Hosted Pyodide & Split Worker CSP)
 
-On 7 December 2026, commit [`2ff45c7`](https://github.com/undht/VisualMania/commit/2ff45c7) fixed Python startup failures when the browser could not import Pyodide from jsDelivr.
+- **Date/Time:** `2026-12-07 19:32 – 21:23 +01:00`
+- **Contributor:** `DavidFB-13`
+- **Git Commits:**
+  - [`2ff45c7f4fa0813f2f23c31d644d4fcd4fbb6093`](https://github.com/undht/VisualMania/commit/2ff45c7) (`19:32:00 +01:00`) — *"Serve Python locally, separate worker CSP and refresh the app cache"* (`12 files changed, 78 insertions(+), 22 deletions(-)`)
+  - [`43e994bc59724f7f372607234738d1147ffd21a9`](https://github.com/undht/VisualMania/commit/43e994b) (`21:23:25 +01:00`) — *"Document the v3.2.1 Python loading fix"*
+- **Details:**
+  - Fixed Python startup failures when the browser could not import Pyodide from jsDelivr by adding `"pyodide": "0.27.5"` to `package.json` and `prepare-python.mjs` (`predev` / `prebuild` copying `pyodide.mjs`, `pyodide.asm.js`, `pyodide.asm.wasm`, `pyodide-lock.json`, and `python_stdlib.zip` into gitignored `public/pyodide/`).
+  - Updated `traceClient.ts` and `pythonTrace.worker.ts` to load Pyodide on demand from the same origin (`new URL('pyodide/', document.baseURI).href`), and updated `README.md` and `es.json` / `en.json` status copy.
+  - Separated document CSP (`/` and `/index.html`) from per-worker CSPs in `public/_headers` with `connect-src 'self'` so the Python worker can initialize WebAssembly without weakening the document policy.
+  - Refreshed `public/sw.js` (`vm-app-v3`) to cache the local `./pyodide/` runtime for subsequent runs.
 
-- VisualMania now serves Pyodide 0.27.5, its WebAssembly binary and the Python standard library from the same origin. The browser loads them on demand.
-- The page and Python worker now have separate Content Security Policies so the worker can initialize WebAssembly.
-- The service worker refreshes the application cache and caches the local Python runtime for subsequent runs.
+---
+
+### v3.2.2 — Automatic 2D String/Char Grid Detection & `GridVisualizer` Upgrade
+
+- **Date/Time:** `2026-12-07 19:31 +01:00` *(rebased onto `2ff45c7` at `19:38 +01:00`)*
+- **Source:** Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`undht`)
+- **Git Commit:** [`75ecb9c087b3b25343282d4441e95931e11f1a25`](https://github.com/undht/VisualMania/commit/75ecb9c) — *"Auto-detect string/char matrices as 2D grids and upgrade GridVisualizer"* (`8 files changed, 509 insertions(+), 63 deletions(-)`)
+- **Details:**
+  - **Automatic 2D character grid detection (`views.ts`, `tracer.ts`, `tracer.py`):** Auto-detects 2D character grids stored as `vector<string>`, `string[N]`, `vector<vector<char>>`, `char[N][M]`, and Python `list[str]` / `list[list[str]]` (both named grids like `tablero`, `bosque`, `mapa`, `grid`, `maze`, `board` and unnamed rectangular grids mutated at `[r][c]` or using grid alphabets) as `grid_maze`, while preserving ordinary word lists (`words`) as 1D arrays and numeric 2D `grid` matrices as DP tables.
+  - **Upgraded `GridVisualizer.tsx` (verified on Olympiad problem *Incendio Forestal*):** Added `pair<int, int>` / 2-tuple coordinate tracking (`x`, `y`, `cur`, `next`, etc.) alongside scalar `(r, c)` / `(i, j)`, context-aware fire (`F`) / tree (`T`) / empty (`E`) / maze cell styling, non-destructive focus and mutation rings (blue active, dashed yellow neighbor, amber mutation), partial row-input rendering, and matching SVG export.
+  - **Network-first HTML caching (`public/sw.js`):** Switched HTML navigations to network-first (keeping cache-first for immutable `/assets/` and local `./pyodide/`) so fresh deploys never serve stale HTML referencing deleted chunk hashes.
+- **Verification Results:**
+  - `npm run typecheck`: **Pass**; `npm test`: **`56 / 56`** pass; `npm run test:python`: **`10 / 10`** pass.
+  - Live browser verification confirmed 2D character grid rendering for `vector<string> tablero` (*Incendio Forestal* BFS) with zero console/page errors.
 
 ---
 
@@ -228,30 +249,33 @@ On 7 December 2026, commit [`2ff45c7`](https://github.com/undht/VisualMania/comm
   - [Técnicas Avanzadas Recursividad](https://gemini.google.com/app/bd11ed68dc56d220)
   - [CP Code Visualizer](https://gemini.google.com/app/4339b49ccd6cf789)
   - [Optimizing VisualMania UI/RAM](https://gemini.google.com/app/9da943ab4d12cce1)
-- **GitHub Pull Requests:**
-  - [PR #1 — `codex/visualmania-reliability`](https://github.com/undht/VisualMania/pull/1) (`2026-12-07`)
+- **GitHub Pull Requests & Contributors:**
+  - [PR #1 — `codex/visualmania-reliability`](https://github.com/undht/VisualMania/pull/1) (`2026-12-07`, `DavidFB-13`)
+  - Shared cross-agent context & coding rules: [AGENTS.md](./AGENTS.md)
 - **Antigravity Conversations:**
-  - [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`2026-12-06T22:29 +01:00` – `2026-12-07T18:12 +01:00`)
-  - [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) (`2026-12-07T13:47 +01:00` – `2026-12-07T15:00 +01:00`)
+  - [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`2026-12-06T22:29 +01:00` – `2026-12-08T09:42 +01:00`)
+  - [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) (`2026-12-07T13:47 +01:00` – `2026-12-07T15:43 +01:00`)
 - **Local Artifacts, Prototype & Configuration Files:**
   - Pre-Antigravity monolith: [media_1796592622724_ad480896.ts](file:///home/linuxbetter/.gemini/antigravity/brain/2e355009-7c5b-43c7-ae8c-280935178c42/.user_uploaded/media_1796592622724_ad480896.ts)
-  - Project manifest & hosting config: [package.json](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/package.json), [wrangler.jsonc](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/wrangler.jsonc), [README.md](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/README.md)
+  - Project manifest & hosting config: [package.json](./package.json), [wrangler.jsonc](./wrangler.jsonc), [README.md](./README.md), [AGENTS.md](./AGENTS.md)
   - v3.1 compatibility report: [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md)
-- **Git Commits in [VisualMania](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania) (`git log --reverse`):**
-  - `e6b918e` (`2026-12-06 23:37:34 +0100`) — *Initial VisualMania release*
-  - `2414859` (`2026-12-06 23:45:05 +0100`) — *Remove GitHub Pages workflow (using Vercel)*
-  - `1b4a0f1` (`2026-12-06 23:59:02 +0100`) — *Add Cloudflare Worker static assets config*
-  - `551efa8` (`2026-12-07 11:49:40 +0100`) — *Apply LeetCode-style card UI and CPU/RAM optimizations*
-  - `2186fe2` (`2026-12-07 12:05:58 +0100`) — *Polish brand mark, disable code ligatures, and streamline headers/footer*
-  - `dd46913` (`2026-12-07 12:12:42 +0100`) — *Restore VisualMania colored wordmark without header graph icon*
-  - `7fba104` (`2026-12-07 14:37:16 +0100`) — *Upgrade C++ engine and add State & Output visualizer*
-  - `6b9bde2` (`2026-12-07 14:55:13 +0100`) — *Add version history changelog*
-  - `613cfc1` (`2026-12-07 14:58:25 +0100`) — *Update introduction and remove repository status note*
-  - `e0d40bc` (`2026-12-07 15:00:00 +0100`) — *Remove timeline comparison section from CHANGELOG*
-  - `a921237` (`2026-12-07 16:19:36 +0100`) — *Add per-browser trace budgets and fix execution, sharing and visualization errors*
-  - `320b437` (`2026-12-07 16:24:09 +0100`) — *Document execution limits and audit fixes in the changelog*
-  - `81ed16b` (`2026-12-07 16:28:27 +0100`) — *Merge pull request #1 from undht/codex/visualmania-reliability*
-  - `4045eda` (`2026-12-07 17:53:50 +0100`) — *Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features*
-  - `11a9d5b` (`2026-12-07 18:03:18 +0100`) — *Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters*
-  - `cabbcd6` — *Document v3.2 release in CHANGELOG.md*
-  - `2ff45c7` (`2026-12-07 19:32:00 +0100`) — *Serve Python locally, separate worker CSP and refresh the app cache*
+- **Git Commits in [VisualMania](https://github.com/undht/VisualMania) (`git log --reverse`):**
+  - `e6b918e` (`2026-12-06 23:37:34 +0100`, `undht`) — *Initial VisualMania release*
+  - `2414859` (`2026-12-06 23:45:05 +0100`, `undht`) — *Remove GitHub Pages workflow (using Vercel)*
+  - `1b4a0f1` (`2026-12-06 23:59:02 +0100`, `undht`) — *Add Cloudflare Worker static assets config*
+  - `551efa8` (`2026-12-07 11:49:40 +0100`, `undht`) — *Apply LeetCode-style card UI and CPU/RAM optimizations*
+  - `2186fe2` (`2026-12-07 12:05:58 +0100`, `undht`) — *Polish brand mark, disable code ligatures, and streamline headers/footer*
+  - `dd46913` (`2026-12-07 12:12:42 +0100`, `undht`) — *Restore VisualMania colored wordmark without header graph icon*
+  - `7fba104` (`2026-12-07 14:37:16 +0100`, `undht`) — *Upgrade C++ engine and add State & Output visualizer*
+  - `6b9bde2` (`2026-12-07 14:55:13 +0100`, `undht`) — *Add version history changelog*
+  - `613cfc1` (`2026-12-07 14:58:25 +0100`, `undht`) — *Update introduction and remove repository status note*
+  - `e0d40bc` (`2026-12-07 15:00:00 +0100`, `undht`) — *Remove timeline comparison section from CHANGELOG*
+  - `a921237` (`2026-12-07 16:19:36 +0100`, `DavidFB-13`) — *Add per-browser trace budgets and fix execution, sharing and visualization errors*
+  - `320b437` (`2026-12-07 16:24:09 +0100`, `DavidFB-13`) — *Document execution limits and audit fixes in the changelog*
+  - `81ed16b` (`2026-12-07 16:28:27 +0100`, `David`) — *Merge pull request #1 from undht/codex/visualmania-reliability*
+  - `4045eda` (`2026-12-07 17:53:50 +0100`, `undht`) — *Harden security, optimize tracing/workers, polish UX, and add CP visualizers & debugging features*
+  - `11a9d5b` (`2026-12-07 18:03:18 +0100`, `undht`) — *Switch UI and visualizers to Inter font and clip Trie/Tree/Graph edges to node perimeters*
+  - `cabbcd6` (`2026-12-07 18:13:16 +0100`, `undht`) — *Document v3.2 release in CHANGELOG.md*
+  - `2ff45c7` (`2026-12-07 19:32:00 +0100`, `DavidFB-13`) — *Serve Python locally, separate worker CSP and refresh the app cache*
+  - `75ecb9c` (`2026-12-07 19:31:16 +0100`, `undht`) — *Auto-detect string/char matrices as 2D grids and upgrade GridVisualizer*
+  - `43e994b` (`2026-12-07 21:23:25 +0100`, `DavidFB-13`) — *Document the v3.2.1 Python loading fix*
