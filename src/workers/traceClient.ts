@@ -13,6 +13,8 @@ export type PyodideStatus = 'idle' | 'loading' | 'loading_ds' | 'ready' | 'error
 
 export interface RunTraceOptions {
   strictIntOverflow?: boolean;
+  interactiveStdinMode?: boolean;
+  eofClosed?: boolean;
 }
 
 const PYTHON_IDLE_TTL_MS = 30_000;
@@ -381,10 +383,13 @@ export function createTraceRunner() {
           }
         };
         warmPyFastWorker.postMessage({
+          interactiveStdin: Boolean(options?.interactiveStdinMode && !options?.eofClosed),
           requestId,
           sourceCode,
           stdin,
           ...normalized,
+          ...(options?.interactiveStdinMode ? { interactiveStdinMode: true } : {}),
+          ...(options?.eofClosed ? { eofClosed: true } : {}),
         });
       };
 
@@ -421,11 +426,14 @@ export function createTraceRunner() {
             }
           };
           warmCppWorker.postMessage({
+            interactiveStdin: Boolean(options?.interactiveStdinMode && !options?.eofClosed),
             requestId,
             sourceCode,
             stdin,
             ...normalized,
             ...(options?.strictIntOverflow ? { strictIntOverflow: true } : {}),
+            ...(options?.interactiveStdinMode ? { interactiveStdinMode: true } : {}),
+            ...(options?.eofClosed ? { eofClosed: true } : {}),
           });
         }
       } catch (error) {

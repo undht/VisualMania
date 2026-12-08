@@ -180,6 +180,12 @@ export interface WorkbenchState {
   setLimits: (limits: TraceLimits) => void;
   strictIntOverflow: boolean;
   setStrictIntOverflow: (enabled: boolean) => void;
+  interactiveStdinMode: boolean;
+  interactiveBuffer: string;
+  interactiveEofClosed: boolean;
+  setInteractiveStdinMode: (enabled: boolean) => void;
+  submitInteractiveLine: (line: string) => Promise<void>;
+  closeInteractiveEof: () => Promise<void>;
   savedCases: Workspace['savedCases'];
   sharedBackup: Workspace | null;
   sharedStep?: number;
@@ -314,6 +320,27 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       setLimits: limits => set({ limits: normalizeLimits(limits) }),
       strictIntOverflow: false,
       setStrictIntOverflow: (strictIntOverflow) => set({ strictIntOverflow }),
+      interactiveStdinMode: false,
+      interactiveBuffer: '',
+      interactiveEofClosed: false,
+      setInteractiveStdinMode: (enabled) => {
+        set({
+          interactiveStdinMode: enabled,
+          interactiveBuffer: '',
+          interactiveEofClosed: false,
+          isPlaying: false,
+        });
+        if (!get().sharedBackup) void get().runTrace();
+      },
+      submitInteractiveLine: async (line) => {
+        const nextBuf = get().interactiveBuffer + line + '\n';
+        set({ interactiveBuffer: nextBuf, interactiveEofClosed: false });
+        await get().runTrace();
+      },
+      closeInteractiveEof: async () => {
+        set({ interactiveEofClosed: true });
+        await get().runTrace();
+      },
       savedCases: {},
       sharedBackup: null,
       closeShared: () => {
@@ -366,7 +393,18 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       versusMode: false,
 
       runTrace: async (targetStepIndex) => {
-        const { language, code, stdin, limits, strictIntOverflow, sharedStep } = get();
+        const {
+          language,
+          code,
+          stdin,
+          limits,
+          strictIntOverflow,
+          sharedStep,
+          interactiveStdinMode,
+          interactiveBuffer,
+          interactiveEofClosed,
+        } = get();
+        const effectiveStdin = interactiveStdinMode ? interactiveBuffer : stdin;
         const id = ++generation;
         targetStepIndex ??= sharedStep;
         set({
@@ -379,7 +417,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const payload = await workbenchRunner.run(
           language,
           code,
-          stdin,
+          effectiveStdin,
           limits,
           (status, message) => {
             if (id === generation) {
@@ -389,7 +427,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
               });
             }
           },
-          { strictIntOverflow }
+          {
+            strictIntOverflow,
+            interactiveStdinMode,
+            eofClosed: interactiveEofClosed,
+          }
         );
         if (id !== generation) {
           payload.zram?.dispose();
@@ -398,7 +440,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
 
         const maxIdx = Math.max(0, payload.steps.length - 1);
         const nextStep =
-          targetStepIndex !== undefined
+          payload.status === 'waiting_for_input' && targetStepIndex === undefined
+            ? maxIdx
+            : targetStepIndex !== undefined
             ? Math.max(0, Math.min(targetStepIndex, maxIdx))
             : 0;
 
@@ -412,14 +456,17 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         payload.zram?.prefetchAround(nextStep);
         get().trace?.zram?.dispose();
 
-        set({
+        set((s) => ({
           sharedStep: undefined,
           trace: payload,
           isStale: false,
           isRunning: false,
           stepIndex: nextStep,
           isPlaying: false,
-        });
+          ...(payload.status === 'waiting_for_input'
+            ? { activeDrawerTab: 'stdin' as DrawerTab, drawerCollapsed: false }
+            : { activeDrawerTab: s.activeDrawerTab }),
+        }));
       },
 
       stopTrace: () => {
@@ -1093,6 +1140,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         ...(state.sharedBackup ?? workspace(state)),
         limits: state.limits,
         strictIntOverflow: state.strictIntOverflow,
+        interactiveStdinMode: state.interactiveStdinMode,
         locale: state.locale,
         theme: state.theme,
         focusMode: state.focusMode,

@@ -11,6 +11,7 @@ import type {
   NarrationEvent,
   PrimitiveRole,
   StepEventType,
+  StdinRequestInfo,
   TracePayload,
 } from '../../types/trace';
 import {
@@ -137,6 +138,7 @@ export interface CppTraceOptions {
   maxSteps?: number;
   memoryMiB?: number;
   strictIntOverflow?: boolean;
+  interactiveStdin?: boolean;
 }
 
 export function executeCppTrace(
@@ -301,6 +303,18 @@ export function executeCppTrace(
   let dynamicStdin = stdinText.replace(/\r\n/g, '\n');
   let stdinPos = 0;
   let stdinEof = false;
+  const interactiveStdin = Boolean(options.interactiveStdin);
+  let activeLine = 1;
+  let activeReadTarget: string | undefined;
+  let stdinRequest: StdinRequestInfo | undefined;
+  const pauseForInput = (expectedType: string): never => {
+    stdinRequest = {
+      line: activeLine,
+      targetName: activeReadTarget,
+      expectedType,
+    };
+    throw { isWaitingForInput: true };
+  };
   let stdoutSoFar = '';
   let truncated = false;
   let suppressSnapshots = 0;
@@ -754,6 +768,9 @@ export function executeCppTrace(
 
   const readFromStdinForType = (typeName: string): { ok: boolean; value: number | string | boolean | null } => {
     const res = readTokenFromBuffer(dynamicStdin, stdinPos, typeName);
+    if (interactiveStdin && res.hitEof) {
+      pauseForInput(typeName);
+    }
     stdinPos = res.nextPos;
     if (res.hitEof) stdinEof = true;
     return { ok: res.ok, value: res.value };
@@ -2437,6 +2454,11 @@ export function executeCppTrace(
               return { kind: 'vid', vid: pool.allocPrimitive(false, 'bool') };
             }
             const delimIdx = dynamicStdin.indexOf(delim, stdinPos);
+            if (interactiveStdin && delimIdx < 0) {
+              activeLine = expr.line;
+              activeReadTarget = targetRef.varName;
+              pauseForInput('line');
+            }
             let extracted: string;
             if (delimIdx >= 0) {
               extracted = dynamicStdin.slice(stdinPos, delimIdx);
@@ -2957,6 +2979,9 @@ export function executeCppTrace(
   };
 
   const execStmt = (stmt: StmtNode): ExecSignal => {
+    if ('line' in stmt && typeof stmt.line === 'number') {
+      activeLine = stmt.line;
+    }
     switch (stmt.kind) {
       case 'EmptyStmt':
         if (stmt.isFastIO) {
@@ -3794,11 +3819,11 @@ export function executeCppTrace(
     }
     callUserFunction(funcMap.main, [], null);
   } catch (err: unknown) {
-    const e = err as { isStepLimit?: boolean; line?: number; message?: string };
+    const e = err as { isStepLimit?: boolean; isWaitingForInput?: boolean; line?: number; message?: string };
     if (err instanceof MemoryLimit) {
       memoryLimit = truncated = true;
       delete keyframes[steps.length];
-    } else if (!e?.isStepLimit) {
+    } else if (!e?.isStepLimit && !e?.isWaitingForInput) {
       runtimeError = {
         stepIndex: steps.length,
         line: e?.line || 1,
@@ -3827,11 +3852,12 @@ export function executeCppTrace(
   return {
     schemaVersion: '2.0.0',
     language: 'cpp',
-    status: memoryLimit ? 'memory_limit_exceeded' : runtimeError ? 'runtime_error' : truncated ? 'step_limit_exceeded' : 'ok',
+    status: stdinRequest ? 'waiting_for_input' : memoryLimit ? 'memory_limit_exceeded' : runtimeError ? 'runtime_error' : truncated ? 'step_limit_exceeded' : 'ok',
     sourceCode,
     stdin: stdinText,
     fullStdout: stdoutSoFar,
     runtimeError,
+    ...(stdinRequest ? { stdinRequest } : {}),
     metadata: {
       totalSteps: steps.length,
       truncated,

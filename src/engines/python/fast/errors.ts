@@ -29,3 +29,13 @@ export class PySyntaxError extends Error {
 export function fallback(reason: string): never {
   throw new FastPythonFallbackError(reason);
 }
+
+export class StdinWaitError extends Error {
+  constructor(
+    public readonly line: number,
+    public readonly prompt?: string
+  ) {
+    super('Waiting for stdin');
+    this.name = 'StdinWaitError';
+  }
+}

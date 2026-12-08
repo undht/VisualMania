@@ -33,7 +33,7 @@ import {
   readArrayElements,
 } from '../../../types/traceHelpers';
 import type { Expr, ModuleNode, Stmt } from './ast';
-import { FastPythonFallbackError, PySyntaxError } from './errors';
+import { FastPythonFallbackError, PySyntaxError, StdinWaitError } from './errors';
 import { parsePython } from './parser';
 import {
   PyRuntimeError,
@@ -500,7 +500,8 @@ function isCharGridArray(
 export function executeFastPythonTrace(
   sourceCode: string,
   stdinText: string,
-  limits?: Partial<TraceLimits>
+  limits?: Partial<TraceLimits>,
+  options?: { interactiveStdinMode?: boolean; eofClosed?: boolean }
 ): TracePayload {
   const startMs = performance.now();
   const normalized = normalizeLimits(limits);
@@ -928,6 +929,9 @@ export function executeFastPythonTrace(
     emitStep(lineNo, 'line', { key: 'narr.pyExec', params: { code: codeTxt } });
   };
 
+  let currentExecLine = 1;
+  let pendingInput: { line: number; targetName: string } | undefined;
+
   vm = new PythonFastVm(stdinText, budget, {
     onHeapList: (objId) => {
       heapqObjIds.add(objId);
@@ -963,6 +967,7 @@ export function executeFastPythonTrace(
       );
     },
     onLine: (line: number, frame: VmFrame) => {
+      currentExecLine = line;
       const prevLn = pendingLineByFrame.get(frame.frameId) ?? null;
       if (prevLn !== null) {
         emitPostLine(prevLn);
@@ -1019,7 +1024,9 @@ export function executeFastPythonTrace(
         outcome: 'memo_hit',
       };
     },
-  });
+  },
+  { interactiveMode: Boolean(options?.interactiveStdinMode), eofClosed: Boolean(options?.eofClosed) }
+  );
 
   let memoryLimit = false;
   let runtimeError: RuntimeDiagnostic | null = null;
@@ -1031,7 +1038,12 @@ export function executeFastPythonTrace(
     if (err instanceof FastPythonFallbackError) {
       throw err;
     }
-    if (err instanceof MemoryLimit || err instanceof RangeError) {
+    if (err instanceof StdinWaitError) {
+      pendingInput = {
+        line: currentExecLine || 1,
+        targetName: 'stdin',
+      };
+    } else if (err instanceof MemoryLimit || err instanceof RangeError) {
       memoryLimit = true;
       truncated = true;
       delete keyframes[steps.length];
@@ -1197,7 +1209,9 @@ export function executeFastPythonTrace(
     }
   }
 
-  const status: TracePayload['status'] = memoryLimit
+  const status: TracePayload['status'] = pendingInput
+    ? 'waiting_for_input'
+    :  memoryLimit
     ? 'memory_limit_exceeded'
     : runtimeError !== null
     ? 'runtime_error'
@@ -1209,6 +1223,7 @@ export function executeFastPythonTrace(
     schemaVersion: '2.0.0',
     language: 'python',
     status,
+    ...(pendingInput ? { pendingInput } : {}),
     sourceCode,
     stdin: stdinText,
     fullStdout: vm.stdout.full,

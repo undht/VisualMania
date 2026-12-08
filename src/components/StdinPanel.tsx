@@ -23,6 +23,9 @@ export const StdinPanel = React.memo(function StdinPanel({
   const activeTestCaseId = useWorkbenchStore((s) => s.activeTestCaseId);
   const batchResults = useWorkbenchStore((s) => s.batchResults);
   const isRunningBatch = useWorkbenchStore((s) => s.isRunningBatch);
+  const interactiveStdinMode = useWorkbenchStore((s) => s.interactiveStdinMode);
+  const interactiveBuffer = useWorkbenchStore((s) => s.interactiveBuffer);
+  const interactiveEofClosed = useWorkbenchStore((s) => s.interactiveEofClosed);
 
   const setStdin = useWorkbenchStore((s) => s.setStdin);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
@@ -32,10 +35,16 @@ export const StdinPanel = React.memo(function StdinPanel({
   const setTestCaseExpected = useWorkbenchStore((s) => s.setTestCaseExpected);
   const runAllTestCases = useWorkbenchStore((s) => s.runAllTestCases);
   const applyGeneratedTestCase = useWorkbenchStore((s) => s.applyGeneratedTestCase);
+  const setInteractiveStdinMode = useWorkbenchStore((s) => s.setInteractiveStdinMode);
+  const submitInteractiveLine = useWorkbenchStore((s) => s.submitInteractiveLine);
+  const closeInteractiveEof = useWorkbenchStore((s) => s.closeInteractiveEof);
+  const runTrace = useWorkbenchStore((s) => s.runTrace);
 
   const [editing, setEditing] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
+  const [liveLine, setLiveLine] = useState('');
   const genWrapRef = useRef<HTMLDivElement | null>(null);
+  const liveInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!genOpen) return;
@@ -62,6 +71,20 @@ export const StdinPanel = React.memo(function StdinPanel({
   const consumed = resolved?.step.io.stdinCharsConsumed ?? 0;
   const activeCase = testCases.find((tc) => tc.id === activeTestCaseId) ?? testCases[0];
   const activeResult = activeCase ? batchResults[activeCase.id] : undefined;
+  const isAwaiting = interactiveStdinMode && trace?.status === 'waiting_for_input';
+
+  useEffect(() => {
+    if (isAwaiting) {
+      liveInputRef.current?.focus();
+    }
+  }, [isAwaiting, trace]);
+
+  const handleSendLiveLine = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const val = liveLine;
+    setLiveLine('');
+    void submitInteractiveLine(val);
+  };
 
   const handleGenerate = (kind: TestCaseKind) => {
     setGenOpen(false);
@@ -144,6 +167,110 @@ export const StdinPanel = React.memo(function StdinPanel({
         </div>
       )}
 
+      {/* Modo de entrada: Fija vs Interactiva */}
+      <div className="h-7 shrink-0 bg-elevated/80 border-b border-subtle px-2 flex items-center justify-between gap-2 select-none">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setInteractiveStdinMode(false)}
+            className={`h-5 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+              !interactiveStdinMode
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
+            }`}
+          >
+            {t(locale, 'panel.stdinFixed')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setInteractiveStdinMode(true)}
+            className={`h-5 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+              interactiveStdinMode
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
+            }`}
+          >
+            {t(locale, 'panel.stdinInteractive')}
+          </button>
+        </div>
+
+        {interactiveStdinMode && (
+          <button
+            type="button"
+            onClick={() => {
+              useWorkbenchStore.setState({
+                interactiveBuffer: '',
+                interactiveEofClosed: false,
+              });
+              void runTrace();
+            }}
+            className="h-5 px-2 rounded text-[10px] font-medium text-secondary hover:text-primary hover:bg-hover"
+          >
+            {t(locale, 'panel.restartInteractive')}
+          </button>
+        )}
+      </div>
+
+      {interactiveStdinMode ? (
+        <div className="flex-1 min-h-0 p-2 overflow-y-auto flex flex-col gap-2 font-mono text-xs">
+          {trace?.fullStdout && (
+            <pre
+              className="m-0 whitespace-pre-wrap"
+              style={{ color: 'var(--accent-success)' }}
+            >
+              {trace.fullStdout}
+            </pre>
+          )}
+
+          {interactiveBuffer.length > 0 && (
+            <pre className="m-0 whitespace-pre-wrap text-secondary">
+              {interactiveBuffer}
+            </pre>
+          )}
+
+          {isAwaiting ? (
+            <form onSubmit={handleSendLiveLine} className="flex flex-col gap-1.5">
+              <div className="text-[11px] font-sans text-secondary">
+                {t(locale, 'panel.awaitingInput', {
+                  line: trace?.stdinRequest?.line ?? 1,
+                  target: trace?.stdinRequest?.targetName ?? 'stdin',
+                })}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={liveInputRef}
+                  type="text"
+                  value={liveLine}
+                  onChange={(e) => setLiveLine(e.target.value)}
+                  placeholder={t(locale, 'panel.interactivePlaceholder')}
+                  className="flex-1 h-7 px-2 bg-canvas border border-active rounded font-mono text-xs text-primary outline-none"
+                />
+                <button
+                  type="submit"
+                  className="h-7 px-2.5 rounded bg-accent-run text-white font-sans text-[11px] font-medium hover:opacity-90"
+                >
+                  {t(locale, 'panel.sendInput')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void closeInteractiveEof()}
+                  title={t(locale, 'panel.sendEofTip')}
+                  className="h-7 px-2 rounded bg-control text-secondary hover:text-primary font-mono text-[11px]"
+                >
+                  EOF
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="text-[11px] font-sans text-muted italic">
+              {interactiveEofClosed
+                ? t(locale, 'panel.eofSent')
+                : t(locale, 'panel.interactiveFinished')}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
       {/* Test Case Tabs */}
       <div className="h-7 shrink-0 bg-elevated/60 border-b border-subtle px-2 flex items-center gap-1 overflow-x-auto select-none">
         {testCases.map((tc) => {
@@ -283,8 +410,8 @@ export const StdinPanel = React.memo(function StdinPanel({
               </div>
             )}
           </>
-        )}
-      </div>
-    </div>
+        )}      </div>
+        </>
+      )}    </div>
   );
 });

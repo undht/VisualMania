@@ -158,10 +158,15 @@ export class PythonFastVm {
   private currentLine = 1;
   private activeException: PyRuntimeError | null = null;
 
-  constructor(stdinText: string, budget: TraceBudget, hooks: VmHooks = {}) {
+  constructor(
+    stdinText: string,
+    budget: TraceBudget,
+    hooks: VmHooks = {},
+    stdinOpts?: { interactiveMode?: boolean; eofClosed?: boolean }
+  ) {
     this.budget = budget;
     this.hooks = hooks;
-    this.stdin = new TrackingStdin(stdinText);
+    this.stdin = new TrackingStdin(stdinText, Boolean(stdinOpts?.interactiveMode && !stdinOpts?.eofClosed));
     this.stdout = new TrackingStdout(budget);
 
     this.ctx = {

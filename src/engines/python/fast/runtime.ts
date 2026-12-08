@@ -1,6 +1,6 @@
 import type { TraceBudget } from '../../limits';
 import type { Expr, Param, Stmt } from './ast';
-import { FastPythonFallbackError } from './errors';
+import { FastPythonFallbackError, StdinWaitError } from './errors';
 
 let nextObjId = 1;
 export function allocObjId(): number {
@@ -294,13 +294,26 @@ export class TrackingStdin {
   private buf: string;
   private pos = 0;
   public consumed = 0;
+  public interactive = false;
+  public currentLine = 1;
+  public pendingPrompt?: string;
 
-  constructor(text: string) {
+  constructor(text: string, interactive = false) {
     this.buf = text;
+    this.interactive = interactive;
+  }
+
+  private waitForInput(): never {
+    const prompt = this.pendingPrompt;
+    this.pendingPrompt = undefined;
+    throw new StdinWaitError(this.currentLine, prompt);
   }
 
   read(size = -1): string {
-    if (this.pos >= this.buf.length) return '';
+    if (this.pos >= this.buf.length) {
+      if (this.interactive) this.waitForInput();
+      return '';
+    }
     if (size < 0) {
       const out = this.buf.slice(this.pos);
       this.pos = this.buf.length;
@@ -314,8 +327,14 @@ export class TrackingStdin {
   }
 
   readline(size = -1): string {
-    if (this.pos >= this.buf.length) return '';
+    if (this.pos >= this.buf.length) {
+      if (this.interactive) this.waitForInput();
+      return '';
+    }
     const nl = this.buf.indexOf('\n', this.pos);
+    if (this.interactive && nl === -1) {
+      this.waitForInput();
+    }
     let end = nl === -1 ? this.buf.length : nl + 1;
     if (size >= 0 && this.pos + size < end) end = this.pos + size;
     const out = this.buf.slice(this.pos, end);

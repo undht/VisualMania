@@ -95,7 +95,16 @@
     "runningTests": "Ejecutando...",
     "diffTitle": "Esperado vs Obtenido",
     "collapseDrawer": "Contraer panel inferior",
-    "expandDrawer": "Expandir panel inferior"
+    "expandDrawer": "Expandir panel inferior",
+    "stdinFixed": "Fija",
+    "stdinInteractive": "Interactiva",
+    "restartInteractive": "Reiniciar sesión",
+    "awaitingInput": "Esperando entrada en línea {line} ({target})...",
+    "interactivePlaceholder": "Escribe un valor y pulsa Enter...",
+    "sendInput": "Enviar",
+    "sendEofTip": "Cerrar flujo de entrada (EOF)",
+    "eofSent": "Flujo de entrada cerrado (EOF).",
+    "interactiveFinished": "Ejecución finalizada."
   },
   "narration": {
     "empty": "Pulsa Ejecutar para iniciar la traza.",

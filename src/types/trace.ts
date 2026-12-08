@@ -296,15 +296,23 @@ export interface TraceZramHandle {
   dispose(): void;
 }
 
+export interface StdinRequestInfo {
+  line: number;
+  prompt?: string;
+  targetName?: string;
+  expectedType?: string;
+}
+
 export interface TracePayload {
   schemaVersion: '2.0.0';
   language: Language;
-  status: 'ok' | 'compile_error' | 'runtime_error' | 'step_limit_exceeded' | 'memory_limit_exceeded' | 'timeout' | 'aborted';
+  status: 'ok' | 'compile_error' | 'runtime_error' | 'step_limit_exceeded' | 'memory_limit_exceeded' | 'timeout' | 'aborted' | 'waiting_for_input';
   sourceCode: string;
   stdin: string;
   fullStdout: string;
   compileErrors?: CompileDiagnostic[];
   runtimeError?: RuntimeDiagnostic | null;
+  stdinRequest?: StdinRequestInfo;
   metadata: TraceMetadata;
   directives: VizDirective[];
   detectedViews: DetectedView[];

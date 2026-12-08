@@ -8,6 +8,8 @@ export interface PyFastWorkerRequest extends TraceLimits {
   requestId: number;
   sourceCode: string;
   stdin: string;
+  interactiveStdinMode?: boolean;
+  eofClosed?: boolean;
 }
 
 export type PyFastWorkerResponse =
@@ -24,9 +26,14 @@ export type PyFastWorkerResponse =
     };
 
 self.onmessage = ({ data }: MessageEvent<PyFastWorkerRequest>) => {
-  const { requestId, sourceCode, stdin, maxSteps, memoryMiB } = data;
+  const { requestId, sourceCode, stdin, maxSteps, memoryMiB, interactiveStdinMode, eofClosed } = data;
   try {
-    const payload = executeFastPythonTrace(sourceCode, stdin, { maxSteps, memoryMiB });
+    const payload = executeFastPythonTrace(
+      sourceCode,
+      stdin,
+      { maxSteps, memoryMiB },
+      { interactiveStdinMode, eofClosed }
+    );
     const opsBuf = packOpsProfileBuffer(buildOpsProfile(payload));
     self.postMessage(
       { type: 'FAST_RESULT', requestId, payload, opsBuf } satisfies PyFastWorkerResponse,

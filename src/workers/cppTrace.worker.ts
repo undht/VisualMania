@@ -8,6 +8,9 @@ export interface WorkerTraceRequest extends TraceLimits {
   sourceCode: string;
   stdin: string;
   strictIntOverflow?: boolean;
+  interactiveStdin?: boolean;
+  interactiveStdinMode?: boolean;
+  eofClosed?: boolean;
 }
 
 export interface WorkerTraceResponse {
@@ -18,7 +21,10 @@ export interface WorkerTraceResponse {
 
 self.onmessage = ({ data }: MessageEvent<WorkerTraceRequest>) => {
   const { requestId, sourceCode, stdin } = data;
-  const payload = executeCppTrace(sourceCode, stdin, data);
+  const payload = executeCppTrace(sourceCode, stdin, {
+    ...data,
+    interactiveStdin: Boolean(data.interactiveStdin ?? (data.interactiveStdinMode && !data.eofClosed)),
+  });
   const opsBuf = packOpsProfileBuffer(buildOpsProfile(payload));
   self.postMessage({ requestId, payload, opsBuf } satisfies WorkerTraceResponse, [opsBuf]);
 };

@@ -95,7 +95,16 @@
     "runningTests": "Running...",
     "diffTitle": "Expected vs Actual",
     "collapseDrawer": "Collapse bottom drawer",
-    "expandDrawer": "Expand bottom drawer"
+    "expandDrawer": "Expand bottom drawer",
+    "stdinFixed": "Fixed",
+    "stdinInteractive": "Interactive",
+    "restartInteractive": "Restart session",
+    "awaitingInput": "Waiting for input at line {line} ({target})...",
+    "interactivePlaceholder": "Type a value and press Enter...",
+    "sendInput": "Send",
+    "sendEofTip": "Close input stream (EOF)",
+    "eofSent": "Input stream closed (EOF).",
+    "interactiveFinished": "Execution finished."
   },
   "narration": {
     "empty": "Press Run & Trace to execute.",
