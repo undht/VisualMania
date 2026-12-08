@@ -1,13 +1,12 @@
 import type { TraceBudget } from '../engines/limits';
 import type {
   ArrayValue,
-  BitsetValue,
   CompactCallFrame,
   KeyframeSnapshot,
-  PairValue,
   PrimitiveRole,
   PrimitiveValue,
   ResolvedStepState,
+  StepEventType,
   StepStateDiff,
   StlAssociativeEntry,
   StlAssociativeValue,
@@ -15,6 +14,7 @@ import type {
   StlLinearValue,
   StructValue,
   TracePayload,
+  TraceStep,
   TraceValue,
 } from './trace';
 
@@ -80,27 +80,32 @@ export function readArrayElements(arr: ArrayValue): readonly number[] {
   return out;
 }
 
-function buildArrayChunks(elements: readonly number[]): number[][] {
-  const chunks: number[][] = [];
+function buildArrayChunks(elements: readonly number[]): Uint32Array[] {
+  const chunks: Uint32Array[] = [];
   for (let i = 0; i < elements.length; i += ARRAY_CHUNK_SIZE) {
-    chunks.push(elements.slice(i, i + ARRAY_CHUNK_SIZE));
+    const end = Math.min(elements.length, i + ARRAY_CHUNK_SIZE);
+    const chunk = new Uint32Array(end - i);
+    for (let j = i; j < end; j++) chunk[j - i] = elements[j];
+    chunks.push(chunk);
   }
   return chunks;
 }
 
+const MAX_INTERN_ENTRIES = 32_768;
+
 /**
- * Allocates immutable TraceValue entries with deduplication for small primitives
- * and structural-sharing CoW helpers for containers.
+ * Allocates immutable TraceValue entries with bounded deduplication for primitives
+ * and small composite structures plus structural-sharing Uint32Array CoW chunks.
  */
 export class ValuePoolBuilder {
-  private readonly countedChunks = new WeakSet<readonly number[]>();
+  private readonly countedChunks = new WeakSet<readonly number[] | Uint32Array>();
   constructor(private readonly budget?: TraceBudget) {}
   private append(node: TraceValue) {
     if (this.budget && node.kind === 'array' && node.chunks) {
       this.budget.charge(160 + 8 * node.chunks.length);
       for (const chunk of node.chunks) {
         if (!this.countedChunks.has(chunk)) {
-          this.budget.charge(32 + 8 * chunk.length);
+          this.budget.charge(32 + (chunk instanceof Uint32Array ? 4 : 8) * chunk.length);
           this.countedChunks.add(chunk);
         }
       }
@@ -109,6 +114,18 @@ export class ValuePoolBuilder {
   }
   private readonly pool: TraceValue[] = [];
   private readonly primitiveIntern = new Map<string, number>();
+  private readonly structIntern = new Map<string, number>();
+
+  private internComposite(key: string, build: () => TraceValue): number {
+    const existing = this.structIntern.get(key);
+    if (existing !== undefined) return existing;
+    const vid = this.pool.length;
+    this.append(build());
+    if (this.structIntern.size < MAX_INTERN_ENTRIES) {
+      this.structIntern.set(key, vid);
+    }
+    return vid;
+  }
 
   allocPrimitive(
     value: number | string | boolean,
@@ -118,7 +135,7 @@ export class ValuePoolBuilder {
     const canIntern =
       typeof value === 'boolean' ||
       typeof value === 'number' ||
-      (typeof value === 'string' && value.length <= 32);
+      (typeof value === 'string' && value.length <= 64);
 
     if (canIntern) {
       const key = `${typeName}|${role}|${typeof value}|${String(value)}`;
@@ -127,7 +144,9 @@ export class ValuePoolBuilder {
       const vid = this.pool.length;
       const node: PrimitiveValue = { kind: 'primitive', typeName, value, role };
       this.append(node);
-      this.primitiveIntern.set(key, vid);
+      if (this.primitiveIntern.size < MAX_INTERN_ENTRIES) {
+        this.primitiveIntern.set(key, vid);
+      }
       return vid;
     }
 
@@ -142,9 +161,9 @@ export class ValuePoolBuilder {
     capacity?: number,
     is2D?: boolean
   ): number {
-    const vid = this.pool.length;
     const cap = capacity ?? elementVids.length;
     if (elementVids.length > ARRAY_CHUNK_SIZE) {
+      const vid = this.pool.length;
       const node: ArrayValue = {
         kind: 'array',
         typeName,
@@ -157,20 +176,27 @@ export class ValuePoolBuilder {
       this.append(node);
       return vid;
     }
-    const node: ArrayValue = {
+    const build = (): ArrayValue => ({
       kind: 'array',
       typeName,
       elementVids: [...elementVids],
       capacity: cap,
       is2D,
-    };
-    this.append(node);
+    });
+    if (elementVids.length <= 16) {
+      return this.internComposite(
+        `A|${typeName}|${cap}|${is2D ? 1 : 0}|${elementVids.join(',')}`,
+        build
+      );
+    }
+    const vid = this.pool.length;
+    this.append(build());
     return vid;
   }
 
   private allocChunkedArray(
     typeName: string,
-    chunks: readonly (readonly number[])[],
+    chunks: readonly (readonly number[] | Uint32Array)[],
     length: number,
     capacity: number,
     is2D?: boolean
@@ -194,14 +220,17 @@ export class ValuePoolBuilder {
     typeName: string,
     elementVids: readonly number[]
   ): number {
-    const vid = this.pool.length;
-    const node: StlLinearValue = {
+    const build = (): StlLinearValue => ({
       kind: 'stl_linear',
       container,
       typeName,
       elementVids: [...elementVids],
-    };
-    this.append(node);
+    });
+    if (elementVids.length <= 16) {
+      return this.internComposite(`L|${container}|${typeName}|${elementVids.join(',')}`, build);
+    }
+    const vid = this.pool.length;
+    this.append(build());
     return vid;
   }
 
@@ -211,15 +240,21 @@ export class ValuePoolBuilder {
     isMinHeap: boolean,
     heapNodeVids: readonly number[]
   ): number {
-    const vid = this.pool.length;
-    const node: StlHeapValue = {
+    const build = (): StlHeapValue => ({
       kind: 'stl_heap',
       container,
       typeName,
       isMinHeap,
       heapNodeVids: [...heapNodeVids],
-    };
-    this.append(node);
+    });
+    if (heapNodeVids.length <= 16) {
+      return this.internComposite(
+        `H|${container}|${typeName}|${isMinHeap ? 1 : 0}|${heapNodeVids.join(',')}`,
+        build
+      );
+    }
+    const vid = this.pool.length;
+    this.append(build());
     return vid;
   }
 
@@ -240,25 +275,35 @@ export class ValuePoolBuilder {
   }
 
   allocPair(typeName: string, firstVid: number, secondVid: number): number {
-    const vid = this.pool.length;
-    const node: PairValue = { kind: 'pair', typeName, firstVid, secondVid };
-    this.append(node);
-    return vid;
+    return this.internComposite(`P|${typeName}|${firstVid}|${secondVid}`, () => ({
+      kind: 'pair',
+      typeName,
+      firstVid,
+      secondVid,
+    }));
   }
 
   allocStruct(typeName: string, fields: Record<string, number>): number {
+    const keys = Object.keys(fields);
+    const build = (): StructValue => ({ kind: 'struct', typeName, fields: { ...fields } });
+    if (keys.length <= 8) {
+      keys.sort();
+      const fp = keys.map((k) => `${k}=${fields[k]}`).join(',');
+      return this.internComposite(`S|${typeName}|${fp}`, build);
+    }
     const vid = this.pool.length;
-    const node: StructValue = { kind: 'struct', typeName, fields: { ...fields } };
-    this.append(node);
+    this.append(build());
     return vid;
   }
 
   allocBitset(typeName: string, width: number, bits: string): number {
-    const vid = this.pool.length;
     const normalized = bits.padStart(width, '0').slice(-width);
-    const node: BitsetValue = { kind: 'bitset', typeName, width, bits: normalized };
-    this.append(node);
-    return vid;
+    return this.internComposite(`B|${typeName}|${width}|${normalized}`, () => ({
+      kind: 'bitset',
+      typeName,
+      width,
+      bits: normalized,
+    }));
   }
 
   get(vid: number): TraceValue {
@@ -275,7 +320,9 @@ export class ValuePoolBuilder {
       const chunkIdx = Math.floor(index / ARRAY_CHUNK_SIZE);
       const offset = index % ARRAY_CHUNK_SIZE;
       const nextChunks = [...arr.chunks];
-      const modifiedChunk = [...(nextChunks[chunkIdx] ?? [])];
+      const src = nextChunks[chunkIdx];
+      const modifiedChunk = new Uint32Array(Math.max(src?.length ?? 0, offset + 1));
+      if (src) modifiedChunk.set(src);
       modifiedChunk[offset] = valueVid;
       nextChunks[chunkIdx] = modifiedChunk;
       return this.allocChunkedArray(arr.typeName, nextChunks, len, arr.capacity, arr.is2D);
@@ -303,9 +350,12 @@ export class ValuePoolBuilder {
       const nextChunks = [...arr.chunks];
       const lastChunk = nextChunks[nextChunks.length - 1];
       if (lastChunk && lastChunk.length < ARRAY_CHUNK_SIZE) {
-        nextChunks[nextChunks.length - 1] = [...lastChunk, valueVid];
+        const grown = new Uint32Array(lastChunk.length + 1);
+        grown.set(lastChunk);
+        grown[lastChunk.length] = valueVid;
+        nextChunks[nextChunks.length - 1] = grown;
       } else {
-        nextChunks.push([valueVid]);
+        nextChunks.push(new Uint32Array([valueVid]));
       }
       return this.allocChunkedArray(arr.typeName, nextChunks, nextLen, nextCap, arr.is2D);
     }
@@ -503,10 +553,51 @@ export function clearStepCache(): void {
   stepCacheByTrace = new WeakMap<TracePayload, Map<number, ResolvedStepState>>();
 }
 
+const DECODED_MILESTONES: ReadonlyArray<TraceStep['milestone']> = [
+  undefined,
+  'call',
+  'return',
+  'output',
+];
+const DECODED_EVENTS: ReadonlyArray<StepEventType> = [
+  'line',
+  'call',
+  'return',
+  'io_read',
+  'io_write',
+];
+
+export function getStepLine(trace: TracePayload | null, stepIndex: number): number {
+  if (!trace || trace.steps.length === 0) return 1;
+  const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
+  if (trace.zram) return trace.zram.stepLines[clamped] ?? 1;
+  return trace.steps[clamped]?.line ?? 1;
+}
+
+export function getStepMilestone(
+  trace: TracePayload | null,
+  stepIndex: number
+): TraceStep['milestone'] {
+  if (!trace || trace.steps.length === 0) return undefined;
+  const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
+  if (trace.zram) return DECODED_MILESTONES[trace.zram.milestones[clamped]];
+  return trace.steps[clamped]?.milestone;
+}
+
+export function getStepEventType(trace: TracePayload | null, stepIndex: number): StepEventType {
+  if (!trace || trace.steps.length === 0) return 'line';
+  const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
+  if (trace.zram) return DECODED_EVENTS[trace.zram.eventTypes[clamped]] ?? 'line';
+  return trace.steps[clamped]?.eventType ?? 'line';
+}
+
 export function getStdoutAtStep(trace: TracePayload | null, stepIndex: number): string {
   if (!trace || trace.steps.length === 0) return '';
   const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
-  return trace.fullStdout.slice(0, trace.steps[clamped].io.stdoutLen);
+  const len = trace.zram
+    ? (trace.zram.stdoutLens[clamped] ?? 0)
+    : (trace.steps[clamped]?.io.stdoutLen ?? 0);
+  return trace.fullStdout.slice(0, len);
 }
 
 /**
@@ -521,7 +612,10 @@ export function resolveStepState(
   if (!trace || trace.steps.length === 0) return null;
   const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
 
+  if (!trace.steps[clamped]) return null;
+
   if (lastResolvedTrace === trace && lastResolvedIdx === clamped && lastResolvedState) {
+    trace.zram?.prefetchAround(clamped);
     return lastResolvedState;
   }
 
@@ -539,6 +633,7 @@ export function resolveStepState(
     lastResolvedTrace = trace;
     lastResolvedIdx = clamped;
     lastResolvedState = cached;
+    trace.zram?.prefetchAround(clamped);
     return cached;
   }
 
@@ -551,10 +646,12 @@ export function resolveStepState(
 
   const prevCached = clamped > keyframeIdx ? stepCache.get(clamped - 1) : undefined;
   if (prevCached) {
+    const targetStep = trace.steps[clamped];
+    if (!targetStep) return null;
     startIdx = clamped;
     globals = { ...prevCached.globals };
     callStack = prevCached.callStack.map(cloneFrame);
-    applyStepDiff(globals, callStack, trace.steps[clamped].diff);
+    applyStepDiff(globals, callStack, targetStep.diff);
   } else {
     const kf: KeyframeSnapshot | undefined = trace.keyframes[keyframeIdx];
     if (kf) {
@@ -567,7 +664,9 @@ export function resolveStepState(
       startIdx = 0;
     }
     for (let i = startIdx; i <= clamped; i++) {
-      applyStepDiff(globals, callStack, trace.steps[i].diff);
+      const st = trace.steps[i];
+      if (!st) return null;
+      applyStepDiff(globals, callStack, st.diff);
     }
   }
 
@@ -593,6 +692,7 @@ export function resolveStepState(
   lastResolvedTrace = trace;
   lastResolvedIdx = clamped;
   lastResolvedState = resolved;
+  trace.zram?.prefetchAround(clamped);
   return resolved;
 }
 

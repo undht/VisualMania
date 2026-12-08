@@ -11,18 +11,22 @@ import type {
   ThemeMode,
   TracePayload,
 } from '../types/trace';
-import { clearStepCache, resolveStepState } from '../types/traceHelpers';
+import { clearStepCache, getStepLine, resolveStepState } from '../types/traceHelpers';
+import { attachTraceZram } from '../types/traceZram';
 import { type TestCaseKind, generateCpTestCase } from '../utils/testCaseGen';
 import { type PyodideStatus, createTraceRunner, workbenchRunner } from '../workers/traceClient';
 import { DEFAULT_LIMITS, normalizeLimits, type TraceLimits } from '../engines/limits';
 
 let generation = 0;
+let stepJumpSeq = 0;
 let toastSeq = 0;
 const batchRunner = createTraceRunner();
 
-function invalidate() {
+function invalidate(prevTrace?: TracePayload | null) {
   generation++;
+  stepJumpSeq++;
   workbenchRunner.cancel();
+  prevTrace?.zram?.dispose();
   clearStepCache();
   return {
     trace: null,
@@ -258,6 +262,7 @@ export interface WorkbenchState {
   toggleMaximize: (panelId: string | null) => void;
   setActiveDrawerTab: (tab: DrawerTab) => void;
   toggleDrawerCollapsed: () => void;
+  reclaimBackgroundMemory: (reclaimWorkers?: boolean) => void;
 
   // Paso 4 & batch test actions
   addTestCase: () => void;
@@ -281,7 +286,30 @@ export interface WorkbenchState {
 
 export const useWorkbenchStore = create<WorkbenchState>()(
   persist(
-    (set, get) => ({
+    (set, get) => {
+      const navigateToStep = (target: number) => {
+        const { trace } = get();
+        if (!trace || trace.steps.length === 0) {
+          set({ isPlaying: false, pendingPredictionStep: null, stepIndex: 0 });
+          return;
+        }
+        const max = trace.steps.length - 1;
+        const clamped = Math.max(0, Math.min(target, max));
+        if (!trace.zram || trace.zram.isStepHot(clamped)) {
+          trace.zram?.prefetchAround(clamped);
+          set({ isPlaying: false, pendingPredictionStep: null, stepIndex: clamped });
+          return;
+        }
+        const seq = ++stepJumpSeq;
+        set({ isPlaying: false, pendingPredictionStep: null });
+        void trace.zram.ensureStepHot(clamped).then(() => {
+          if (seq !== stepJumpSeq || get().trace !== trace) return;
+          trace.zram?.prefetchAround(clamped);
+          set({ isPlaying: false, pendingPredictionStep: null, stepIndex: clamped });
+        });
+      };
+
+      return {
       limits: DEFAULT_LIMITS,
       setLimits: limits => set({ limits: normalizeLimits(limits) }),
       strictIntOverflow: false,
@@ -292,7 +320,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const backup = get().sharedBackup;
         if (backup) {
           if (backup.language !== 'python') workbenchRunner.releasePython();
-          set({ ...backup, ...invalidate(), sharedBackup: null, sharedStep: undefined, versusMode: false, batchResults: {} });
+          set({ ...backup, ...invalidate(get().trace), sharedBackup: null, sharedStep: undefined, versusMode: false, batchResults: {} });
         }
       },
       language: 'cpp',
@@ -363,13 +391,26 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           },
           { strictIntOverflow }
         );
-        if (id !== generation) return;
+        if (id !== generation) {
+          payload.zram?.dispose();
+          return;
+        }
 
         const maxIdx = Math.max(0, payload.steps.length - 1);
         const nextStep =
           targetStepIndex !== undefined
             ? Math.max(0, Math.min(targetStepIndex, maxIdx))
             : 0;
+
+        if (payload.zram && !payload.zram.isStepHot(nextStep)) {
+          await payload.zram.ensureStepHot(nextStep);
+          if (id !== generation) {
+            payload.zram.dispose();
+            return;
+          }
+        }
+        payload.zram?.prefetchAround(nextStep);
+        get().trace?.zram?.dispose();
 
         set({
           sharedStep: undefined,
@@ -392,7 +433,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       },
 
       selectPreset: (presetId) => {
-        const { language, drafts, testCases, activeTestCaseId } = get();
+        const { language, drafts, testCases, activeTestCaseId, trace } = get();
         const catalog = language === 'python' ? PYTHON_PRESETS : CPP_PRESETS;
         const preset = catalog.find((p) => p.id === presetId);
         if (!preset) return;
@@ -400,7 +441,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           tc.id === activeTestCaseId ? { ...tc, stdin: preset.stdin } : tc
         );
         set({
-          ...invalidate(),
+          ...invalidate(trace),
           selectedPresetId: preset.id,
           code: preset.code,
           stdin: preset.stdin,
@@ -457,13 +498,13 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         })),
 
       setLanguage: (nextLang) => {
-        const { language, selectedPresetId, code, stdin, drafts, testCases, activeTestCaseId } = get();
+        const { language, selectedPresetId, code, stdin, drafts, testCases, activeTestCaseId, trace } = get();
         if (nextLang === language) return;
 
         if (nextLang === 'cpp') {
           workbenchRunner.releasePython();
         }
-        const reset = invalidate();
+        const reset = invalidate(trace);
 
         const updatedDrafts: Record<Language, LanguageDraft> = {
           cpp: drafts?.cpp ? { ...drafts.cpp } : { ...DEFAULT_DRAFTS.cpp },
@@ -508,38 +549,40 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           const total = s.trace?.steps.length ?? 0;
           if (total <= 1) return { isPlaying: false };
           if (!s.isPlaying && s.stepIndex >= total - 1) {
+            if (s.trace?.zram && !s.trace.zram.isStepHot(0)) {
+              void s.trace.zram.ensureStepHot(0);
+            }
             return { stepIndex: 0, isPlaying: true, pendingPredictionStep: null };
           }
           return { isPlaying: !s.isPlaying, pendingPredictionStep: null };
         }),
 
-      setStepIndex: (index) =>
-        set((s) => {
-          const max = Math.max(0, (s.trace?.steps.length ?? 1) - 1);
-          return {
-            isPlaying: false,
-            pendingPredictionStep: null,
-            stepIndex: Math.max(0, Math.min(index, max)),
-          };
-        }),
+      setStepIndex: (index) => navigateToStep(index),
 
-      advancePlaybackStep: (breakpoints) =>
-        set((s) => {
-          if (!s.isPlaying || !s.trace || s.trace.steps.length === 0) {
-            return { isPlaying: false };
-          }
-          const max = s.trace.steps.length - 1;
-          if (s.stepIndex >= max) {
-            return { isPlaying: false };
-          }
-          const next = Math.min(max, s.stepIndex + 1);
-          const nextLine = s.trace.steps[next]?.line;
-          const hitBp = Boolean(nextLine && breakpoints.has(nextLine));
-          return {
-            stepIndex: next,
-            isPlaying: next < max && !hitBp,
-          };
-        }),
+      advancePlaybackStep: (breakpoints) => {
+        const st = get();
+        if (!st.isPlaying || !st.trace || st.trace.steps.length === 0) {
+          if (st.isPlaying) set({ isPlaying: false });
+          return;
+        }
+        const max = st.trace.steps.length - 1;
+        if (st.stepIndex >= max) {
+          set({ isPlaying: false });
+          return;
+        }
+        const next = Math.min(max, st.stepIndex + 1);
+        if (st.trace.zram && !st.trace.zram.isStepHot(next)) {
+          void st.trace.zram.ensureStepHot(next);
+          return;
+        }
+        st.trace.zram?.prefetchAround(next);
+        const nextLine = getStepLine(st.trace, next);
+        const hitBp = Boolean(nextLine && breakpoints.has(nextLine));
+        set({
+          stepIndex: next,
+          isPlaying: next < max && !hitBp,
+        });
+      },
 
       stepForward: () => {
         const { trace, stepIndex, predictMode, pendingPredictionStep, locale } = get();
@@ -547,6 +590,21 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         if (stepIndex >= max) return;
 
         if (predictMode && pendingPredictionStep !== stepIndex) {
+          const nextIdx = stepIndex + 1;
+          if (trace?.zram && !trace.zram.isStepHot(nextIdx)) {
+            const seq = ++stepJumpSeq;
+            set({ isPlaying: false });
+            void trace.zram.ensureStepHot(nextIdx).then(() => {
+              if (seq !== stepJumpSeq || get().trace !== trace) return;
+              const prompt = buildPredictionPrompt(trace, stepIndex, locale);
+              if (prompt) {
+                set({ isPlaying: false, pendingPredictionStep: stepIndex });
+              } else {
+                navigateToStep(nextIdx);
+              }
+            });
+            return;
+          }
           const prompt = buildPredictionPrompt(trace, stepIndex, locale);
           if (prompt) {
             set({ isPlaying: false, pendingPredictionStep: stepIndex });
@@ -554,38 +612,66 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           }
         }
 
-        set({
-          isPlaying: false,
-          pendingPredictionStep: null,
-          stepIndex: Math.min(max, stepIndex + 1),
-        });
+        navigateToStep(stepIndex + 1);
       },
 
-      stepBackward: () =>
-        set((s) => ({
-          isPlaying: false,
-          pendingPredictionStep: null,
-          stepIndex: Math.max(0, s.stepIndex - 1),
-        })),
+      stepBackward: () => navigateToStep(get().stepIndex - 1),
 
       stepOver: () => {
         const { trace, stepIndex } = get();
         if (!trace || trace.steps.length === 0) return;
+
+        const runAsyncFrom = (startStep: number, baseDepthArg: number | null) => {
+          if (!trace.zram) return;
+          const seq = ++stepJumpSeq;
+          set({ isPlaying: false, pendingPredictionStep: null });
+          void (async () => {
+            let baseDepth = baseDepthArg;
+            if (baseDepth === null) {
+              if (!trace.zram!.isStepHot(stepIndex)) {
+                await trace.zram!.ensureStepHot(stepIndex);
+              }
+              if (seq !== stepJumpSeq || get().trace !== trace) return;
+              const initSt = resolveStepState(trace, stepIndex);
+              if (!initSt) return;
+              baseDepth = initSt.callStack.length;
+            }
+            for (let i = startStep; i < trace.steps.length; i++) {
+              if (seq !== stepJumpSeq || get().trace !== trace) return;
+              if (!trace.zram!.isStepHot(i)) {
+                await trace.zram!.ensureStepHot(i);
+                if (seq !== stepJumpSeq || get().trace !== trace) return;
+              }
+              const st = resolveStepState(trace, i);
+              if (st && st.callStack.length <= baseDepth) {
+                navigateToStep(i);
+                return;
+              }
+            }
+            if (seq === stepJumpSeq && get().trace === trace) {
+              navigateToStep(trace.steps.length - 1);
+            }
+          })();
+        };
+
         const resolved = resolveStepState(trace, stepIndex);
-        if (!resolved) return;
+        if (!resolved) {
+          runAsyncFrom(stepIndex + 1, null);
+          return;
+        }
         const baseDepth = resolved.callStack.length;
         for (let i = stepIndex + 1; i < trace.steps.length; i++) {
+          if (trace.zram && !trace.zram.isStepHot(i)) {
+            runAsyncFrom(i, baseDepth);
+            return;
+          }
           const st = resolveStepState(trace, i);
           if (st && st.callStack.length <= baseDepth) {
-            set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+            navigateToStep(i);
             return;
           }
         }
-        set({
-          isPlaying: false,
-          pendingPredictionStep: null,
-          stepIndex: trace.steps.length - 1,
-        });
+        navigateToStep(trace.steps.length - 1);
       },
 
       jumpToNextBreakpoint: () => {
@@ -593,8 +679,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         if (!trace || breakpoints.length === 0) return;
         const bpSet = new Set(breakpoints);
         for (let i = stepIndex + 1; i < trace.steps.length; i++) {
-          if (bpSet.has(trace.steps[i].line)) {
-            set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+          if (bpSet.has(getStepLine(trace, i))) {
+            navigateToStep(i);
             return;
           }
         }
@@ -603,18 +689,80 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       jumpToNextWrite: (varName, direction = 'next') => {
         const { trace, stepIndex } = get();
         if (!trace || trace.steps.length === 0) return false;
+        const n = trace.steps.length;
+
+        const runAsyncWrite = (startIdx: number): boolean => {
+          const zram = trace.zram;
+          if (!zram) return false;
+          const ps = zram.pageSize;
+          const step = direction === 'prev' ? -1 : 1;
+          let hasCandidate = false;
+          for (let j = startIdx; j >= 0 && j < n; j += step) {
+            const pIdx = Math.floor(j / ps);
+            if (!zram.isPageHot(pIdx)) {
+              if (zram.pageHasVarMutation(pIdx, varName)) {
+                hasCandidate = true;
+                break;
+              }
+              j = direction === 'prev' ? pIdx * ps : Math.min(n - 1, (pIdx + 1) * ps - 1);
+            } else if (trace.steps[j]?.mutations.some((m) => m.variableName === varName)) {
+              hasCandidate = true;
+              break;
+            }
+          }
+          if (!hasCandidate) return false;
+
+          const seq = ++stepJumpSeq;
+          set({ isPlaying: false, pendingPredictionStep: null });
+          void (async () => {
+            for (let j = startIdx; j >= 0 && j < n; j += step) {
+              if (seq !== stepJumpSeq || get().trace !== trace) return;
+              const pIdx = Math.floor(j / ps);
+              if (!zram.isPageHot(pIdx)) {
+                if (!zram.pageHasVarMutation(pIdx, varName)) {
+                  j = direction === 'prev' ? pIdx * ps : Math.min(n - 1, (pIdx + 1) * ps - 1);
+                  continue;
+                }
+                await zram.ensureStepHot(j);
+                if (seq !== stepJumpSeq || get().trace !== trace) return;
+              }
+              if (trace.steps[j]?.mutations.some((m) => m.variableName === varName)) {
+                navigateToStep(j);
+                return;
+              }
+            }
+          })();
+          return true;
+        };
+
         if (direction === 'prev') {
           for (let i = stepIndex - 1; i >= 0; i--) {
-            if (trace.steps[i].mutations.some((m) => m.variableName === varName)) {
-              set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+            if (trace.zram && !trace.zram.isStepHot(i)) {
+              const pIdx = Math.floor(i / trace.zram.pageSize);
+              if (!trace.zram.pageHasVarMutation(pIdx, varName)) {
+                i = pIdx * trace.zram.pageSize;
+                continue;
+              }
+              return runAsyncWrite(i);
+            }
+            if (trace.steps[i]?.mutations.some((m) => m.variableName === varName)) {
+              navigateToStep(i);
               return true;
             }
           }
           return false;
         }
-        for (let i = stepIndex + 1; i < trace.steps.length; i++) {
-          if (trace.steps[i].mutations.some((m) => m.variableName === varName)) {
-            set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+        for (let i = stepIndex + 1; i < n; i++) {
+          if (trace.zram && !trace.zram.isStepHot(i)) {
+            const pIdx = Math.floor(i / trace.zram.pageSize);
+            if (!trace.zram.pageHasVarMutation(pIdx, varName)) {
+              i = Math.min(n - 1, (pIdx + 1) * trace.zram.pageSize - 1);
+              continue;
+            }
+            return runAsyncWrite(i);
+          }
+          if (trace.steps[i]?.mutations.some((m) => m.variableName === varName)) {
+            navigateToStep(i);
             return true;
           }
         }
@@ -626,14 +774,54 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const expr = (exprArg ?? conditionalBreakpoint).trim();
         if (!trace || !expr) return null;
         for (let i = stepIndex + 1; i < trace.steps.length; i++) {
+          if (trace.zram && !trace.zram.isStepHot(i)) {
+            const seq = ++stepJumpSeq;
+            set({ isPlaying: false, pendingPredictionStep: null });
+            void (async () => {
+              for (let j = i; j < trace.steps.length; j++) {
+                if (seq !== stepJumpSeq || get().trace !== trace) return;
+                if (!trace.zram!.isStepHot(j)) {
+                  await trace.zram!.ensureStepHot(j);
+                  if (seq !== stepJumpSeq || get().trace !== trace) return;
+                }
+                const resolved = resolveStepState(trace, j);
+                const ev = evaluateWatchExpression(expr, trace, resolved);
+                if (ev.ok && ev.truthy) {
+                  navigateToStep(j);
+                  return;
+                }
+              }
+            })();
+            return null;
+          }
           const resolved = resolveStepState(trace, i);
           const ev = evaluateWatchExpression(expr, trace, resolved);
           if (ev.ok && ev.truthy) {
-            set({ isPlaying: false, pendingPredictionStep: null, stepIndex: i });
+            navigateToStep(i);
             return i;
           }
         }
         return null;
+      },
+
+      reclaimBackgroundMemory: (reclaimWorkers = true) => {
+        clearStepCache();
+        if (reclaimWorkers) {
+          workbenchRunner.reclaimIdleMemory();
+          batchRunner.reclaimIdleMemory();
+        }
+        const { trace, stepIndex } = get();
+        if (!trace || trace.steps.length < 64) return;
+        const zram =
+          trace.zram ??
+          attachTraceZram(trace, {
+            minSteps: 64,
+            keepStepIndex: stepIndex,
+            autoCompress: false,
+          });
+        if (zram) {
+          void zram.compressAllCold(stepIndex, 1);
+        }
       },
 
       addWatchExpr: (expr) =>
@@ -728,7 +916,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             stdin: '',
           };
           return {
-            ...invalidate(),
+            ...invalidate(s.trace),
             drafts: { ...s.drafts, [s.language]: { ...s.drafts[s.language], stdin: '' } },
             testCases: [...s.testCases, nextItem],
             activeTestCaseId: id,
@@ -737,11 +925,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         }),
 
       selectTestCase: (id) => {
-        const { testCases } = get();
+        const { testCases, trace } = get();
         const found = testCases.find((tc) => tc.id === id);
         if (!found) return;
         set((s) => ({
-          ...invalidate(),
+          ...invalidate(trace),
           activeTestCaseId: found.id,
           stdin: found.stdin,
           drafts: {
@@ -763,7 +951,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           const nextActive =
             s.activeTestCaseId === id ? filtered[0] : filtered.find((t) => t.id === s.activeTestCaseId) ?? filtered[0];
           return {
-            ...(nextActive.id !== s.activeTestCaseId ? invalidate() : {}),
+            ...(nextActive.id !== s.activeTestCaseId ? invalidate(s.trace) : {}),
             drafts: { ...s.drafts, [s.language]: { ...s.drafts[s.language], stdin: nextActive.stdin } },
             testCases: filtered,
             activeTestCaseId: nextActive.id,
@@ -821,6 +1009,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
               payload.compileErrors?.[0]?.message ??
               (payload.status !== 'ok' ? payload.status : undefined),
           };
+          payload.zram?.dispose();
           set({ batchResults: { ...results } });
         }
         set({ isRunningBatch: false });
@@ -839,27 +1028,23 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           isPlaying: false,
         })),
 
-      clearPendingPrediction: () =>
-        set((s) => {
-          const max = Math.max(0, (s.trace?.steps.length ?? 1) - 1);
-          return {
-            pendingPredictionStep: null,
-            stepIndex: Math.min(max, s.stepIndex + 1),
-          };
-        }),
+      clearPendingPrediction: () => {
+        const nextIdx = get().stepIndex + 1;
+        set({ pendingPredictionStep: null });
+        navigateToStep(nextIdx);
+      },
 
-      recordPredictionResult: (wasCorrect) =>
-        set((s) => {
-          const max = Math.max(0, (s.trace?.steps.length ?? 1) - 1);
-          return {
-            pendingPredictionStep: null,
-            predictStats: {
-              correct: s.predictStats.correct + (wasCorrect ? 1 : 0),
-              total: s.predictStats.total + 1,
-            },
-            stepIndex: Math.min(max, s.stepIndex + 1),
-          };
-        }),
+      recordPredictionResult: (wasCorrect) => {
+        const { predictStats, stepIndex } = get();
+        set({
+          pendingPredictionStep: null,
+          predictStats: {
+            correct: predictStats.correct + (wasCorrect ? 1 : 0),
+            total: predictStats.total + 1,
+          },
+        });
+        navigateToStep(stepIndex + 1);
+      },
 
       toggleVersusMode: () =>
         set((s) => ({
@@ -869,7 +1054,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         })),
 
       restoreSharedState: async (shared) => {
-        const { drafts, testCases, activeTestCaseId } = get();
+        const { drafts, testCases, activeTestCaseId, trace } = get();
         const backup = get().sharedBackup ?? workspace(get());
         const updatedDrafts: Record<Language, LanguageDraft> = {
           cpp: drafts?.cpp ? { ...drafts.cpp } : { ...DEFAULT_DRAFTS.cpp },
@@ -881,7 +1066,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           stdin: shared.i,
         };
         set({
-          ...invalidate(),
+          ...invalidate(trace),
           sharedBackup: backup,
           sharedStep: shared.s,
           codeViewMode: 'full',
@@ -899,7 +1084,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           isPlaying: false,
         });
       },
-    }),
+      };
+    },
     {
       name: 'visualmania_workbench_v1',
       storage: debouncedStorage,

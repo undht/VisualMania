@@ -1,5 +1,5 @@
 import type { Language, TracePayload } from '../types/trace';
-import { parseTraceBigInt } from '../types/traceHelpers';
+import { getStepLine, parseTraceBigInt } from '../types/traceHelpers';
 
 export interface CpTrap {
   id: string;
@@ -120,7 +120,7 @@ export function detectCpTraps(
       id: 'infinite_loop',
       key: 'traps.infiniteOrBase',
       severity: 'error',
-      line: trace?.steps[trace.steps.length - 1]?.line ?? 1,
+      line: trace && trace.steps.length > 0 ? getStepLine(trace, trace.steps.length - 1) : 1,
     });
   }
 

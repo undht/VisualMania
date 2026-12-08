@@ -22,7 +22,7 @@ export interface ArrayValue {
   readonly kind: 'array';
   readonly typeName: string;
   readonly elementVids: readonly number[];
-  readonly chunks?: readonly (readonly number[])[];
+  readonly chunks?: readonly (readonly number[] | Uint32Array)[];
   readonly length?: number;
   readonly capacity: number;
   readonly is2D?: boolean;
@@ -237,6 +237,33 @@ export interface TraceMetadata {
   interactiveMode: boolean;
 }
 
+export interface TraceZramStats {
+  totalPages: number;
+  hotPages: number;
+  compressedPages: number;
+  rawBytes: number;
+  compressedBytes: number;
+  ratio: number;
+}
+
+export interface TraceZramHandle {
+  readonly pageSize: number;
+  readonly totalSteps: number;
+  readonly stepLines: Uint32Array;
+  readonly stdoutLens: Uint32Array;
+  readonly milestones: Uint8Array;
+  readonly eventTypes: Uint8Array;
+  isPageHot(pageIdx: number): boolean;
+  isStepHot(stepIndex: number): boolean;
+  ensureStepHot(stepIndex: number): Promise<void>;
+  prefetchAround(stepIndex: number): void;
+  evictColdPages(keepStepIndex: number, maxHotPages?: number): void;
+  compressAllCold(keepStepIndex: number, maxHotPages?: number): Promise<void>;
+  pageHasVarMutation(pageIdx: number, varName: string): boolean;
+  getStats(): TraceZramStats;
+  dispose(): void;
+}
+
 export interface TracePayload {
   schemaVersion: '2.0.0';
   language: Language;
@@ -263,6 +290,7 @@ export interface TracePayload {
     stlOps: Uint32Array;
     totalOps: Uint32Array;
   };
+  zram?: TraceZramHandle;
 }
 
 export interface ResolvedStepState {

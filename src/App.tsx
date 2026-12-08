@@ -118,6 +118,32 @@ export default function App() {
     document.title = 'VisualMania';
   }, []);
 
+  // Reclaim RAM aggressively when the tab is backgrounded
+  useEffect(() => {
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const onVisibility = () => {
+      const st = useWorkbenchStore.getState();
+      if (document.visibilityState === 'hidden') {
+        st.reclaimBackgroundMemory(false);
+        if (hideTimer !== null) clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+          useWorkbenchStore.getState().reclaimBackgroundMemory(true);
+        }, 3_000);
+      } else {
+        if (hideTimer !== null) {
+          clearTimeout(hideTimer);
+          hideTimer = null;
+        }
+        st.trace?.zram?.prefetchAround(st.stepIndex);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (hideTimer !== null) clearTimeout(hideTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
   // Restore shared #vm= URL hash if present, otherwise run initial trace on mount
   useEffect(() => {
     let active = true;

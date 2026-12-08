@@ -18,10 +18,11 @@ This file is automatically loaded by **Antigravity** and **Codex** (and other `A
 - **Execution Engines (Off Main Thread):**
   - **C++ (`src/engines/cpp/` + `src/workers/cppTrace.worker.ts`):** Custom lexer, parser, AST, and step tracer supporting CP idioms (`<bits/stdc++.h>`, STL containers, `pair`, `stringstream`, `<random>`, scientific literals, digit separators, macros, casts, lambdas, optional strict 32/64-bit integer wrap, 256-bit BigInt guard). Tested against 20 real Olympiad problems (`Alicante 3.0`: `20/20` execute & visualize) plus 16 native `g++` preset comparisons.
   - **Python 3 (`src/engines/python/tracer.py` + `src/workers/pythonTrace.worker.ts`):** Real CPython via **self-hosted on-demand Pyodide `v0.27.5`** (`package.json` dependency copied into gitignored `public/pyodide/` by `prepare-python.mjs` during `predev`/`prebuild`). Zero RAM/download cost while working in C++.
-  - **Worker Pool (`src/workers/traceClient.ts`):** Reusable warm C++ and Pyodide workers per workbench with automatic idle TTL reclamation, request-ID cancellation safety (cancelled runs can never overwrite newer runs), and `15s` execution / `45s` Pyodide load timeouts.
-- **Trace Data Model (`src/types/trace.ts`, `src/types/traceHelpers.ts`):**
-  - Unified `TracePayload` (`schemaVersion: '2.0.0'`), Copy-on-Write `valuePool`, 32-element chunked CoW arrays, full keyframes every 32 steps + `StepStateDiff` deltas, single-buffer `fullStdout` + `stdoutLen`, and `WeakMap`-keyed per-trace LRU step caches.
-  - **Hot-path performance rule:** Playback scrubbing must avoid unnecessary React reconciliation — `App`, `TopBar`, `TimelineBar`, and full-mode `CodeEditorPanel` subscribe imperatively via `useWorkbenchStore.subscribe()`. Heavy 2D visualizers (`DpTable`, `MathSieve`, `RecursionTree`, `Grid`) render on HiDPI `<canvas>` with on-demand SVG export.
+  - **Worker Pool (`src/workers/traceClient.ts`):** Reusable warm C++ (`15s` idle TTL) and Pyodide (`30s` idle TTL) workers per workbench with `reclaimIdleMemory()` on background/hidden tabs, request-ID cancellation safety (cancelled runs can never overwrite newer runs), and `15s` execution / `45s` Pyodide load timeouts.
+- **Trace Data Model & Active RAM Compression (`src/types/trace.ts`, `src/types/traceHelpers.ts`, `src/types/traceZram.ts`):**
+  - Unified `TracePayload` (`schemaVersion: '2.0.0'`), Copy-on-Write `valuePool` with bounded structural hash-consing (`32,768` cap), `Uint32Array` 32-element chunked CoW arrays, full keyframes every 32 steps + `StepStateDiff` deltas, single-buffer `fullStdout` + `stdoutLen`, and `WeakMap`-keyed per-trace LRU step caches.
+  - **Browser ZRAM (`attachTraceZram`):** Traces `>= 256` steps automatically page cold 256-step segments + keyframes into `CompressionStream('deflate-raw')` `Uint8Array` blobs while retaining `Uint32Array`/`Uint8Array` O(1) metadata (`stepLines`, `stdoutLens`, `milestones`, `eventTypes`) and per-page mutated variable sets. All step/jump helpers (`getStepLine`, `getStepMilestone`, `getStdoutAtStep`, `resolveStepState`) and UI panels hydrate on demand without crashing on cold steps.
+  - **Hot-path performance rule:** Playback scrubbing must avoid unnecessary React reconciliation — `App`, `TopBar`, `TimelineBar`, and full-mode `CodeEditorPanel` subscribe imperatively via `useWorkbenchStore.subscribe()`. Heavy visualizers (`ArrayPointers`, `DpTable`, `MathSieve`, `RecursionTree`, `Grid`) render on HiDPI `<canvas>` with shared zero-dependency cursor-centered zoom/pan (`useZoomPan.ts`) and on-demand SVG export.
   - Do **not** rewrite the C++ tracer in Rust/WASM (evaluated in `v2.0` and rejected due to JS/DOM bridge overhead and linear WASM heap retention for didactic traces).
 
 ---
@@ -89,7 +90,7 @@ Follow these user-approved design decisions unless explicitly asked to change th
 npm ci                 # Required once after pulling 2ff45c7+ so node_modules/pyodide exists
 npm run dev            # Runs prepare-python.mjs -> vite dev server
 npm run typecheck      # tsc --noEmit
-npm test               # Node/TS test suite (56 tests)
+npm test               # Node/TS test suite (63 tests)
 npm run test:python    # CPython tracer unit tests (10 tests)
 npm run test:native    # Compares C++ presets against native g++ (16 presets)
 npm run build          # prepare-python.mjs -> tsc --noEmit && vite build -> dist/
@@ -98,3 +99,12 @@ npm run preview        # Local production preview on dist/
 
 - **Before committing:** Always run `npm run typecheck`, `npm test`, and `npm run test:python` (plus `npm run build` when `node_modules/pyodide` is present and `npm run test:native` when modifying the C++ engine). Verify UI, worker, or header changes in a real browser.
 - **Git etiquette:** Commit cleanly with clear messages and update `CHANGELOG.md` for notable changes. Do **not** run `git push` automatically unless the user asks (the remote uses interactive credentials and is shared with `DavidFB-13`).
+
+---
+
+## 7. Active Roadmap Status (Model Handoff)
+
+- **Completed (Phases 0–2):** Phase 0 (`f4a5e21` C++ structs/comparators/comma), Phase 1 (`34c4b9c` Minimalist Studio UI, cursor zoom/pan `useZoomPan`, canvas 1D/2D `ArrayPointersVisualizer`), Phase 2 (`v3.4.0` Browser ZRAM `traceZram.ts`, `Uint32Array` CoW + hash-consed `ValuePoolBuilder`, 15s/30s worker TTLs & `visibilitychange` RAM reclaim).
+- **Next (Phase 3):** Tier 1 pure-TS Python Bytecode VM default (~95% CP Python, <5 ms boot, ~5–10 MB RAM, zero WASM, `connect-src 'none'` worker) with seamless fallback to Tier 2 Pyodide when external libraries are needed.
+- **After (Phase 4):** Tier 2 Sandboxed Pyodide (`opaque-origin iframe`, locked `fetch`, trimmed stdlib, lazy self-hosted `numpy` + `pandas` wheels for Data Science learners, bounded `ndarray`/`DataFrame` snapshots, `DataFrameVisualizer` + DS presets).
+

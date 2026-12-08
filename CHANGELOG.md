@@ -20,7 +20,8 @@ flowchart LR
     v32 --> v321["v3.2.1 Self-Hosted Pyodide & Split Worker CSP (2ff45c7)"]
     v321 --> v322["v3.2.2 Auto 2D String/Char Grids & GridVisualizer Upgrade (75ecb9c)"]
     v322 --> v323["v3.2.3 C++ Struct Methods, Operator Overloads & Custom Comparators (f4a5e21)"]
-    v323 --> v330["v3.3.0 Minimalist Studio UI, Unified Cursor Zoom/Pan & Canvas 1D/2D Arrays"]
+    v323 --> v330["v3.3.0 Minimalist Studio UI, Unified Cursor Zoom/Pan & Canvas 1D/2D Arrays (34c4b9c)"]
+    v330 --> v340["v3.4.0 Active RAM Compression (Browser ZRAM, Uint32Array ValuePool & Worker Reclaim)"]
 ```
 
 ---
@@ -40,7 +41,8 @@ flowchart LR
 | **v3.2.1** | `2026-12-07 19:32 – 21:23` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) (`DavidFB-13`) | `2ff45c7`, `43e994b` | VisualMania serves Pyodide `0.27.5` directly from the same origin (`prepare-python.mjs`), splits document vs. worker CSPs in `public/_headers`, and refreshes the app cache (`vm-app-v3`). |
 | **v3.2.2** | `2026-12-07 19:31` *(rebased `19:38`)* | Antigravity `2e355009` (`undht`) | `75ecb9c` | Auto-detects `vector<string>`, `vector<vector<char>>`, and Python `list[str]`/`list[list[str]]` character matrices as 2D grids; upgrades `GridVisualizer` (`pair<int, int>` coords, semantic fire/tree/empty/maze colors, non-destructive focus rings) and switches `public/sw.js` HTML navigations to network-first. |
 | **v3.2.3** | `2026-12-08 11:18` | Antigravity (`undht`) | `f4a5e21` | Adds C++ `struct`/`class` methods, constructors, `this->field`, `operator()`/`operator<` overloads, custom `priority_queue`/`sort` functor comparators, comma expressions (`u--, v--;`), and expanded `GraphVisualizer` struct edge fallbacks. |
-| **v3.3.0** | `2026-12-08 12:00` | Antigravity (`undht`) | — | Phase 1: Minimalist Low-RAM Studio UI (2-pane layout + single-mounted tabbed `WorkbenchDrawer`), NotebookLM-style cursor-centered mouse-wheel zoom & drag-pan across visualizers (`useZoomPan`), HiDPI `<canvas>` 1D/2D `ArrayPointersVisualizer`, trimmed font weights & lazy CodeMirror chunks. |
+| **v3.3.0** | `2026-12-08 12:00` | Antigravity (`undht`) | `34c4b9c` | Phase 1: Minimalist Low-RAM Studio UI (2-pane layout + single-mounted tabbed `WorkbenchDrawer`), NotebookLM-style cursor-centered mouse-wheel zoom & drag-pan across visualizers (`useZoomPan`), HiDPI `<canvas>` 1D/2D `ArrayPointersVisualizer`, trimmed font weights & lazy CodeMirror chunks. |
+| **v3.4.0** | `2026-12-08 12:30` | Antigravity (`undht`) | — | Phase 2: Browser ZRAM (`CompressionStream('deflate-raw')` 256-step cold paging + typed-array O(1) metadata), `Uint32Array` CoW array chunks + bounded structural hash-consing in `ValuePoolBuilder`, tightened worker TTLs (`15s`/`30s`), `visibilitychange` memory reclaim, and ZRAM status inside `LimitSettings`. |
 
 ---
 
@@ -270,6 +272,17 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - **HiDPI `<canvas>` 1D/2D `ArrayPointersVisualizer`:** Upgraded 1D cell/bar/binary-search arrays (`2,000` windowed elements) and 2D matrices (`128×128`) from individual DOM nodes to viewport-culled HiDPI `<canvas>` rendering with imperative `useWorkbenchStore.subscribe()`, zero-re-render hover `[idx] = value` inspection pill, and standalone SVG export.
   - **Minimalist Low-RAM Studio UI (`WorkbenchDrawer.tsx`, `VisualizerStage.tsx`, `App.tsx`, `StdinPanel.tsx`, `StdoutPanel.tsx`, `VariableInspector.tsx`):** Consolidated the 4 side/bottom panels into a collapsible, single-mounted tabbed bottom drawer (`Variables | Entrada/Testcase | Salida/Output | Observar/Watch`) with imperative stdout activity dot and dedicated `WatchPanel`, dedicating the entire right Workbench column 100% to visualizers.
   - **Font Weight & Lazy CodeMirror Optimization (`index.html`, `vite.config.ts`, `CodeEditorPanel.tsx`):** Trimmed loaded Google Fonts weights to 5 weights (`Inter 400/500/600` + `JetBrains Mono 400/600`) and split `@codemirror/autocomplete` (loaded on first editor focus) and `@codemirror/lint` (loaded on first compile/runtime diagnostic) into separate lazy bundles.
+
+---
+
+### v3.4.0 — Phase 2: Active RAM Compression (Browser ZRAM, Uint32Array ValuePool & Reclamation)
+
+- **Date/Time:** `2026-12-08 12:30 +01:00`
+- **Source:** Antigravity (`undht`)
+- **Details:**
+  - **Browser ZRAM Pager (`src/types/traceZram.ts`):** Zero-dependency `CompressionStream('deflate-raw')` / `DecompressionStream('deflate-raw')` cold-page compressor for traces `>= 256` steps. Evicts cold 256-step pages and their keyframe snapshots into compact `Uint8Array` deflated blobs while maintaining an active `maxHotPages` LRU window (default `3`, shrinking to `1` in background compaction), plus typed-array O(1) indices (`stepLines`, `stdoutLens`, `milestones`, `eventTypes`) and per-page mutated variable sets (`pageHasVarMutation`).
+  - **Compact `ValuePoolBuilder` (`src/types/traceHelpers.ts`, `src/engines/limits.ts`, `src/engines/python/tracer.py`):** Packed 32-element CoW array chunks into `Uint32Array`, updated `TraceBudget` to price `ArrayBuffer.isView` accurately (`4 B` vs `8 B` per element), and added bounded structural hash-consing (`MAX_INTERN_ENTRIES = 32,768`) for identical pairs, bitsets, small structs, small arrays, stacks/queues/heaps, and primitives up to 64 characters.
+  - **Aggressive Worker & Visibility Reclamation (`src/workers/traceClient.ts`, `src/App.tsx`, `src/store/useWorkbenchStore.ts`, `src/components/LimitSettings.tsx`):** Tightened warm worker idle TTLs (`15s` C++, `30s` Python), added `reclaimIdleMemory()`, compacted ZRAM & cleared LRU step caches immediately when the browser tab becomes hidden (terminating idle workers after `3s`), made step scrubbing/breakpoints/watchpoints/progressive-code ZRAM-safe, and surfaced a live ZRAM summary + manual **Free RAM** action inside the existing Limits dialog.
 
 ---
 

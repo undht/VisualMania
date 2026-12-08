@@ -2,6 +2,7 @@ import { buildOpsProfile, unpackOpsProfileBuffer } from '../analysis/opsProfiler
 import { normalizeLimits, type TraceLimits } from '../engines/limits';
 import type { Language, TracePayload } from '../types/trace';
 import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
+import { attachTraceZram } from '../types/traceZram';
 import type { WorkerTraceResponse } from './cppTrace.worker';
 import type { PythonWorkerResponse } from './pythonTrace.worker';
 
@@ -11,8 +12,8 @@ export interface RunTraceOptions {
   strictIntOverflow?: boolean;
 }
 
-const PYTHON_IDLE_TTL_MS = 75_000;
-const CPP_IDLE_TTL_MS = 90_000;
+const PYTHON_IDLE_TTL_MS = 30_000;
+const CPP_IDLE_TTL_MS = 15_000;
 
 export function buildAbortedPayload(
   sourceCode: string,
@@ -217,6 +218,7 @@ export function createTraceRunner() {
                 ? JSON.parse(new TextDecoder().decode(data.payloadBuffer))
                 : data.payload ?? empty();
               payload.opsProfileData = buildOpsProfile(payload);
+              attachTraceZram(payload, { keepStepIndex: 0 });
               finish(payload, !sawErrorStatus);
             } catch (error) {
               fail(String(error), 'PYODIDE_ERR');
@@ -247,6 +249,7 @@ export function createTraceRunner() {
                 data.opsBuf,
                 data.payload.steps.length
               );
+              attachTraceZram(data.payload, { keepStepIndex: 0 });
               finish(data.payload, true);
             } catch (error) {
               fail(String(error));
@@ -270,6 +273,11 @@ export function createTraceRunner() {
     run,
     cancel: () => cancelActive?.(),
     releasePython: () => destroyPyWorker(),
+    reclaimIdleMemory: () => {
+      if (cancelActive) return;
+      destroyCppWorker();
+      destroyPyWorker();
+    },
     dispose: () => {
       cancelActive?.();
       destroyCppWorker();

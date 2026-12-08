@@ -42,6 +42,7 @@ export function buildOpsProfile(trace: TracePayload | null): OpsProfile {
   const stack: string[] = [];
   for (let i = 0; i < len; i++) {
     const st = trace.steps[i];
+    if (!st) continue;
     const nk = st.narration.key;
     if (
       nk === 'narr.ifTrue' ||

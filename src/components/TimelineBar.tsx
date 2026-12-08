@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import { getStepMilestone } from '../types/traceHelpers';
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -117,7 +118,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
     const ticks: Array<{ idx: number; pct: number; color: string }> = [];
     const stride = trace.steps.length > 400 ? Math.ceil(trace.steps.length / 200) : 1;
     for (let i = 0; i < trace.steps.length; i += stride) {
-      const m = trace.steps[i].milestone;
+      const m = getStepMilestone(trace, i);
       if (!m) continue;
       ticks.push({
         idx: i,

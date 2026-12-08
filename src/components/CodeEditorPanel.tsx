@@ -36,7 +36,12 @@ import {
 import { tags } from '@lezer/highlight';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
+import {
+  formatTraceValueShort,
+  getStepEventType,
+  getStepLine,
+  resolveStepState,
+} from '../types/traceHelpers';
 import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
 import { CodeIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
@@ -209,23 +214,11 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
     }
 
     const shownLines = new Set<number>([range.startLine]);
-    let curDepth = 0;
-    const frameDepthMap = new Map<string, number>();
     for (let i = 0; i <= stepIndex; i++) {
-      const st = trace.steps[i];
-      if (!st) break;
-      if (st.diff.stackPopCount) {
-        curDepth = Math.max(0, curDepth - st.diff.stackPopCount);
-      }
-      if (st.diff.stackPushedFrames) {
-        for (const f of st.diff.stackPushedFrames) {
-          curDepth++;
-          frameDepthMap.set(f.frameId, curDepth);
-        }
-      }
-      if (st.line >= range.startLine && st.line <= range.endLine) {
-        if (st.eventType !== 'call' || i === stepIndex) {
-          shownLines.add(st.line);
+      const ln = getStepLine(trace, i);
+      if (ln >= range.startLine && ln <= range.endLine) {
+        if (getStepEventType(trace, i) !== 'call' || i === stepIndex) {
+          shownLines.add(ln);
         }
       }
     }

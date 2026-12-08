@@ -454,6 +454,7 @@ export default React.memo(function VersusWorkbench() {
   const [traceA, setTraceA] = useState<TracePayload | null>(null);
   const [traceB, setTraceB] = useState<TracePayload | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
+  const [, setZramHydrateTick] = useState(0);
   const [running, setRunning] = useState(false);
   const [pyStatus, setPyStatus] = useState<PyodideStatus>('idle');
   const [pyError, setPyError] = useState<string | null>(null);
@@ -462,6 +463,36 @@ export default React.memo(function VersusWorkbench() {
   const runnerB = useMemo(createTraceRunner, []);
   const generation = useRef(0);
   const stdinWrapRef = useRef<HTMLDivElement | null>(null);
+  const tracesRef = useRef<{ a: TracePayload | null; b: TracePayload | null }>({
+    a: null,
+    b: null,
+  });
+
+  useEffect(() => {
+    tracesRef.current = { a: traceA, b: traceB };
+  }, [traceA, traceB]);
+
+  useEffect(() => {
+    const checks: Promise<void>[] = [];
+    if (traceA?.zram && traceA.steps.length > 0) {
+      const idxA = Math.min(stepIndex, traceA.steps.length - 1);
+      if (!traceA.zram.isStepHot(idxA)) checks.push(traceA.zram.ensureStepHot(idxA));
+      else traceA.zram.prefetchAround(idxA);
+    }
+    if (traceB?.zram && traceB.steps.length > 0) {
+      const idxB = Math.min(stepIndex, traceB.steps.length - 1);
+      if (!traceB.zram.isStepHot(idxB)) checks.push(traceB.zram.ensureStepHot(idxB));
+      else traceB.zram.prefetchAround(idxB);
+    }
+    if (checks.length === 0) return;
+    let active = true;
+    void Promise.all(checks).then(() => {
+      if (active) setZramHydrateTick((n) => n + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, [traceA, traceB, stepIndex]);
 
   useEffect(() => {
     if (!stdinOpen) return;
@@ -486,6 +517,8 @@ export default React.memo(function VersusWorkbench() {
 
   useEffect(() => {
     return () => {
+      tracesRef.current.a?.zram?.dispose();
+      tracesRef.current.b?.zram?.dispose();
       runnerA.dispose();
       runnerB.dispose();
     };
@@ -495,6 +528,8 @@ export default React.memo(function VersusWorkbench() {
     generation.current++;
     runnerA.cancel();
     runnerB.cancel();
+    tracesRef.current.a?.zram?.dispose();
+    tracesRef.current.b?.zram?.dispose();
     setRunning(false);
     setTraceA(null);
     setTraceB(null);
@@ -525,7 +560,13 @@ export default React.memo(function VersusWorkbench() {
       if (id !== generation.current) return;
       resB = await runnerA.run('python', cB, inp, limits, onStatus);
     }
-    if (id !== generation.current) return;
+    if (id !== generation.current) {
+      resA.zram?.dispose();
+      resB.zram?.dispose();
+      return;
+    }
+    tracesRef.current.a?.zram?.dispose();
+    tracesRef.current.b?.zram?.dispose();
     setTraceA(resA);
     setTraceB(resB);
     setStepIndex(0);

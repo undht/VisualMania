@@ -25,6 +25,7 @@ function estimateBytes(value: unknown, depth = 0): number {
   if (t === 'boolean' || t === 'number') return 8;
   if (t === 'bigint') return 16;
   if (t === 'string') return 24 + (value as string).length * 2;
+  if (ArrayBuffer.isView(value)) return 32 + value.byteLength;
   if (Array.isArray(value)) {
     let total = 32;
     for (let i = 0; i < value.length; i++) {

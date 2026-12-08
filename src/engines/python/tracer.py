@@ -236,14 +236,15 @@ class _PyValuePool:
         vid = len(self.pool)
         self.budget.record(node)
         self.pool.append(node)
-        self._intern[key] = vid
+        if len(self._intern) < 32768:
+            self._intern[key] = vid
         return vid
 
     def alloc_primitive(self, value, type_name: str, role: str = "general") -> int:
         can_intern = (
             isinstance(value, (bool, int, float))
             or value is None
-            or (isinstance(value, str) and len(value) <= 32)
+            or (isinstance(value, str) and len(value) <= 64)
         )
         if can_intern:
             key = ("primitive", type_name, role, type(value).__name__, value)

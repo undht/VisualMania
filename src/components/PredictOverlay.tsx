@@ -21,6 +21,7 @@ export function buildPredictionPrompt(
 ): PredictionPrompt | null {
   if (!trace || stepIndex + 1 >= trace.steps.length) return null;
   const next = trace.steps[stepIndex + 1];
+  if (!next) return null;
   const nk = next.narration.key;
 
   // 1. Branch / Loop condition prediction
