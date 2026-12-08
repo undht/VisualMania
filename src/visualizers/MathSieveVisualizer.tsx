@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TracePayload, TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { ZoomControls } from './ZoomControls';
+import { useZoomPan } from './useZoomPan';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
@@ -272,7 +274,6 @@ export default React.memo(function MathSieveVisualizer({
   const metaRef = useRef(metaText);
   metaRef.current = metaText;
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastFrameRef = useRef<MathSieveFrame | null>(null);
   const optionsRef = useRef(options);
@@ -281,10 +282,18 @@ export default React.memo(function MathSieveVisualizer({
   localeRef.current = locale;
 
   const drawRef = useRef<() => void>(() => {});
+  const scheduleDrawRef = useRef<() => void>(() => {});
+
+  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.3,
+    maxScale: 5,
+    onTransform: useCallback(() => scheduleDrawRef.current(), []),
+    resetKey: `${varName}:${modeRaw}`,
+  });
 
   drawRef.current = () => {
     const canvas = canvasRef.current;
-    const container = containerRef.current;
+    const container = viewportElRef.current;
     if (!canvas || !container) return;
 
     const st = useWorkbenchStore.getState();
@@ -324,6 +333,7 @@ export default React.memo(function MathSieveVisualizer({
     ctx.fillRect(0, 0, cssW, cssH);
 
     if (!frame) return;
+    const cam = getState();
 
     if (frame.mode === 'math') {
       const logicalW = 280;
@@ -332,6 +342,8 @@ export default React.memo(function MathSieveVisualizer({
       const offX = (cssW - logicalW * scale) / 2;
       const offY = (cssH - logicalH * scale) / 2;
       ctx.save();
+      ctx.translate(cam.tx, cam.ty);
+      ctx.scale(cam.scale, cam.scale);
       ctx.translate(offX, offY);
       ctx.scale(scale, scale);
 
@@ -387,6 +399,8 @@ export default React.memo(function MathSieveVisualizer({
       const offY = (cssH - totalH * scale) / 2;
 
       ctx.save();
+      ctx.translate(cam.tx, cam.ty);
+      ctx.scale(cam.scale, cam.scale);
       ctx.translate(offX, offY);
       ctx.scale(scale, scale);
       ctx.textAlign = 'center';
@@ -440,6 +454,8 @@ export default React.memo(function MathSieveVisualizer({
     const offY = (cssH - totalH * scale) / 2;
 
     ctx.save();
+    ctx.translate(cam.tx, cam.ty);
+    ctx.scale(cam.scale, cam.scale);
     ctx.translate(offX, offY);
     ctx.scale(scale, scale);
     ctx.textAlign = 'center';
@@ -509,6 +525,7 @@ export default React.memo(function MathSieveVisualizer({
         drawRef.current();
       });
     };
+    scheduleDrawRef.current = scheduleDraw;
 
     scheduleDraw();
 
@@ -522,14 +539,14 @@ export default React.memo(function MathSieveVisualizer({
     });
 
     const ro = new ResizeObserver(scheduleDraw);
-    if (containerRef.current) ro.observe(containerRef.current);
+    if (viewportElRef.current) ro.observe(viewportElRef.current);
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       unsub();
       ro.disconnect();
     };
-  }, [varName]);
+  }, [varName, viewportElRef]);
 
   useEffect(() => {
     const rafId = requestAnimationFrame(() => drawRef.current());
@@ -554,9 +571,21 @@ export default React.memo(function MathSieveVisualizer({
         meta={metaText}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
+        rightSlot={
+          <ZoomControls
+            locale={locale}
+            zoomLabelRef={zoomLabelRef}
+            onZoomOut={() => zoomBy(1 / 1.25)}
+            onZoomIn={() => zoomBy(1.25)}
+            onReset={resetView}
+          />
+        }
       />
 
-      <div ref={containerRef} className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden">
+      <div
+        ref={viewportRef}
+        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
+      >
         <canvas ref={canvasRef} className="block w-full h-full" />
       </div>
     </div>

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from '../components/Icons';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { CallGraphNode, TracePayload } from '../types/trace';
 import { resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { ZoomControls } from './ZoomControls';
+import { useZoomPan } from './useZoomPan';
 
 interface LayoutNode extends CallGraphNode {
   x: number;
@@ -223,20 +224,22 @@ export default React.memo(function RecursionTreeVisualizer({
   const nodeCountRef = useRef(0);
   nodeCountRef.current = nodeCount;
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastFrameRef = useRef<TreeFrameData | null>(null);
-
-  const panRef = useRef({ x: 0, y: 0 });
-  const zoomRef = useRef(1);
-  const dragRef = useRef<{ startX: number; startY: number } | null>(null);
-  const rafRef = useRef<number | null>(null);
   const localeRef = useRef(locale);
   localeRef.current = locale;
+  const scheduleRedrawRef = useRef<() => void>(() => {});
+
+  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.25,
+    maxScale: 5,
+    onTransform: useCallback(() => scheduleRedrawRef.current(), []),
+    resetKey: fnName,
+  });
 
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
-    const container = containerRef.current;
+    const container = viewportElRef.current;
     if (!canvas || !container) return;
 
     const st = useWorkbenchStore.getState();
@@ -267,13 +270,15 @@ export default React.memo(function RecursionTreeVisualizer({
 
     if (frame.nodes.length === 0) return;
 
+    const cam = getState();
     const fitScale = Math.min(1, cssW / frame.width, cssH / frame.height);
-    const totalScale = fitScale * zoomRef.current;
-    const baseOffsetX = Math.max(0, (cssW - frame.width * totalScale) / 2);
+    const baseOffsetX = Math.max(0, (cssW - frame.width * fitScale) / 2);
 
     ctx.save();
-    ctx.translate(baseOffsetX + panRef.current.x, panRef.current.y);
-    ctx.scale(totalScale, totalScale);
+    ctx.translate(cam.tx, cam.ty);
+    ctx.scale(cam.scale, cam.scale);
+    ctx.translate(baseOffsetX, 0);
+    ctx.scale(fitScale, fitScale);
 
     const baseLabel = t(localeRef.current, 'viz.baseCase');
     const memoPrefix = t(localeRef.current, 'viz.memoPrefix');
@@ -378,15 +383,17 @@ export default React.memo(function RecursionTreeVisualizer({
     }
 
     ctx.restore();
-  }, [fnName]);
+  }, [fnName, viewportElRef, getState]);
 
+  const drawRafRef = useRef<number | null>(null);
   const scheduleRedraw = useCallback(() => {
-    if (rafRef.current !== null) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
+    if (drawRafRef.current !== null) return;
+    drawRafRef.current = requestAnimationFrame(() => {
+      drawRafRef.current = null;
       drawCanvas();
     });
   }, [drawCanvas]);
+  scheduleRedrawRef.current = scheduleRedraw;
 
   useEffect(() => {
     if (canvasRef.current) {
@@ -413,57 +420,18 @@ export default React.memo(function RecursionTreeVisualizer({
     });
 
     const ro = new ResizeObserver(scheduleRedraw);
-    if (containerRef.current) ro.observe(containerRef.current);
+    if (viewportElRef.current) ro.observe(viewportElRef.current);
 
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      if (drawRafRef.current !== null) cancelAnimationFrame(drawRafRef.current);
       unsub();
       ro.disconnect();
     };
-  }, [scheduleRedraw]);
+  }, [scheduleRedraw, viewportElRef]);
 
   useEffect(() => {
     scheduleRedraw();
   }, [theme, locale, scheduleRedraw]);
-
-  const handleMouseDown = (e: React.MouseEvent) => {
-    dragRef.current = {
-      startX: e.clientX - panRef.current.x,
-      startY: e.clientY - panRef.current.y,
-    };
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!dragRef.current) return;
-    panRef.current = {
-      x: e.clientX - dragRef.current.startX,
-      y: e.clientY - dragRef.current.startY,
-    };
-    scheduleRedraw();
-  };
-
-  const handleMouseUp = () => {
-    dragRef.current = null;
-  };
-
-  const handleWheel = (e: React.WheelEvent) => {
-    if (!e.ctrlKey && !e.metaKey) return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.1 : -0.1;
-    zoomRef.current = Math.max(0.45, Math.min(2.2, +(zoomRef.current + delta).toFixed(2)));
-    scheduleRedraw();
-  };
-
-  const adjustZoom = (delta: number) => {
-    zoomRef.current = Math.max(0.45, Math.min(2.2, +(zoomRef.current + delta).toFixed(2)));
-    scheduleRedraw();
-  };
-
-  const resetView = () => {
-    zoomRef.current = 1;
-    panRef.current = { x: 0, y: 0 };
-    scheduleRedraw();
-  };
 
   return (
     <div
@@ -493,42 +461,20 @@ export default React.memo(function RecursionTreeVisualizer({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => adjustZoom(-0.15)}
-              title={t(locale, 'viz.zoomOut')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomOutIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => adjustZoom(0.15)}
-              title={t(locale, 'viz.zoomIn')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomInIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={resetView}
-              title={t(locale, 'viz.resetView')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <RotateCcwIcon className="w-3.5 h-3.5" />
-            </button>
+            <ZoomControls
+              locale={locale}
+              zoomLabelRef={zoomLabelRef}
+              onZoomOut={() => zoomBy(1 / 1.25)}
+              onZoomIn={() => zoomBy(1.25)}
+              onReset={resetView}
+            />
           </div>
         }
       />
 
       <div
-        ref={containerRef}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        onWheel={handleWheel}
-        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden cursor-grab active:cursor-grabbing"
+        ref={viewportRef}
+        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
       >
         <canvas ref={canvasRef} className="block w-full h-full" />
         {nodeCount === 0 && (

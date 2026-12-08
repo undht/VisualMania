@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { useWorkbenchStore as store } from '../src/store/useWorkbenchStore';
 import { decodeShareHash, encodeShareHash } from '../src/utils/urlShare';
 import { executeCppTrace } from '../src/engines/cpp/tracer';
+import {
+  computeZoomAroundPoint,
+  createSvgViewBoxMapper,
+} from '../src/visualizers/useZoomPan';
 
 class FakeWorker {
   static last: FakeWorker;
@@ -68,4 +72,59 @@ test('data watchpoints, conditional breakpoints, and watches work on active trac
   assert.equal(movedPrev, true);
   store.getState().removeWatchExpr('s + i');
   assert.deepEqual(store.getState().watchExprs, []);
+});
+
+test('drawer tab and collapsed state transitions persist safely', () => {
+  store.setState({ activeDrawerTab: 'variables', drawerCollapsed: false });
+  store.getState().toggleDrawerCollapsed();
+  assert.equal(store.getState().drawerCollapsed, true);
+  store.getState().setActiveDrawerTab('stdout');
+  assert.equal(store.getState().activeDrawerTab, 'stdout');
+  assert.equal(store.getState().drawerCollapsed, false);
+
+  const persisted = store.persist.getOptions().partialize!(store.getState()) as Record<string, unknown>;
+  assert.equal(persisted.activeDrawerTab, 'stdout');
+  assert.equal(persisted.drawerCollapsed, false);
+
+  // Restore defaults cleanly
+  store.setState({ activeDrawerTab: 'variables', drawerCollapsed: false });
+});
+
+test('computeZoomAroundPoint keeps cursor world coordinate invariant and clamps scale', () => {
+  const initial = { scale: 1.5, tx: -40, ty: 25 };
+  const pivotX = 310;
+  const pivotY = 185;
+  const worldBeforeX = (pivotX - initial.tx) / initial.scale;
+  const worldBeforeY = (pivotY - initial.ty) / initial.scale;
+
+  const zoomedIn = computeZoomAroundPoint(initial, pivotX, pivotY, 1.4, 0.25, 5);
+  assert.ok(Math.abs((pivotX - zoomedIn.tx) / zoomedIn.scale - worldBeforeX) < 1e-9);
+  assert.ok(Math.abs((pivotY - zoomedIn.ty) / zoomedIn.scale - worldBeforeY) < 1e-9);
+
+  const clampedMax = computeZoomAroundPoint(initial, pivotX, pivotY, 100, 0.25, 5);
+  assert.equal(clampedMax.scale, 5);
+
+  const clampedMin = computeZoomAroundPoint(initial, pivotX, pivotY, 0.001, 0.25, 5);
+  assert.equal(clampedMin.scale, 0.25);
+});
+
+test('createSvgViewBoxMapper maps pillarboxed and letterboxed SVG viewports accurately', () => {
+  const mapper = createSvgViewBoxMapper(() => ({ width: 560, height: 300 }));
+  // Wide container (pillarboxed horizontally): 1000x300 => svgScale=1, padX=(1000-560)/2=220, padY=0
+  const widePt = mapper(220 + 280, 150, { left: 0, top: 0, width: 1000, height: 300 });
+  assert.equal(widePt.scaleFactor, 1);
+  assert.equal(widePt.x, 280);
+  assert.equal(widePt.y, 150);
+
+  // Tall container (letterboxed vertically): 560x500 => svgScale=1, padX=0, padY=(500-300)/2=100
+  const tallPt = mapper(110, 100 + 200, { left: 10, top: 20, width: 560, height: 500 });
+  assert.equal(tallPt.scaleFactor, 1);
+  assert.equal(tallPt.x, 100);
+  assert.equal(tallPt.y, 180);
+
+  // YMin align mapping (e.g. SegmentTree) ignores vertical centering padY
+  const topAlignMapper = createSvgViewBoxMapper(() => ({ width: 560, height: 300 }), 'min');
+  const topPt = topAlignMapper(110, 220, { left: 10, top: 20, width: 560, height: 500 });
+  assert.equal(topPt.x, 100);
+  assert.equal(topPt.y, 200);
 });

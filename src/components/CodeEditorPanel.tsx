@@ -1,10 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import {
-  autocompletion,
-  closeBrackets,
-  closeBracketsKeymap,
-} from '@codemirror/autocomplete';
-import {
   defaultKeymap,
   history,
   historyKeymap,
@@ -17,7 +12,7 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { type Diagnostic, setDiagnostics } from '@codemirror/lint';
+import type { Diagnostic } from '@codemirror/lint';
 import {
   Compartment,
   EditorState,
@@ -132,7 +127,7 @@ const execLinesField = StateField.define<DecorationSet>({
 function buildHighlightStyle(isDark: boolean) {
   return HighlightStyle.define([
     { tag: tags.keyword, color: isDark ? '#7AA2F7' : '#2563EB', fontWeight: '600' },
-    { tag: tags.typeName, color: isDark ? '#2AC3DE' : '#0284C7', fontWeight: '500' },
+    { tag: tags.typeName, color: isDark ? '#2AC3DE' : '#0284C7', fontWeight: '400' },
     { tag: tags.string, color: isDark ? '#73DACA' : '#15803D' },
     { tag: tags.number, color: isDark ? '#EAB308' : '#B45309' },
     { tag: tags.comment, color: isDark ? '#525766' : '#9398A5', fontStyle: 'italic' },
@@ -385,6 +380,9 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartmentRef = useRef(new Compartment());
   const langCompartmentRef = useRef(new Compartment());
+  const autocompleteCompartmentRef = useRef(new Compartment());
+  const autocompleteLoadedRef = useRef(false);
+  const lintLoadedRef = useRef(false);
   const syncingDocRef = useRef(false);
 
   // Keep live variable context in a ref for hoverTooltip without recreating editor
@@ -403,7 +401,27 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   // Initialize CodeMirror 6 once
   useEffect(() => {
     if (!hostRef.current) return;
+    let cancelled = false;
     const isDark = theme === 'dark';
+
+    const loadAutocompleteOnce = () => {
+      if (autocompleteLoadedRef.current) return;
+      autocompleteLoadedRef.current = true;
+      void import('@codemirror/autocomplete')
+        .then(({ autocompletion, closeBrackets, closeBracketsKeymap }) => {
+          if (cancelled || !viewRef.current) return;
+          viewRef.current.dispatch({
+            effects: autocompleteCompartmentRef.current.reconfigure([
+              closeBrackets(),
+              autocompletion(),
+              keymap.of(closeBracketsKeymap),
+            ]),
+          });
+        })
+        .catch(() => {
+          autocompleteLoadedRef.current = false;
+        });
+    };
 
     const bpGutter = gutter({
       class: 'cm-bp-gutter',
@@ -457,8 +475,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
-        closeBrackets(),
-        autocompletion(),
+        autocompleteCompartmentRef.current.of([]),
         langCompartmentRef.current.of(cpp()),
         breakpointField,
         execLinesField,
@@ -467,6 +484,11 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
           buildEditorTheme(isDark),
           syntaxHighlighting(buildHighlightStyle(isDark)),
         ]),
+        EditorView.domEventHandlers({
+          focus() {
+            loadAutocompleteOnce();
+          },
+        }),
         keymap.of([
           {
             key: 'Mod-Enter',
@@ -476,7 +498,6 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
             },
           },
           indentWithTab,
-          ...closeBracketsKeymap,
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -492,6 +513,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
     viewRef.current = view;
 
     return () => {
+      cancelled = true;
       view.destroy();
       viewRef.current = null;
     };
@@ -611,7 +633,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
     view.dispatch({ effects: setBreakpointsEffect.of(breakpoints) });
   }, [breakpoints]);
 
-  // Sync compile/runtime error diagnostics underlines
+  // Lazy-load CodeMirror lint and sync compile/runtime error diagnostics underlines
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -637,7 +659,16 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         message: trace.runtimeError.message,
       });
     }
-    view.dispatch(setDiagnostics(view.state, diags));
+    if (diags.length === 0 && !lintLoadedRef.current) return;
+    let cancelled = false;
+    void import('@codemirror/lint').then(({ setDiagnostics }) => {
+      if (cancelled || !viewRef.current) return;
+      lintLoadedRef.current = true;
+      viewRef.current.dispatch(setDiagnostics(viewRef.current.state, diags));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [trace]);
 
   const fileLabel = language === 'python' ? 'Solution.py' : 'Solution.cpp';

@@ -19,7 +19,8 @@ flowchart LR
     v31 --> v32["v3.2 Hardening, 14 Visualizers, Debugging & Inter Polish (81ed16b, 4045eda, 11a9d5b)"]
     v32 --> v321["v3.2.1 Self-Hosted Pyodide & Split Worker CSP (2ff45c7)"]
     v321 --> v322["v3.2.2 Auto 2D String/Char Grids & GridVisualizer Upgrade (75ecb9c)"]
-    v322 --> v323["v3.2.3 C++ Struct Methods, Operator Overloads & Custom Comparators"]
+    v322 --> v323["v3.2.3 C++ Struct Methods, Operator Overloads & Custom Comparators (f4a5e21)"]
+    v323 --> v330["v3.3.0 Minimalist Studio UI, Unified Cursor Zoom/Pan & Canvas 1D/2D Arrays"]
 ```
 
 ---
@@ -38,7 +39,8 @@ flowchart LR
 | **v3.2** | `2026-12-07 16:19 – 18:13` | [PR #1](https://github.com/undht/VisualMania/pull/1) (`DavidFB-13`) + Antigravity `2e355009` (`undht`) | `a921237`, `81ed16b`, `4045eda`, `11a9d5b`, `cabbcd6` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
 | **v3.2.1** | `2026-12-07 19:32 – 21:23` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) (`DavidFB-13`) | `2ff45c7`, `43e994b` | VisualMania serves Pyodide `0.27.5` directly from the same origin (`prepare-python.mjs`), splits document vs. worker CSPs in `public/_headers`, and refreshes the app cache (`vm-app-v3`). |
 | **v3.2.2** | `2026-12-07 19:31` *(rebased `19:38`)* | Antigravity `2e355009` (`undht`) | `75ecb9c` | Auto-detects `vector<string>`, `vector<vector<char>>`, and Python `list[str]`/`list[list[str]]` character matrices as 2D grids; upgrades `GridVisualizer` (`pair<int, int>` coords, semantic fire/tree/empty/maze colors, non-destructive focus rings) and switches `public/sw.js` HTML navigations to network-first. |
-| **v3.2.3** | `2026-12-08 11:18` | Antigravity (`undht`) | — | Adds C++ `struct`/`class` methods, constructors, `this->field`, `operator()`/`operator<` overloads, custom `priority_queue`/`sort` functor comparators, comma expressions (`u--, v--;`), and expanded `GraphVisualizer` struct edge fallbacks. |
+| **v3.2.3** | `2026-12-08 11:18` | Antigravity (`undht`) | `f4a5e21` | Adds C++ `struct`/`class` methods, constructors, `this->field`, `operator()`/`operator<` overloads, custom `priority_queue`/`sort` functor comparators, comma expressions (`u--, v--;`), and expanded `GraphVisualizer` struct edge fallbacks. |
+| **v3.3.0** | `2026-12-08 12:00` | Antigravity (`undht`) | — | Phase 1: Minimalist Low-RAM Studio UI (2-pane layout + single-mounted tabbed `WorkbenchDrawer`), NotebookLM-style cursor-centered mouse-wheel zoom & drag-pan across visualizers (`useZoomPan`), HiDPI `<canvas>` 1D/2D `ArrayPointersVisualizer`, trimmed font weights & lazy CodeMirror chunks. |
 
 ---
 
@@ -256,6 +258,18 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - **Visualizer (`GraphVisualizer.tsx`):** Expanded adjacency-list `struct` edge fallbacks (`v`/`to`/`node`/`dest`/`vertex`/`first` and `w`/`weight`/`cost`/`dist`/`d`/`second`).
 - **Verification Results:**
   - `npm run typecheck`, `npm test` (**`57 / 57`**, including verbatim weighted Dijkstra with `priority_queue<Node, vector<Node>, Comparator>` and `u--, v--;` cross-checked against native `g++ -std=c++17`), `npm run test:python` (**`10 / 10`**), `npm run test:native` (**`16 / 16`** presets vs. `g++`), and `npm run build` (**Pass**).
+
+---
+
+### v3.3.0 — Phase 1: Minimalist Studio UI, Unified Cursor Zoom/Pan & Canvas 1D/2D Arrays
+
+- **Date/Time:** `2026-12-08 12:00 +01:00`
+- **Source:** Antigravity (`undht`)
+- **Details:**
+  - **Shared Cursor-Centered Zoom & Drag-Pan (`src/visualizers/useZoomPan.ts`, `ZoomControls.tsx`):** Added zero-dependency `useZoomPan()` hook (`wheel` cursor-pinned scaling, pointer drag-panning, two-finger touch pinch zoom, double-click reset, imperative `100%` readout ref updates with zero per-gesture React re-renders) + `createSvgViewBoxMapper()` / `getSvgViewBoxScale()`, wired across `ArrayPointersVisualizer`, `DpTableVisualizer`, `GridVisualizer`, `MathSieveVisualizer`, `RecursionTreeVisualizer`, `GraphVisualizer` (with 1:1 zoomed node dragging via `data-no-pan="true"`), `TreeListVisualizer`, `TrieVisualizer`, `UfdsVisualizer`, `SegmentTreeVisualizer`, and `StlContainerVisualizer` (`ZoomableSurface`). Also displays custom `priority_queue` comparator names (e.g. `Comparator`) in `StlContainerVisualizer`.
+  - **HiDPI `<canvas>` 1D/2D `ArrayPointersVisualizer`:** Upgraded 1D cell/bar/binary-search arrays (`2,000` windowed elements) and 2D matrices (`128×128`) from individual DOM nodes to viewport-culled HiDPI `<canvas>` rendering with imperative `useWorkbenchStore.subscribe()`, zero-re-render hover `[idx] = value` inspection pill, and standalone SVG export.
+  - **Minimalist Low-RAM Studio UI (`WorkbenchDrawer.tsx`, `VisualizerStage.tsx`, `App.tsx`, `StdinPanel.tsx`, `StdoutPanel.tsx`, `VariableInspector.tsx`):** Consolidated the 4 side/bottom panels into a collapsible, single-mounted tabbed bottom drawer (`Variables | Entrada/Testcase | Salida/Output | Observar/Watch`) with imperative stdout activity dot and dedicated `WatchPanel`, dedicating the entire right Workbench column 100% to visualizers.
+  - **Font Weight & Lazy CodeMirror Optimization (`index.html`, `vite.config.ts`, `CodeEditorPanel.tsx`):** Trimmed loaded Google Fonts weights to 5 weights (`Inter 400/500/600` + `JetBrains Mono 400/600`) and split `@codemirror/autocomplete` (loaded on first editor focus) and `@codemirror/lint` (loaded on first compile/runtime diagnostic) into separate lazy bundles.
 
 ---
 

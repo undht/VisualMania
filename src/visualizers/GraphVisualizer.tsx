@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from '../components/Icons';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { ZoomControls } from './ZoomControls';
+import { createSvgViewBoxMapper, getSvgViewBoxScale, useZoomPan } from './useZoomPan';
 
 interface ParsedEdge {
   id: string;
@@ -175,6 +176,7 @@ const GraphNodeSvg = React.memo(function GraphNodeSvg({
 
   return (
     <g
+      data-no-pan="true"
       transform={`translate(${pos.x}, ${pos.y})`}
       onMouseDown={(e) => onStartDrag(nodeId, e)}
       className="cursor-grab active:cursor-grabbing"
@@ -238,30 +240,26 @@ export default React.memo(function GraphVisualizer({
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
   const transformGroupRef = useRef<SVGGElement | null>(null);
-  const panRef = useRef({ x: 0, y: 0 });
-  const zoomRef = useRef(1);
-  const panDragRef = useRef<{ startX: number; startY: number } | null>(null);
-  const panRafRef = useRef<number | null>(null);
   const nodeDragRafRef = useRef<number | null>(null);
 
   const [customPositions, setCustomPositions] = useState<Record<number, NodePos>>({});
 
-  const scheduleApplyTransform = useCallback(() => {
-    if (panRafRef.current !== null) return;
-    panRafRef.current = requestAnimationFrame(() => {
-      panRafRef.current = null;
-      if (transformGroupRef.current) {
-        transformGroupRef.current.setAttribute(
-          'transform',
-          `translate(${panRef.current.x}, ${panRef.current.y}) scale(${zoomRef.current})`
-        );
-      }
-    });
-  }, []);
+  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.25,
+    maxScale: 5,
+    mapPoint: useMemo(() => createSvgViewBoxMapper(() => ({ width: 560, height: 300 })), []),
+    onTransform: useCallback((s) => {
+      transformGroupRef.current?.setAttribute(
+        'transform',
+        `translate(${s.tx}, ${s.ty}) scale(${s.scale})`
+      );
+    }, []),
+    onReset: useCallback(() => setCustomPositions({}), []),
+    resetKey: varName,
+  });
 
   useEffect(() => {
     return () => {
-      if (panRafRef.current !== null) cancelAnimationFrame(panRafRef.current);
       if (nodeDragRafRef.current !== null) cancelAnimationFrame(nodeDragRafRef.current);
     };
   }, []);
@@ -464,7 +462,10 @@ export default React.memo(function GraphVisualizer({
 
       const flush = () => {
         nodeDragRafRef.current = null;
-        const z = zoomRef.current || 1;
+        const camScale = getState().scale || 1;
+        const rect = viewportElRef.current?.getBoundingClientRect();
+        const svgScale = rect ? getSvgViewBoxScale(rect, { width: 560, height: 300 }) : 1;
+        const z = camScale * svgScale || 1;
         const nextX = startPos.x + (latestClientX - startClientX) / z;
         const nextY = startPos.y + (latestClientY - startClientY) / z;
         setCustomPositions((prev) => ({
@@ -494,7 +495,7 @@ export default React.memo(function GraphVisualizer({
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', onUp);
     },
-    [positions]
+    [positions, getState, viewportElRef]
   );
 
   // Extract live algorithm state overlays (dist, visited, indeg, mst, active node/edge)
@@ -552,6 +553,8 @@ export default React.memo(function GraphVisualizer({
     );
   }
 
+  const cam = getState();
+
   return (
     <div
       className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
@@ -564,7 +567,7 @@ export default React.memo(function GraphVisualizer({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <div className="hidden md:flex items-center gap-2 text-[10px] font-mono text-secondary mr-1">
               <span className="inline-flex items-center gap-1">
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#3B82F6' }} />
@@ -580,67 +583,21 @@ export default React.memo(function GraphVisualizer({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = Math.max(0.5, +(zoomRef.current - 0.15).toFixed(2));
-                scheduleApplyTransform();
-              }}
-              title={t(locale, 'viz.zoomOut')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomOutIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = Math.min(2.2, +(zoomRef.current + 0.15).toFixed(2));
-                scheduleApplyTransform();
-              }}
-              title={t(locale, 'viz.zoomIn')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomInIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = 1;
-                panRef.current = { x: 0, y: 0 };
-                setCustomPositions({});
-                scheduleApplyTransform();
-              }}
-              title={t(locale, 'viz.resetLayout')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <RotateCcwIcon className="w-3.5 h-3.5" />
-            </button>
+            <ZoomControls
+              locale={locale}
+              zoomLabelRef={zoomLabelRef}
+              onZoomOut={() => zoomBy(1 / 1.25)}
+              onZoomIn={() => zoomBy(1.25)}
+              onReset={resetView}
+              resetTitle={t(locale, 'viz.resetLayout')}
+            />
           </div>
         }
       />
 
       <div
-        onMouseDown={(e) => {
-          panDragRef.current = {
-            startX: e.clientX - panRef.current.x,
-            startY: e.clientY - panRef.current.y,
-          };
-        }}
-        onMouseMove={(e) => {
-          if (!panDragRef.current) return;
-          panRef.current = {
-            x: e.clientX - panDragRef.current.startX,
-            y: e.clientY - panDragRef.current.startY,
-          };
-          scheduleApplyTransform();
-        }}
-        onMouseUp={() => {
-          panDragRef.current = null;
-        }}
-        onMouseLeave={() => {
-          panDragRef.current = null;
-        }}
-        className="viz-dot-grid flex-1 min-h-0 overflow-hidden cursor-grab active:cursor-grabbing"
+        ref={viewportRef}
+        className="viz-dot-grid flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
       >
         {nodeIds.length === 0 ? (
           <div className="h-full flex items-center justify-center text-xs text-muted p-4">
@@ -678,7 +635,7 @@ export default React.memo(function GraphVisualizer({
 
             <g
               ref={transformGroupRef}
-              transform={`translate(${panRef.current.x}, ${panRef.current.y}) scale(${zoomRef.current})`}
+              transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}
             >
               {edges.map((edge) => {
                 const from = positions[edge.u];

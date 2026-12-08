@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useMemo, useRef } from 'react';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { ResizeDivider } from '../components/ResizeDivider';
-import { VariableInspector } from '../components/VariableInspector';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { DetectedView } from '../types/trace';
@@ -213,12 +212,10 @@ export const VisualizerStage = React.memo(function VisualizerStage({
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const hiddenVars = useWorkbenchStore((s) => s.hiddenVars);
   const topStagePct = useWorkbenchStore((s) => s.layout.topStagePct);
-  const bottomLeftPct = useWorkbenchStore((s) => s.layout.bottomLeftPct);
   const setLayoutPct = useWorkbenchStore((s) => s.setLayoutPct);
   const resetLayoutPct = useWorkbenchStore((s) => s.resetLayoutPct);
 
   const stageSplitRef = useRef<HTMLDivElement | null>(null);
-  const bottomRowRef = useRef<HTMLDivElement | null>(null);
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const hiddenSet = useMemo(() => new Set(hiddenVars), [hiddenVars]);
@@ -256,6 +253,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
   }, [trace, resolved, hiddenSet]);
 
   const loadingLabel = t(locale, 'viz.loading');
+  const hasSecondary = secondaryViews.length > 0;
 
   return (
     <div
@@ -265,8 +263,10 @@ export const VisualizerStage = React.memo(function VisualizerStage({
       {/* Top Primary Visual Card (NarrationBar + PredictOverlay + Primary Visualizer) */}
       <div
         data-viz-stage="primary"
-        style={isDesktop ? { height: `${topStagePct}%` } : undefined}
-        className="shrink-0 min-h-[220px] lg:min-h-0 flex flex-col rounded-lg border border-subtle bg-panel overflow-hidden"
+        style={isDesktop && hasSecondary ? { height: `${topStagePct}%` } : undefined}
+        className={`${
+          hasSecondary ? 'shrink-0 min-h-[220px] lg:min-h-0' : 'flex-1 min-h-[240px] lg:min-h-0'
+        } flex flex-col rounded-lg border border-subtle bg-panel overflow-hidden`}
       >
         {topBarSlot}
         <div className="flex-1 min-h-0 flex flex-col divide-y divide-subtle overflow-y-auto">
@@ -292,7 +292,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
         </div>
       </div>
 
-      {isDesktop && (
+      {hasSecondary && isDesktop && (
         <ResizeDivider
           direction="horizontal"
           onReset={() => resetLayoutPct('topStagePct')}
@@ -304,45 +304,24 @@ export const VisualizerStage = React.memo(function VisualizerStage({
         />
       )}
 
-      {/* Bottom Row: Secondary Visualizers Card + Variables Card */}
-      <div
-        ref={bottomRowRef}
-        className="flex-1 min-h-[160px] lg:min-h-0 flex flex-col gap-1.5 lg:gap-0 lg:flex-row overflow-hidden"
-      >
-        {secondaryViews.length > 0 && (
-          <>
-            <div
-              style={isDesktop ? { width: `${bottomLeftPct}%` } : undefined}
-              className="shrink-0 min-h-[120px] lg:min-h-0 h-full flex flex-col divide-y divide-subtle overflow-y-auto rounded-lg border border-subtle bg-panel"
-            >
-              {secondaryViews.map((view) => (
-                <div key={view.id} className="flex-1 min-h-[120px] flex flex-col">
-                  {renderViewByDescriptor(view, false, loadingLabel)}
-                </div>
-              ))}
+      {/* Full-width Secondary Visualizers Container */}
+      {hasSecondary && (
+        <div
+          className={`flex-1 min-h-[150px] lg:min-h-0 rounded-lg border border-subtle bg-panel ${
+            secondaryViews.length >= 2
+              ? `grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-subtle ${
+                  secondaryViews.length === 2 ? 'xl:auto-rows-fr overflow-y-auto xl:overflow-hidden' : 'overflow-y-auto'
+                }`
+              : 'flex flex-col overflow-hidden'
+          }`}
+        >
+          {secondaryViews.map((view) => (
+            <div key={view.id} className="flex-1 min-h-[140px] lg:min-h-0 flex flex-col overflow-hidden">
+              {renderViewByDescriptor(view, false, loadingLabel)}
             </div>
-
-            {isDesktop && (
-              <ResizeDivider
-                direction="vertical"
-                onReset={() => resetLayoutPct('bottomLeftPct')}
-                onDrag={(clientX) => {
-                  const rect = bottomRowRef.current?.getBoundingClientRect();
-                  if (!rect || rect.width <= 0) return;
-                  setLayoutPct(
-                    'bottomLeftPct',
-                    clampPct(((clientX - rect.left) / rect.width) * 100, 25, 76)
-                  );
-                }}
-              />
-            )}
-          </>
-        )}
-
-        <div className="flex-1 min-w-0 min-h-0 h-full">
-          <VariableInspector isMaximized={false} />
+          ))}
         </div>
-      </div>
+      )}
     </div>
   );
 });

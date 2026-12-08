@@ -10,10 +10,12 @@ const MAX_STDOUT_LINES = 500;
 
 interface StdoutPanelProps {
   isMaximized?: boolean;
+  embedded?: boolean;
 }
 
 export const StdoutPanel = React.memo(function StdoutPanel({
   isMaximized = false,
+  embedded = false,
 }: StdoutPanelProps) {
   const language = useWorkbenchStore((s) => s.language);
   const locale = useWorkbenchStore((s) => s.locale);
@@ -49,25 +51,39 @@ export const StdoutPanel = React.memo(function StdoutPanel({
     return { visibleText: slice, isTruncated: truncated, totalChars: stdoutText.length };
   }, [stdoutText, showAll]);
 
+  const showAllButton = isTruncated ? (
+    <button
+      type="button"
+      onClick={() => setShowAll(true)}
+      className="h-6 px-2 rounded text-[11px] font-medium text-secondary hover:text-primary hover:bg-hover"
+    >
+      {t(locale, 'panel.showAll', { count: totalChars })}
+    </button>
+  ) : undefined;
+
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
-      <PanelHeader
-        icon={<FileOutputIcon className="w-3.5 h-3.5" />}
-        title={t(locale, 'panel.stdout')}
-        isMaximized={isMaximized}
-        onToggleMaximize={() => toggleMaximize('stdout')}
-        rightSlot={
-          isTruncated ? (
-            <button
-              type="button"
-              onClick={() => setShowAll(true)}
-              className="h-6 px-2 rounded text-[11px] font-medium text-secondary hover:text-primary hover:bg-hover"
-            >
-              {t(locale, 'panel.showAll', { count: totalChars })}
-            </button>
-          ) : undefined
-        }
-      />
+    <div
+      className={
+        embedded
+          ? 'h-full min-h-0 flex flex-col bg-panel overflow-hidden'
+          : 'h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden'
+      }
+    >
+      {!embedded ? (
+        <PanelHeader
+          icon={<FileOutputIcon className="w-3.5 h-3.5" />}
+          title={t(locale, 'panel.stdout')}
+          isMaximized={isMaximized}
+          onToggleMaximize={() => toggleMaximize('stdout')}
+          rightSlot={showAllButton}
+        />
+      ) : (
+        isTruncated && (
+          <div className="h-7 shrink-0 px-2 border-b border-subtle bg-elevated/40 flex items-center justify-end">
+            {showAllButton}
+          </div>
+        )
+      )}
 
       <pre
         className="flex-1 min-h-0 p-2.5 m-0 font-mono text-xs overflow-y-auto whitespace-pre-wrap"

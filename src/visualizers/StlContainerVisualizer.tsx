@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -10,11 +10,40 @@ import type {
   TraceValue,
 } from '../types/trace';
 import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
+import { ZoomControls, ZoomableSurface } from './ZoomControls';
+import { useZoomPan } from './useZoomPan';
 
 const MAX_HEAP_NODES = 63;
 const MAX_LINEAR_ITEMS = 128;
 const MAX_ASSOC_ITEMS = 128;
 const MAX_BITSET_BITS = 256;
+
+function extractHeapSubtitle(typeName: string, isMinHeap: boolean, customLabel: string): string {
+  if (isMinHeap) return 'min-heap';
+  const lt = typeName.indexOf('<');
+  const gt = typeName.lastIndexOf('>');
+  if (lt !== -1 && gt > lt) {
+    const inner = typeName.slice(lt + 1, gt);
+    const args: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (ch === '<') depth++;
+      else if (ch === '>') depth = Math.max(0, depth - 1);
+      else if (ch === ',' && depth === 0) {
+        args.push(inner.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    args.push(inner.slice(start).trim());
+    const cmp = args[2];
+    if (cmp && !cmp.startsWith('less')) {
+      return cmp.length <= 24 ? cmp : customLabel;
+    }
+  }
+  return 'max-heap';
+}
 
 const HeapTreeView = React.memo(function HeapTreeView({
   val,
@@ -150,7 +179,7 @@ const LinearContainerView = React.memo(function LinearContainerView({
   }
 
   return (
-    <div className="flex items-center gap-1.5 overflow-x-auto py-1">
+    <div className="flex items-center gap-1.5 py-1 min-w-max">
       <span className="text-[10px] font-mono shrink-0" style={{ color: '#22C55E' }}>
         FRONT →
       </span>
@@ -267,6 +296,18 @@ export default React.memo(function StlContainerVisualizer({
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const { viewportRef, zoomLabelRef, zoomBy, resetView } = useZoomPan({
+    minScale: 0.3,
+    maxScale: 4,
+    onTransform: useCallback((s) => {
+      if (contentRef.current) {
+        contentRef.current.style.transform = `translate3d(${s.tx}px, ${s.ty}px, 0) scale(${s.scale})`;
+      }
+    }, []),
+    resetKey: varName,
+  });
+
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const vid = resolved?.activeVarVids[varName];
   const val = vid !== undefined && trace ? trace.valuePool[vid] : undefined;
@@ -281,7 +322,9 @@ export default React.memo(function StlContainerVisualizer({
       ? `${t(locale, 'viz.pyContainerTitle', { container: containerName })} · ${varName}`
       : `${t(locale, 'viz.stlTitle', { container: containerName })} · ${varName}`;
   const heapMeta =
-    val.kind === 'stl_heap' ? (val.isMinHeap ? 'min-heap' : 'max-heap') : undefined;
+    val.kind === 'stl_heap'
+      ? extractHeapSubtitle(val.typeName, val.isMinHeap, t(locale, 'viz.customHeap'))
+      : undefined;
 
   return (
     <div
@@ -295,9 +338,18 @@ export default React.memo(function StlContainerVisualizer({
         meta={heapMeta}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
+        rightSlot={
+          <ZoomControls
+            locale={locale}
+            zoomLabelRef={zoomLabelRef}
+            onZoomOut={() => zoomBy(1 / 1.25)}
+            onZoomIn={() => zoomBy(1.25)}
+            onReset={resetView}
+          />
+        }
       />
 
-      <div className="viz-dot-grid flex-1 min-h-0 p-2.5 overflow-auto">
+      <ZoomableSurface viewportRef={viewportRef} contentRef={contentRef} className="p-2.5">
         {val.kind === 'stl_heap' && (
           <HeapTreeView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
         )}
@@ -312,7 +364,7 @@ export default React.memo(function StlContainerVisualizer({
           />
         )}
         {val.kind === 'bitset' && <BitsetView val={val} />}
-      </div>
+      </ZoomableSurface>
     </div>
   );
 });

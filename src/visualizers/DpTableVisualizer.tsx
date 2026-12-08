@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TracePayload, TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { ZoomControls } from './ZoomControls';
+import { useZoomPan } from './useZoomPan';
 
 const CELL_W = 50;
 const CELL_H = 34;
@@ -328,7 +330,6 @@ export default React.memo(function DpTableVisualizer({
   const [showOptimal, setShowOptimal] = useState(false);
   const [dims, setDims] = useState<{ rows: number; cols: number }>({ rows: 0, cols: 0 });
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastFrameRef = useRef<DpFrameData | null>(null);
   const showOptimalRef = useRef(showOptimal);
@@ -339,10 +340,18 @@ export default React.memo(function DpTableVisualizer({
   optionsRef.current = options;
 
   const drawRef = useRef<() => void>(() => {});
+  const scheduleDrawRef = useRef<() => void>(() => {});
+
+  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.3,
+    maxScale: 5,
+    onTransform: useCallback(() => scheduleDrawRef.current(), []),
+    resetKey: varName,
+  });
 
   drawRef.current = () => {
     const canvas = canvasRef.current;
-    const container = containerRef.current;
+    const container = viewportElRef.current;
     if (!canvas || !container) return;
 
     const st = useWorkbenchStore.getState();
@@ -388,7 +397,10 @@ export default React.memo(function DpTableVisualizer({
     const offsetX = Math.max(12, (cssW - totalW * scale) / 2);
     const offsetY = Math.max(12, (cssH - totalH * scale) / 2);
 
+    const cam = getState();
     ctx.save();
+    ctx.translate(cam.tx, cam.ty);
+    ctx.scale(cam.scale, cam.scale);
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
@@ -507,6 +519,7 @@ export default React.memo(function DpTableVisualizer({
         drawRef.current();
       });
     };
+    scheduleDrawRef.current = scheduleDraw;
 
     scheduleDraw();
 
@@ -520,14 +533,14 @@ export default React.memo(function DpTableVisualizer({
     });
 
     const ro = new ResizeObserver(scheduleDraw);
-    if (containerRef.current) ro.observe(containerRef.current);
+    if (viewportElRef.current) ro.observe(viewportElRef.current);
 
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
       unsub();
       ro.disconnect();
     };
-  }, [varName]);
+  }, [varName, viewportElRef]);
 
   useEffect(() => {
     const rafId = requestAnimationFrame(() => drawRef.current());
@@ -546,21 +559,33 @@ export default React.memo(function DpTableVisualizer({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={
-          <button
-            type="button"
-            onClick={() => setShowOptimal((s) => !s)}
-            className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
-              showOptimal
-                ? 'bg-control text-accent-success'
-                : 'text-secondary hover:text-primary hover:bg-hover'
-            }`}
-          >
-            {t(locale, 'viz.optimalPath')}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowOptimal((s) => !s)}
+              className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+                showOptimal
+                  ? 'bg-control text-accent-success'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
+            >
+              {t(locale, 'viz.optimalPath')}
+            </button>
+            <ZoomControls
+              locale={locale}
+              zoomLabelRef={zoomLabelRef}
+              onZoomOut={() => zoomBy(1 / 1.25)}
+              onZoomIn={() => zoomBy(1.25)}
+              onReset={resetView}
+            />
+          </div>
         }
       />
 
-      <div ref={containerRef} className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden">
+      <div
+        ref={viewportRef}
+        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
+      >
         <canvas ref={canvasRef} className="block w-full h-full" />
         {(dims.rows === 0 || dims.cols === 0) && (
           <div className="absolute inset-0 flex items-center justify-center p-3 text-xs text-muted pointer-events-none">

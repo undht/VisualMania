@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from '../components/Icons';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -10,6 +9,8 @@ import {
   readArrayElements,
   resolveStepState,
 } from '../types/traceHelpers';
+import { ZoomControls } from './ZoomControls';
+import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 const MAX_TREE_NODES = 127;
 
@@ -49,29 +50,20 @@ export default React.memo(function TreeListVisualizer({
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
   const transformRef = useRef<SVGGElement | null>(null);
-  const panRef = useRef({ x: 0, y: 0 });
-  const zoomRef = useRef(1);
-  const dragRef = useRef<{ startX: number; startY: number } | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const viewBoxRef = useRef({ width: 480, height: 200 });
 
-  const applyTransform = useCallback(() => {
-    if (rafRef.current !== null) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      if (transformRef.current) {
-        transformRef.current.setAttribute(
-          'transform',
-          `translate(${panRef.current.x}, ${panRef.current.y}) scale(${zoomRef.current})`
-        );
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
+  const { viewportRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.25,
+    maxScale: 5,
+    mapPoint: useMemo(() => createSvgViewBoxMapper(() => viewBoxRef.current), []),
+    onTransform: useCallback((s) => {
+      transformRef.current?.setAttribute(
+        'transform',
+        `translate(${s.tx}, ${s.ty}) scale(${s.scale})`
+      );
+    }, []),
+    resetKey: varName,
+  });
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
 
@@ -238,6 +230,12 @@ export default React.memo(function TreeListVisualizer({
   }, [parsed]);
 
   const count = parsed.mode === 'list' ? parsed.listNodes.length : parsed.treeNodes.length;
+  const listW = Math.max(420, parsed.listNodes.length * 108 + 60);
+  viewBoxRef.current =
+    parsed.mode === 'list'
+      ? { width: listW, height: 140 }
+      : { width: treeLayout.svgW, height: treeLayout.svgH };
+  const cam = getState();
 
   return (
     <div
@@ -251,73 +249,25 @@ export default React.memo(function TreeListVisualizer({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = Math.max(0.45, +(zoomRef.current - 0.15).toFixed(2));
-                applyTransform();
-              }}
-              title={t(locale, 'viz.zoomOut')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomOutIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = Math.min(2.2, +(zoomRef.current + 0.15).toFixed(2));
-                applyTransform();
-              }}
-              title={t(locale, 'viz.zoomIn')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomInIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = 1;
-                panRef.current = { x: 0, y: 0 };
-                applyTransform();
-              }}
-              title={t(locale, 'viz.resetView')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <RotateCcwIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <ZoomControls
+            locale={locale}
+            zoomLabelRef={zoomLabelRef}
+            onZoomOut={() => zoomBy(1 / 1.25)}
+            onZoomIn={() => zoomBy(1.25)}
+            onReset={resetView}
+          />
         }
       />
 
       <div
-        onMouseDown={(e) => {
-          dragRef.current = {
-            startX: e.clientX - panRef.current.x,
-            startY: e.clientY - panRef.current.y,
-          };
-        }}
-        onMouseMove={(e) => {
-          if (!dragRef.current) return;
-          panRef.current = {
-            x: e.clientX - dragRef.current.startX,
-            y: e.clientY - dragRef.current.startY,
-          };
-          applyTransform();
-        }}
-        onMouseUp={() => {
-          dragRef.current = null;
-        }}
-        onMouseLeave={() => {
-          dragRef.current = null;
-        }}
-        className="viz-dot-grid flex-1 min-h-0 overflow-hidden cursor-grab active:cursor-grabbing flex items-center justify-center"
+        ref={viewportRef}
+        className="viz-dot-grid flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing flex items-center justify-center"
       >
         {count === 0 ? (
           <div className="text-xs text-muted">{t(locale, 'viz.stagePlaceholder')}</div>
         ) : parsed.mode === 'list' ? (
           <svg
-            viewBox={`0 0 ${Math.max(420, parsed.listNodes.length * 108 + 60)} 140`}
+            viewBox={`0 0 ${listW} 140`}
             className="w-full h-full select-none"
           >
             <defs>
@@ -325,7 +275,7 @@ export default React.memo(function TreeListVisualizer({
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--border-active)" />
               </marker>
             </defs>
-            <g ref={transformRef}>
+            <g ref={transformRef} transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}>
               {parsed.listNodes.map((nd, idx) => {
                 const x = 32 + idx * 108;
                 const y = 52;
@@ -364,7 +314,7 @@ export default React.memo(function TreeListVisualizer({
           </svg>
         ) : (
           <svg viewBox={`0 0 ${treeLayout.svgW} ${treeLayout.svgH}`} className="w-full h-full select-none">
-            <g ref={transformRef}>
+            <g ref={transformRef} transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}>
               {parsed.treeNodes.map((nd) => {
                 const p = treeLayout.coords.get(nd.id);
                 if (!p) return null;

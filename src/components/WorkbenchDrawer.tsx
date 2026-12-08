@@ -1,0 +1,141 @@
+import React, { useEffect, useRef } from 'react';
+import { t } from '../i18n';
+import { type DrawerTab, useWorkbenchStore } from '../store/useWorkbenchStore';
+import { getStdoutAtStep } from '../types/traceHelpers';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  Maximize2Icon,
+} from './Icons';
+import { StdinPanel } from './StdinPanel';
+import { StdoutPanel } from './StdoutPanel';
+import { VariableInspector, WatchPanel } from './VariableInspector';
+
+export const WorkbenchDrawer = React.memo(function WorkbenchDrawer() {
+  const locale = useWorkbenchStore((s) => s.locale);
+  const activeDrawerTab = useWorkbenchStore((s) => s.activeDrawerTab);
+  const drawerCollapsed = useWorkbenchStore((s) => s.drawerCollapsed);
+  const watchCount = useWorkbenchStore((s) => s.watchExprs.length);
+  const setActiveDrawerTab = useWorkbenchStore((s) => s.setActiveDrawerTab);
+  const toggleDrawerCollapsed = useWorkbenchStore((s) => s.toggleDrawerCollapsed);
+  const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+
+  const stdoutDotRef = useRef<HTMLSpanElement | null>(null);
+
+  // Update the Output tab's non-empty stdout dot imperatively without React re-renders during playback
+  useEffect(() => {
+    const syncDot = () => {
+      const s = useWorkbenchStore.getState();
+      const hasOut = getStdoutAtStep(s.trace, s.stepIndex).length > 0;
+      if (stdoutDotRef.current) {
+        stdoutDotRef.current.style.display = hasOut ? 'inline-block' : 'none';
+      }
+    };
+    syncDot();
+
+    let prevTrace = useWorkbenchStore.getState().trace;
+    let prevStep = useWorkbenchStore.getState().stepIndex;
+    return useWorkbenchStore.subscribe((s) => {
+      if (s.trace === prevTrace && s.stepIndex === prevStep) return;
+      prevTrace = s.trace;
+      prevStep = s.stepIndex;
+      syncDot();
+    });
+  }, []);
+
+  const tabs: Array<{ id: DrawerTab; label: string }> = [
+    { id: 'variables', label: t(locale, 'inspector.title') },
+    { id: 'stdin', label: t(locale, 'panel.stdin') },
+    { id: 'stdout', label: t(locale, 'panel.stdout') },
+    { id: 'watch', label: t(locale, 'inspector.watchTab') },
+  ];
+
+  const maximizeTarget =
+    activeDrawerTab === 'variables' ? 'inspector' : activeDrawerTab;
+
+  return (
+    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
+      <div
+        role="tablist"
+        aria-label={t(locale, 'inspector.title')}
+        className="h-9 shrink-0 bg-elevated border-b border-subtle px-2 flex items-center justify-between gap-1.5 select-none"
+      >
+        <div className="flex items-center gap-0.5 min-w-0 overflow-x-auto">
+          {tabs.map((tab) => {
+            const isSelected = activeDrawerTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected && !drawerCollapsed}
+                onClick={() => setActiveDrawerTab(tab.id)}
+                className={`h-6 px-2 rounded text-[11.5px] inline-flex items-center gap-1.5 shrink-0 transition-colors duration-100 ${
+                  isSelected && !drawerCollapsed
+                    ? 'bg-control text-primary font-medium'
+                    : isSelected && drawerCollapsed
+                    ? 'text-primary font-medium hover:bg-hover'
+                    : 'text-secondary hover:text-primary hover:bg-hover'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.id === 'stdout' && (
+                  <span
+                    ref={stdoutDotRef}
+                    style={{ display: 'none', backgroundColor: '#22C55E' }}
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                  />
+                )}
+                {tab.id === 'watch' && watchCount > 0 && (
+                  <span className="text-[10px] font-mono tabular-nums text-muted">
+                    {watchCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleDrawerCollapsed}
+            title={t(
+              locale,
+              drawerCollapsed ? 'panel.expandDrawer' : 'panel.collapseDrawer'
+            )}
+            aria-label={t(
+              locale,
+              drawerCollapsed ? 'panel.expandDrawer' : 'panel.collapseDrawer'
+            )}
+            className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
+          >
+            {drawerCollapsed ? (
+              <ChevronUpIcon className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDownIcon className="w-3.5 h-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleMaximize(maximizeTarget)}
+            title={t(locale, 'panel.maximize')}
+            aria-label={t(locale, 'panel.maximize')}
+            className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
+          >
+            <Maximize2Icon className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {!drawerCollapsed && (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {activeDrawerTab === 'variables' && <VariableInspector embedded />}
+          {activeDrawerTab === 'stdin' && <StdinPanel embedded />}
+          {activeDrawerTab === 'stdout' && <StdoutPanel embedded />}
+          {activeDrawerTab === 'watch' && <WatchPanel embedded />}
+        </div>
+      )}
+    </div>
+  );
+});

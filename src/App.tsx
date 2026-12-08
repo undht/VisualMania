@@ -10,7 +10,8 @@ import { StdinPanel } from './components/StdinPanel';
 import { StdoutPanel } from './components/StdoutPanel';
 import { TimelineBar } from './components/TimelineBar';
 import { TopBar } from './components/TopBar';
-import { VariableInspector } from './components/VariableInspector';
+import { VariableInspector, WatchPanel } from './components/VariableInspector';
+import { WorkbenchDrawer } from './components/WorkbenchDrawer';
 import { t } from './i18n';
 import { useWorkbenchStore } from './store/useWorkbenchStore';
 import { VisualizerStage, renderViewByDescriptor } from './visualizers/VisualizerStage';
@@ -79,7 +80,7 @@ export default function App() {
   const versusMode = useWorkbenchStore((s) => s.versusMode);
   const leftPanePct = useWorkbenchStore((s) => s.layout.leftPanePct);
   const codePanePct = useWorkbenchStore((s) => s.layout.codePanePct);
-  const stdinPanePct = useWorkbenchStore((s) => s.layout.stdinPanePct);
+  const drawerCollapsed = useWorkbenchStore((s) => s.drawerCollapsed);
 
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const restoreSharedState = useWorkbenchStore((s) => s.restoreSharedState);
@@ -107,7 +108,6 @@ export default function App() {
 
   const mainRef = useRef<HTMLElement | null>(null);
   const leftColRef = useRef<HTMLElement | null>(null);
-  const ioRowRef = useRef<HTMLDivElement | null>(null);
 
   // Apply Carbon Ink / Technical Paper theme attribute synchronously before child paint/effects
   useLayoutEffect(() => {
@@ -218,6 +218,7 @@ export default function App() {
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
+    if (maximizedPanel === 'watch') return <WatchPanel isMaximized />;
     if (maximizedPanel === 'state_console') {
       return (
         <Suspense
@@ -307,20 +308,26 @@ export default function App() {
               ref={mainRef}
               className="flex-1 min-h-0 p-1.5 flex flex-col gap-1.5 lg:gap-0 lg:flex-row lg:overflow-hidden"
             >
-              {/* LEFT WORKBENCH COLUMN: CodeMirror 6 + STDIN/STDOUT */}
+              {/* LEFT WORKBENCH COLUMN: CodeMirror 6 + Tabbed WorkbenchDrawer */}
               <section
                 ref={leftColRef}
                 style={isDesktop ? { width: `${leftPanePct}%` } : undefined}
                 className="shrink-0 flex flex-col gap-1.5 lg:gap-0 min-h-[420px] lg:min-h-0 lg:h-full lg:overflow-hidden"
               >
                 <div
-                  style={isDesktop ? { height: `${codePanePct}%` } : undefined}
-                  className="min-h-[260px] lg:min-h-0 shrink-0"
+                  style={isDesktop && !drawerCollapsed ? { height: `${codePanePct}%` } : undefined}
+                  className={
+                    isDesktop && drawerCollapsed
+                      ? 'flex-1 min-h-0'
+                      : drawerCollapsed
+                      ? 'min-h-[320px] lg:min-h-0 shrink-0'
+                      : 'min-h-[260px] lg:min-h-0 shrink-0'
+                  }
                 >
                   <CodeEditorPanel isMaximized={false} />
                 </div>
 
-                {isDesktop && (
+                {isDesktop && !drawerCollapsed && (
                   <ResizeDivider
                     direction="horizontal"
                     onReset={() => resetLayoutPct('codePanePct')}
@@ -336,36 +343,13 @@ export default function App() {
                 )}
 
                 <div
-                  ref={ioRowRef}
-                  className="flex-1 min-h-[110px] lg:min-h-0 flex flex-col gap-1.5 sm:gap-0 sm:flex-row overflow-hidden"
+                  className={
+                    drawerCollapsed
+                      ? 'h-9 shrink-0'
+                      : 'flex-1 min-h-[160px] lg:min-h-[140px] flex flex-col overflow-hidden'
+                  }
                 >
-                  <div
-                    style={isDesktop ? { width: `${stdinPanePct}%` } : undefined}
-                    className="shrink-0 min-h-[96px] lg:min-h-0 h-full"
-                  >
-                    <StdinPanel isMaximized={false} />
-                  </div>
-
-                  {isDesktop ? (
-                    <ResizeDivider
-                      direction="vertical"
-                      onReset={() => resetLayoutPct('stdinPanePct')}
-                      onDrag={(clientX) => {
-                        const rect = ioRowRef.current?.getBoundingClientRect();
-                        if (!rect || rect.width <= 0) return;
-                        setLayoutPct(
-                          'stdinPanePct',
-                          clampPct(((clientX - rect.left) / rect.width) * 100, 22, 78)
-                        );
-                      }}
-                    />
-                  ) : (
-                    <div className="hidden sm:block w-1.5 shrink-0" />
-                  )}
-
-                  <div className="flex-1 min-w-0 min-h-[96px] lg:min-h-0 h-full">
-                    <StdoutPanel isMaximized={false} />
-                  </div>
+                  <WorkbenchDrawer />
                 </div>
               </section>
 
@@ -384,7 +368,7 @@ export default function App() {
                 />
               )}
 
-              {/* RIGHT WORKBENCH COLUMN: Visualizer Stage (with Narration + Predict inside top card) & Inspector */}
+              {/* RIGHT WORKBENCH COLUMN: 100% Visualizer Stage */}
               <section className="flex-1 min-w-0 flex flex-col min-h-[480px] lg:min-h-0 lg:h-full lg:overflow-hidden">
                 <VisualizerStage
                   isDesktop={isDesktop}

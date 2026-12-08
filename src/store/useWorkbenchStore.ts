@@ -102,6 +102,8 @@ export interface LayoutPercentages {
   bottomLeftPct: number;
 }
 
+export type DrawerTab = 'variables' | 'stdin' | 'stdout' | 'watch';
+
 export interface LanguageDraft {
   selectedPresetId: string;
   code: string;
@@ -130,8 +132,8 @@ export interface ToastNotice {
 }
 
 export const DEFAULT_LAYOUT: LayoutPercentages = {
-  leftPanePct: 38,
-  codePanePct: 74,
+  leftPanePct: 40,
+  codePanePct: 64,
   stdinPanePct: 50,
   topStagePct: 62,
   bottomLeftPct: 54,
@@ -192,6 +194,8 @@ export interface WorkbenchState {
   codeViewMode: CodeViewMode;
   playSpeed: number;
   layout: LayoutPercentages;
+  activeDrawerTab: DrawerTab;
+  drawerCollapsed: boolean;
 
   // Transient execution & inspection state
   trace: TracePayload | null;
@@ -252,6 +256,8 @@ export interface WorkbenchState {
   setLayoutPct: (key: keyof LayoutPercentages, value: number) => void;
   resetLayoutPct: (key: keyof LayoutPercentages) => void;
   toggleMaximize: (panelId: string | null) => void;
+  setActiveDrawerTab: (tab: DrawerTab) => void;
+  toggleDrawerCollapsed: () => void;
 
   // Paso 4 & batch test actions
   addTestCase: () => void;
@@ -305,6 +311,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       codeViewMode: 'full',
       playSpeed: 1,
       layout: { ...DEFAULT_LAYOUT },
+      activeDrawerTab: 'variables',
+      drawerCollapsed: false,
 
       trace: null,
       isStale: false,
@@ -703,6 +711,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             panelId === null ? null : s.maximizedPanel === panelId ? null : panelId,
         })),
 
+      setActiveDrawerTab: (activeDrawerTab) =>
+        set({ activeDrawerTab, drawerCollapsed: false }),
+
+      toggleDrawerCollapsed: () =>
+        set((s) => ({ drawerCollapsed: !s.drawerCollapsed })),
+
       addTestCase: () =>
         set((s) => {
           let nextNum = 1;
@@ -899,9 +913,18 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         codeViewMode: state.codeViewMode,
         playSpeed: state.playSpeed,
         layout: state.layout,
+        activeDrawerTab: state.activeDrawerTab,
+        drawerCollapsed: state.drawerCollapsed,
       }),
       merge: (persisted, current) => {
         const p = (persisted as Partial<WorkbenchState>) || {};
+        const validTab: DrawerTab =
+          p.activeDrawerTab === 'variables' ||
+          p.activeDrawerTab === 'stdin' ||
+          p.activeDrawerTab === 'stdout' ||
+          p.activeDrawerTab === 'watch'
+            ? p.activeDrawerTab
+            : 'variables';
         return {
           ...current,
           ...p,
@@ -920,6 +943,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             ...DEFAULT_LAYOUT,
             ...(p.layout ?? {}),
           },
+          activeDrawerTab: validTab,
+          drawerCollapsed: typeof p.drawerCollapsed === 'boolean' ? p.drawerCollapsed : false,
         };
       },
     }

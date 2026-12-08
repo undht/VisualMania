@@ -8,10 +8,12 @@ import { PanelHeader } from './PanelHeader';
 
 interface StdinPanelProps {
   isMaximized?: boolean;
+  embedded?: boolean;
 }
 
 export const StdinPanel = React.memo(function StdinPanel({
   isMaximized = false,
+  embedded = false,
 }: StdinPanelProps) {
   const stdin = useWorkbenchStore((s) => s.stdin);
   const locale = useWorkbenchStore((s) => s.locale);
@@ -66,50 +68,62 @@ export const StdinPanel = React.memo(function StdinPanel({
     applyGeneratedTestCase(kind);
   };
 
+  const actionControls = (
+    <div className="flex items-center gap-0.5 shrink-0">
+      <button
+        type="button"
+        onClick={() => setGenOpen((o) => !o)}
+        title={t(locale, 'panel.genTip')}
+        aria-label={t(locale, 'panel.genTip')}
+        className={`h-6 w-6 flex items-center justify-center rounded transition-colors duration-100 ${
+          genOpen
+            ? 'bg-control text-primary'
+            : 'text-secondary hover:text-primary hover:bg-hover'
+        }`}
+      >
+        <ShuffleIcon className="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setEditing((e) => !e)}
+        className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+          editing
+            ? 'bg-control text-primary'
+            : 'text-secondary hover:text-primary hover:bg-hover'
+        }`}
+      >
+        {editing ? t(locale, 'panel.done') : t(locale, 'panel.edit')}
+      </button>
+    </div>
+  );
+
   return (
     <div
       ref={genWrapRef}
-      className="relative h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden"
+      className={
+        embedded
+          ? 'relative h-full min-h-0 flex flex-col bg-panel overflow-hidden'
+          : 'relative h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden'
+      }
     >
-      <PanelHeader
-        icon={<TerminalIcon className="w-3.5 h-3.5" />}
-        title={t(locale, 'panel.stdin')}
-        meta={t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
-        isMaximized={isMaximized}
-        onToggleMaximize={() => toggleMaximize('stdin')}
-        rightSlot={
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => setGenOpen((o) => !o)}
-              title={t(locale, 'panel.genTip')}
-              aria-label={t(locale, 'panel.genTip')}
-              className={`h-6 w-6 flex items-center justify-center rounded transition-colors duration-100 ${
-                genOpen
-                  ? 'bg-control text-primary'
-                  : 'text-secondary hover:text-primary hover:bg-hover'
-              }`}
-            >
-              <ShuffleIcon className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setEditing((e) => !e)}
-              className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
-                editing
-                  ? 'bg-control text-primary'
-                  : 'text-secondary hover:text-primary hover:bg-hover'
-              }`}
-            >
-              {editing ? t(locale, 'panel.done') : t(locale, 'panel.edit')}
-            </button>
-          </div>
-        }
-      />
+      {!embedded && (
+        <PanelHeader
+          icon={<TerminalIcon className="w-3.5 h-3.5" />}
+          title={t(locale, 'panel.stdin')}
+          meta={t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
+          isMaximized={isMaximized}
+          onToggleMaximize={() => toggleMaximize('stdin')}
+          rightSlot={actionControls}
+        />
+      )}
 
       {genOpen && (
-        <div className="absolute right-2 top-9 z-40 w-36 bg-elevated border border-active rounded-md py-1 flex flex-col text-xs">
+        <div
+          className={`absolute right-2 ${
+            embedded ? 'top-8' : 'top-9'
+          } z-40 w-36 bg-elevated border border-active rounded-md py-1 flex flex-col text-xs`}
+        >
           {(
             [
               { kind: 'sorted_array', labelKey: 'panel.genSorted' },
@@ -188,16 +202,26 @@ export const StdinPanel = React.memo(function StdinPanel({
           +
         </button>
 
-        <button
-          type="button"
-          disabled={isRunningBatch}
-          onClick={() => void runAllTestCases()}
-          title={t(locale, 'panel.runAllTests')}
-          aria-label={t(locale, 'panel.runAllTests')}
-          className="ml-auto h-5 w-5 rounded flex items-center justify-center text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 shrink-0 transition-colors duration-100"
-        >
-          <PlayIcon className="w-2.5 h-2.5 fill-current" />
-        </button>
+        <div className="ml-auto flex items-center gap-1 shrink-0">
+          {embedded && (
+            <>
+              <span className="text-[10px] font-mono text-muted tabular-nums hidden sm:inline mr-0.5">
+                {t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
+              </span>
+              {actionControls}
+            </>
+          )}
+          <button
+            type="button"
+            disabled={isRunningBatch}
+            onClick={() => void runAllTestCases()}
+            title={t(locale, 'panel.runAllTests')}
+            aria-label={t(locale, 'panel.runAllTests')}
+            className="h-5 w-5 rounded flex items-center justify-center text-secondary hover:text-primary hover:bg-hover disabled:opacity-40 shrink-0 transition-colors duration-100"
+          >
+            <PlayIcon className="w-2.5 h-2.5 fill-current" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1 min-h-0 p-2 overflow-y-auto flex flex-col gap-1.5">

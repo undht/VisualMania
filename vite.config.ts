@@ -15,6 +15,12 @@ export default defineConfig({
           if (id.includes('@codemirror/lang-python') || id.includes('@lezer/python')) {
             return 'codemirror-python';
           }
+          if (id.includes('@codemirror/autocomplete')) {
+            return 'codemirror-autocomplete';
+          }
+          if (id.includes('@codemirror/lint')) {
+            return 'codemirror-lint';
+          }
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) {
             return 'vendor-react';
           }

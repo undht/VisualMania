@@ -58,6 +58,12 @@ export const ChevronDownIcon = (p: IconProps) => (
   </SvgIcon>
 );
 
+export const ChevronUpIcon = (p: IconProps) => (
+  <SvgIcon {...p}>
+    <polyline points="18 15 12 9 6 15" />
+  </SvgIcon>
+);
+
 export const RotateCcwIcon = (p: IconProps) => (
   <SvgIcon {...p}>
     <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />

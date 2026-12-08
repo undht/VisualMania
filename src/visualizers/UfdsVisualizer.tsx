@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } from '../components/Icons';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
+import { ZoomControls } from './ZoomControls';
+import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
   if (vid === undefined) return null;
@@ -112,29 +113,20 @@ export default React.memo(function UfdsVisualizer({
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
   const transformGroupRef = useRef<SVGGElement | null>(null);
-  const panRef = useRef({ x: 0, y: 0 });
-  const zoomRef = useRef(1);
-  const dragRef = useRef<{ startX: number; startY: number } | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const viewBoxRef = useRef({ width: 480, height: 180 });
 
-  const scheduleApplyTransform = useCallback(() => {
-    if (rafRef.current !== null) return;
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      if (transformGroupRef.current) {
-        transformGroupRef.current.setAttribute(
-          'transform',
-          `translate(${panRef.current.x}, ${panRef.current.y}) scale(${zoomRef.current})`
-        );
-      }
-    });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
-  }, []);
+  const { viewportRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.25,
+    maxScale: 5,
+    mapPoint: useMemo(() => createSvgViewBoxMapper(() => viewBoxRef.current), []),
+    onTransform: useCallback((s) => {
+      transformGroupRef.current?.setAttribute(
+        'transform',
+        `translate(${s.tx}, ${s.ty}) scale(${s.scale})`
+      );
+    }, []),
+    resetKey: varName,
+  });
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const parentArr =
@@ -241,6 +233,9 @@ export default React.memo(function UfdsVisualizer({
     return s;
   }, [resolved, varName]);
 
+  viewBoxRef.current = { width: svgW, height: svgH };
+  const cam = getState();
+
   return (
     <div
       className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
@@ -253,42 +248,13 @@ export default React.memo(function UfdsVisualizer({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = Math.max(0.5, +(zoomRef.current - 0.15).toFixed(2));
-                scheduleApplyTransform();
-              }}
-              title={t(locale, 'viz.zoomOut')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomOutIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = Math.min(2.2, +(zoomRef.current + 0.15).toFixed(2));
-                scheduleApplyTransform();
-              }}
-              title={t(locale, 'viz.zoomIn')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ZoomInIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                zoomRef.current = 1;
-                panRef.current = { x: 0, y: 0 };
-                scheduleApplyTransform();
-              }}
-              title={t(locale, 'viz.resetView')}
-              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <RotateCcwIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          <ZoomControls
+            locale={locale}
+            zoomLabelRef={zoomLabelRef}
+            onZoomOut={() => zoomBy(1 / 1.25)}
+            onZoomIn={() => zoomBy(1.25)}
+            onReset={resetView}
+          />
         }
       />
 
@@ -298,27 +264,8 @@ export default React.memo(function UfdsVisualizer({
         </div>
       ) : (
       <div
-        onMouseDown={(e) => {
-          dragRef.current = {
-            startX: e.clientX - panRef.current.x,
-            startY: e.clientY - panRef.current.y,
-          };
-        }}
-        onMouseMove={(e) => {
-          if (!dragRef.current) return;
-          panRef.current = {
-            x: e.clientX - dragRef.current.startX,
-            y: e.clientY - dragRef.current.startY,
-          };
-          scheduleApplyTransform();
-        }}
-        onMouseUp={() => {
-          dragRef.current = null;
-        }}
-        onMouseLeave={() => {
-          dragRef.current = null;
-        }}
-        className="viz-dot-grid flex-1 min-h-0 overflow-hidden cursor-grab active:cursor-grabbing"
+        ref={viewportRef}
+        className="viz-dot-grid flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
       >
         {nodes.length === 0 ? (
           <div className="h-full flex items-center justify-center text-xs text-muted p-4">
@@ -334,7 +281,7 @@ export default React.memo(function UfdsVisualizer({
           >
             <g
               ref={transformGroupRef}
-              transform={`translate(${panRef.current.x}, ${panRef.current.y}) scale(${zoomRef.current})`}
+              transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}
             >
               {nodes.map((nd) => {
                 if (nd.isRoot) return null;

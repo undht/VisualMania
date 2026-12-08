@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TracePayload, TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { ZoomControls } from './ZoomControls';
+import { useZoomPan } from './useZoomPan';
 
 const MAX_GRID_DIM = 32;
 const CELL = 38;
@@ -370,16 +372,24 @@ export default React.memo(function GridVisualizer({
   const metaRef = useRef(meta);
   metaRef.current = meta;
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<GridFrame | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
   const drawRef = useRef<() => void>(() => {});
+  const scheduleDrawRef = useRef<() => void>(() => {});
+
+  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+    minScale: 0.3,
+    maxScale: 5,
+    onTransform: useCallback(() => scheduleDrawRef.current(), []),
+    resetKey: varName,
+  });
+
   drawRef.current = () => {
     const canvas = canvasRef.current;
-    const container = containerRef.current;
+    const container = viewportElRef.current;
     if (!canvas || !container) return;
 
     const st = useWorkbenchStore.getState();
@@ -422,7 +432,10 @@ export default React.memo(function GridVisualizer({
     const offX = Math.max(8, (cssW - logicalW * scale) / 2);
     const offY = Math.max(8, (cssH - logicalH * scale) / 2);
 
+    const cam = getState();
     ctx.save();
+    ctx.translate(cam.tx, cam.ty);
+    ctx.scale(cam.scale, cam.scale);
     ctx.translate(offX, offY);
     ctx.scale(scale, scale);
 
@@ -472,22 +485,33 @@ export default React.memo(function GridVisualizer({
     if (canvasRef.current) {
       registerCanvasSvgExporter(canvasRef.current, () => buildGridSvg(frameRef.current));
     }
-    drawRef.current();
+    let rafId: number | null = null;
+    const scheduleDraw = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        drawRef.current();
+      });
+    };
+    scheduleDrawRef.current = scheduleDraw;
+    scheduleDraw();
+
     let prevTrace = useWorkbenchStore.getState().trace;
     let prevStep = useWorkbenchStore.getState().stepIndex;
     const unsub = useWorkbenchStore.subscribe((st) => {
       if (st.trace === prevTrace && st.stepIndex === prevStep) return;
       prevTrace = st.trace;
       prevStep = st.stepIndex;
-      drawRef.current();
+      scheduleDraw();
     });
-    const ro = new ResizeObserver(() => drawRef.current());
-    if (containerRef.current) ro.observe(containerRef.current);
+    const ro = new ResizeObserver(scheduleDraw);
+    if (viewportElRef.current) ro.observe(viewportElRef.current);
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       unsub();
       ro.disconnect();
     };
-  }, [varName, theme]);
+  }, [varName, theme, viewportElRef]);
 
   return (
     <div
@@ -500,8 +524,20 @@ export default React.memo(function GridVisualizer({
         meta={meta}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
+        rightSlot={
+          <ZoomControls
+            locale={locale}
+            zoomLabelRef={zoomLabelRef}
+            onZoomOut={() => zoomBy(1 / 1.25)}
+            onZoomIn={() => zoomBy(1.25)}
+            onReset={resetView}
+          />
+        }
       />
-      <div ref={containerRef} className="viz-dot-grid flex-1 min-h-0 relative overflow-hidden">
+      <div
+        ref={viewportRef}
+        className="viz-dot-grid flex-1 min-h-0 relative overflow-hidden touch-none cursor-grab active:cursor-grabbing"
+      >
         <canvas ref={canvasRef} className="w-full h-full block" />
       </div>
     </div>
