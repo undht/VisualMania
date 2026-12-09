@@ -495,7 +495,7 @@ export default function App() {
 
           <TimelineBar />
           <div className="h-6 shrink-0 bg-canvas border-t border-subtle px-3 flex items-center justify-between gap-2 text-[11px] text-muted select-none">
-            <span className="truncate">VisualMania · Edición OIE Inicial — Hecho por <strong className="text-secondary font-medium">Cristian Opait</strong></span>
+            <span className="truncate">© 2026 <strong class="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · Todos los derechos reservados</span>
             <a href="https://visualmania.visualmania.workers.dev" target="_blank" rel="noopener noreferrer" className="text-secondary hover:text-primary no-underline shrink-0">visualmania.visualmania.workers.dev ↗</a>
           </div>
         </>
