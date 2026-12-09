@@ -5,9 +5,31 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
-        code: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        sans: [
+          '-apple-system',
+          'BlinkMacSystemFont',
+          '"Segoe UI"',
+          'Roboto',
+          'Helvetica',
+          'Arial',
+          'sans-serif',
+        ],
+        mono: [
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Monaco',
+          'Consolas',
+          'monospace',
+        ],
+        code: [
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Monaco',
+          'Consolas',
+          'monospace',
+        ],
       },
       colors: {
         canvas: 'var(--bg-canvas)',
@@ -31,8 +53,8 @@ export default {
       },
       borderRadius: {
         none: '0px',
-        sm: '2px',
-        DEFAULT: '4px',
+        sm: '3px',
+        DEFAULT: '5px',
         md: '6px',
         lg: '8px',
       },

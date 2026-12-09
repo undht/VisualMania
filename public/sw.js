@@ -1,5 +1,5 @@
 // VisualMania Service Worker — network-first for HTML navigations, cache-first for hashed assets & local Pyodide runtime files.
-const APP_CACHE = 'vm-app-v4';
+const APP_CACHE = 'vm-app-v5';
 const PYODIDE_CACHE = 'vm-pyodide-v0.27.5';
 const PYODIDE_PREFIX = new URL('./pyodide/', self.registration.scope).href;
 
@@ -60,7 +60,7 @@ self.addEventListener('fetch', (event) => {
           if (resp.ok) cache.put(req, resp.clone());
           return resp;
         } catch {
-          return (await cache.match(req)) || (await cache.match('./index.html'));
+          return (await cache.match(req)) || (parsed.pathname.endsWith('py-sandbox.html') ? Response.error() : await cache.match('./index.html'));
         }
       })
     );

@@ -3,3 +3,6 @@ dist
 public/pyodide
 __pycache__
 *.pyc
+repo_para_notebooklm.txt
+puente_agentes.py
+autopuente.py

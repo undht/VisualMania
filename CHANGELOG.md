@@ -1,5 +1,26 @@
 # VisualMania — Version History & Evolution
 
+## [v3.7.0] — 2026-12-09
+
+### UI Frontend (Rediseño estilo LeetCode y bajo consumo de RAM)
+- Reescritura completa del shell frontend (`src/App.tsx`, `src/index.css`, `tailwind.config.ts`, `TopBar`, `TimelineBar`, `WorkbenchDrawer`, `PanelHeader`, `ResizeDivider`, `NarrationBar`) con estética plana estilo LeetCode (`#0f0f0f` / `#1a1a1a` / `#262626`, sin sombras, blurs ni degradados).
+- Layout dividido tipo LeetCode: selector de presets con navegación rápida (`< > 🔀`), barra de acción central segmentada, panel izquierdo con pestañas (`Visualizador | Variables | Consola`) y columna derecha `Code` + cajón inferior colapsable (`Entrada | Salida | Variables | Observar`).
+- Eliminación de fuentes web externas en `index.html`, aislamiento de reflows con `contain: layout style` (`.lc-card`), desmontaje limpio de pestañas inactivas y cajón colapsado.
+
+### Visualización ampliada de NumPy y Pandas
+- **Corrección crítica en `src/engines/python/tracer.py`:** conexión de `_serialize_ndarray_node` y `_serialize_dataframe_node` dentro de `_PyValuePool.serialize()`, desempaquetado de escalares de NumPy, medición de `ndarray.nbytes` en el presupuesto de memoria y conservación de extensiones C cálidas (`numpy` / `pandas`) en `sys.modules`.
+- **Soporte ampliado de datos (`src/types/trace.ts` + `tracer.py`):** tensores NumPy 1D/2D/3D con hasta 8 cortes navegables, estadísticas completas (`min`, `max`, `mean`, `std`, `sum`, `trueCount`, `nanCount`, `infCount`), `DataFrame`/`Series` con `indexName`, `MultiIndex` y estadísticas por columna (`colStats`).
+- **`DataFrameVisualizer.tsx`:** navegador de cortes 3D (`< [0, :, :] >`), modos `Mapa` (escala divergente positivo/negativo y máscaras booleanas) / `Plano` / `Barras` 1D, inspector de coordenadas al hover sin re-renders, filtro de filas en vivo, ordenación por columna y toggles `Diff` y `Stats`.
+- **Nuevos presets DS:** `np_3d_tensor_ops` (tensor 3D y reducción por eje) y `pd_pivot_timeseries` (pivot table, `cumsum` y `Series` booleanas), junto a pruebas ampliadas en `tests/test_python_ds.py` y `tests/pythonFast.test.ts`.
+
+### Estabilidad de Pyodide Sandbox y Rendimiento
+- **Arreglo de arranque y timeout en Pyodide (`public/py-sandbox.html`, `pyodideSandboxClient.ts`, `pythonTrace.worker.ts`, `traceClient.ts`, `public/sw.js`):** handshake determinista `VM_SANDBOX_BOOT`, soporte de `URL` en `lockedFetch`, pre-importación de `numpy`/`pandas` antes de activar `sys.settrace`, fallback automático al Web Worker con carga de wheels y actualización de caché SW a `vm-app-v5`.
+- **Detección de imports combinados:** soporte para líneas como `import numpy as np, pandas as pd` en `detectRequiredDsPackages()`.
+- **Optimizaciones de RAM/CPU:** carga `React.lazy()` bajo demanda de `ExportStudioModal`, eliminación del re-escaneo de `detectCpTraps` en cada tecla en `NarrationBar`, liberación automática de `batchRunner` tras `runAllTestCases()` y consolidación de hitos del `TimelineBar` en un único `<svg>`.
+
+### Guía interactiva opt-in
+- Nuevo componente diferido `src/components/GuideModal.tsx` accesible desde un botón discreto `?` en la esquina inferior derecha (0 RAM hasta abrirse) con documentación completa por secciones en ES y EN.
+
 ## Executive Overview
 
 **VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with hardened off-main-thread Web Workers, self-hosted on-demand Pyodide (`v0.27.5`) WebAssembly execution, 14 specialized visualizers, deterministic offline learning & debugging tools, PWA offline caching, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).

@@ -1,8 +1,8 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CodeEditorPanel } from './components/CodeEditorPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { XIcon } from './components/Icons';
+import { ActivityIcon, TerminalIcon, VariablesIcon, XIcon } from './components/Icons';
 import { NarrationBar } from './components/NarrationBar';
 import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
 import { ResizeDivider } from './components/ResizeDivider';
@@ -18,6 +18,9 @@ import { VisualizerStage, renderViewByDescriptor } from './visualizers/Visualize
 
 const VersusWorkbench = lazy(() => import('./components/VersusWorkbench'));
 const StateConsoleVisualizer = lazy(() => import('./visualizers/StateConsoleVisualizer'));
+const GuideModal = lazy(() => import('./components/GuideModal'));
+
+type LeftTab = 'visualizer' | 'variables' | 'console';
 
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -61,7 +64,7 @@ function NotInitializedFallback() {
       <button
         type="button"
         onClick={() => toggleMaximize(null)}
-        className="h-7 px-3 rounded-md text-xs font-medium bg-control text-primary hover:bg-hover"
+        className="h-7 px-3 rounded text-xs font-medium bg-control text-primary hover:bg-hover"
       >
         {t(locale, 'panel.restoreLayout')}
       </button>
@@ -84,17 +87,10 @@ export default function App() {
 
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const restoreSharedState = useWorkbenchStore((s) => s.restoreSharedState);
-  const shared = useWorkbenchStore(s => !!s.sharedBackup);
-  const closeShared = useWorkbenchStore(s => s.closeShared);
+  const shared = useWorkbenchStore((s) => !!s.sharedBackup);
+  const closeShared = useWorkbenchStore((s) => s.closeShared);
   const toast = useWorkbenchStore((s) => s.toast);
   const clearToast = useWorkbenchStore((s) => s.clearToast);
-  const [notice, setNotice] = useState('');
-  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
-  useEffect(() => {
-    const warn = () => setNotice('storage');
-    window.addEventListener('vm-storage-error', warn);
-    return () => window.removeEventListener('vm-storage-error', warn);
-  }, []);
   const togglePlay = useWorkbenchStore((s) => s.togglePlay);
   const stepForward = useWorkbenchStore((s) => s.stepForward);
   const stepBackward = useWorkbenchStore((s) => s.stepBackward);
@@ -102,14 +98,26 @@ export default function App() {
   const setLayoutPct = useWorkbenchStore((s) => s.setLayoutPct);
   const resetLayoutPct = useWorkbenchStore((s) => s.resetLayoutPct);
 
+  const [notice, setNotice] = useState('');
+  const [leftTab, setLeftTab] = useState<LeftTab>('visualizer');
+  const [guideOpen, setGuideOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
 
   const mainRef = useRef<HTMLElement | null>(null);
-  const leftColRef = useRef<HTMLElement | null>(null);
+  const rightColRef = useRef<HTMLElement | null>(null);
 
-  // Apply Carbon Ink / Technical Paper theme attribute synchronously before child paint/effects
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  useEffect(() => {
+    const warn = () => setNotice('storage');
+    window.addEventListener('vm-storage-error', warn);
+    return () => window.removeEventListener('vm-storage-error', warn);
+  }, []);
+
   useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
@@ -118,7 +126,7 @@ export default function App() {
     document.title = 'VisualMania';
   }, []);
 
-  // Reclaim RAM aggressively when the tab is backgrounded
+  // Aggressively reclaim RAM when tab is backgrounded
   useEffect(() => {
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const onVisibility = () => {
@@ -144,7 +152,7 @@ export default function App() {
     };
   }, []);
 
-  // Restore shared #vm= URL hash if present, otherwise run initial trace on mount
+  // Restore shared #vm= URL hash or trigger initial C++ trace
   useEffect(() => {
     let active = true;
     let revision = 0;
@@ -161,8 +169,12 @@ export default function App() {
         if (active) setNotice('invalid');
         return;
       }
-      if (useWorkbenchStore.getState().sharedBackup) useWorkbenchStore.getState().closeShared();
-      if (active && useWorkbenchStore.getState().language === 'cpp') void runTrace();
+      if (useWorkbenchStore.getState().sharedBackup) {
+        useWorkbenchStore.getState().closeShared();
+      }
+      if (active && useWorkbenchStore.getState().language === 'cpp') {
+        void runTrace();
+      }
     };
     void init();
     window.addEventListener('hashchange', init);
@@ -173,7 +185,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Responsive desktop breakpoint listener
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
     const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
@@ -184,7 +195,7 @@ export default function App() {
 
   const bpSet = useMemo(() => new Set(breakpoints), [breakpoints]);
 
-  // Playback timer — runs without re-rendering <App /> per step
+  // Playback timer — updates store without re-rendering <App />
   useEffect(() => {
     if (!isPlaying || !trace || versusMode) return;
     const delay = Math.max(110, Math.round(680 / playSpeed));
@@ -194,7 +205,7 @@ export default function App() {
     return () => clearInterval(intervalId);
   }, [isPlaying, playSpeed, trace, bpSet, versusMode]);
 
-  // Global keyboard shortcuts (Esc, Left, Right, Space, Ctrl/Cmd+Enter)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.querySelector('dialog[open]') || versusMode) return;
@@ -211,7 +222,8 @@ export default function App() {
       const target = e.target as HTMLElement | null;
       if (
         target &&
-        (['TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) || target.isContentEditable ||
+        (['TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) ||
+          target.isContentEditable ||
           target.closest('.cm-editor'))
       ) {
         return;
@@ -268,14 +280,41 @@ export default function App() {
     return <NotInitializedFallback />;
   };
 
+  const leftTabs: Array<{
+    id: LeftTab;
+    label: string;
+    icon: React.ReactNode;
+    accent: string;
+  }> = [
+    {
+      id: 'visualizer',
+      label: locale === 'es' ? 'Visualizador' : 'Visualizer',
+      icon: <ActivityIcon className="w-3.5 h-3.5" />,
+      accent: 'var(--accent-primary)',
+    },
+    {
+      id: 'variables',
+      label: t(locale, 'inspector.title'),
+      icon: <VariablesIcon className="w-3.5 h-3.5" />,
+      accent: 'var(--accent-warn)',
+    },
+    {
+      id: 'console',
+      label: locale === 'es' ? 'Consola' : 'Console',
+      icon: <TerminalIcon className="w-3.5 h-3.5" />,
+      accent: 'var(--accent-run)',
+    },
+  ];
+
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
       <TopBar />
+
       {notice && (
         <div
           role="alert"
-          className="h-8 shrink-0 px-3 bg-elevated border-b border-subtle flex items-center justify-between gap-2 text-xs"
-          style={{ color: '#EAB308' }}
+          className="h-8 shrink-0 px-3 bg-elevated border-y border-subtle flex items-center justify-between gap-2 text-xs"
+          style={{ color: 'var(--accent-warn)' }}
         >
           <span className="truncate">{t(locale, 'limits.' + notice)}</span>
           <button
@@ -288,10 +327,11 @@ export default function App() {
           </button>
         </div>
       )}
+
       {shared && (
         <div
           role="status"
-          className="flex items-center gap-4 px-3 py-1.5 text-xs bg-elevated border-b border-subtle"
+          className="flex items-center gap-4 px-3 py-1.5 text-xs bg-elevated border-y border-subtle"
         >
           <span className="flex-1 text-secondary">{t(locale, 'limits.shared')}</span>
           <button
@@ -306,6 +346,7 @@ export default function App() {
           </button>
         </div>
       )}
+
       <ErrorBanner />
 
       {versusMode ? (
@@ -324,7 +365,7 @@ export default function App() {
         <>
           {maximizedPanel ? (
             <main
-              className="flex-1 min-h-0 flex flex-col p-1.5 overflow-hidden"
+              className="flex-1 min-h-0 flex flex-col px-2.5 pb-1.5 overflow-hidden"
               data-viz-stage="primary"
             >
               {renderMaximizedContent()}
@@ -332,22 +373,106 @@ export default function App() {
           ) : (
             <main
               ref={mainRef}
-              className="flex-1 min-h-0 p-1.5 flex flex-col gap-1.5 lg:gap-0 lg:flex-row lg:overflow-hidden"
+              className="flex-1 min-h-0 px-2.5 pb-1.5 flex flex-col gap-2 lg:gap-0 lg:flex-row lg:overflow-hidden"
             >
-              {/* LEFT WORKBENCH COLUMN: CodeMirror 6 + Tabbed WorkbenchDrawer */}
+              {/* LEFT PANEL (LeetCode Description slot -> Visualizer / Variables / Console) */}
               <section
-                ref={leftColRef}
                 style={isDesktop ? { width: `${leftPanePct}%` } : undefined}
-                className="shrink-0 flex flex-col gap-1.5 lg:gap-0 min-h-[420px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+                className="lc-card shrink-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden min-h-[440px] lg:min-h-0 lg:h-full"
+              >
+                <div
+                  role="tablist"
+                  className="h-9 shrink-0 bg-elevated border-b border-subtle px-2 flex items-center justify-between gap-2 select-none"
+                >
+                  <div className="flex items-center min-w-0 overflow-x-auto">
+                    {leftTabs.map((tab, idx) => {
+                      const active = leftTab === tab.id;
+                      return (
+                        <React.Fragment key={tab.id}>
+                          {idx > 0 && (
+                            <span
+                              className="h-3.5 w-px bg-subtle mx-1 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setLeftTab(tab.id)}
+                            className={`h-7 px-2 rounded text-[12px] inline-flex items-center gap-1.5 shrink-0 ${
+                              active
+                                ? 'text-primary font-medium'
+                                : 'text-secondary hover:text-primary hover:bg-hover'
+                            }`}
+                          >
+                            <span style={{ color: active ? tab.accent : 'var(--text-muted)' }}>
+                              {tab.icon}
+                            </span>
+                            <span>{tab.label}</span>
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Only mount the active left tab to keep memory footprint minimal */}
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  {leftTab === 'visualizer' && (
+                    <VisualizerStage
+                      isDesktop={isDesktop}
+                      topBarSlot={
+                        <>
+                          <NarrationBar />
+                          <PredictOverlayHost />
+                        </>
+                      }
+                    />
+                  )}
+                  {leftTab === 'variables' && <VariableInspector embedded />}
+                  {leftTab === 'console' && (
+                    <Suspense
+                      fallback={
+                        <div className="h-full flex items-center justify-center bg-panel text-xs text-muted">
+                          {t(locale, 'viz.loading')}
+                        </div>
+                      }
+                    >
+                      <StateConsoleVisualizer isMaximized={false} />
+                    </Suspense>
+                  )}
+                </div>
+              </section>
+
+              {isDesktop && (
+                <ResizeDivider
+                  direction="vertical"
+                  onReset={() => resetLayoutPct('leftPanePct')}
+                  onDrag={(clientX) => {
+                    const rect = mainRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0) return;
+                    setLayoutPct(
+                      'leftPanePct',
+                      clampPct(((clientX - rect.left) / rect.width) * 100, 26, 74)
+                    );
+                  }}
+                />
+              )}
+
+              {/* RIGHT COLUMN (LeetCode Code Editor + Bottom Testcase/Test Result Drawer) */}
+              <section
+                ref={rightColRef}
+                className="flex-1 min-w-0 flex flex-col gap-2 lg:gap-0 min-h-[460px] lg:min-h-0 lg:h-full lg:overflow-hidden"
               >
                 <div
                   style={isDesktop && !drawerCollapsed ? { height: `${codePanePct}%` } : undefined}
                   className={
                     isDesktop && drawerCollapsed
-                      ? 'flex-1 min-h-0'
+                      ? 'lc-card flex-1 min-h-0'
                       : drawerCollapsed
-                      ? 'min-h-[320px] lg:min-h-0 shrink-0'
-                      : 'min-h-[260px] lg:min-h-0 shrink-0'
+                      ? 'lc-card min-h-[340px] lg:min-h-0 shrink-0'
+                      : 'lc-card min-h-[280px] lg:min-h-0 shrink-0'
                   }
                 >
                   <CodeEditorPanel isMaximized={false} />
@@ -358,11 +483,11 @@ export default function App() {
                     direction="horizontal"
                     onReset={() => resetLayoutPct('codePanePct')}
                     onDrag={(_, clientY) => {
-                      const rect = leftColRef.current?.getBoundingClientRect();
+                      const rect = rightColRef.current?.getBoundingClientRect();
                       if (!rect || rect.height <= 0) return;
                       setLayoutPct(
                         'codePanePct',
-                        clampPct(((clientY - rect.top) / rect.height) * 100, 30, 86)
+                        clampPct(((clientY - rect.top) / rect.height) * 100, 28, 88)
                       );
                     }}
                   />
@@ -378,34 +503,6 @@ export default function App() {
                   <WorkbenchDrawer />
                 </div>
               </section>
-
-              {isDesktop && (
-                <ResizeDivider
-                  direction="vertical"
-                  onReset={() => resetLayoutPct('leftPanePct')}
-                  onDrag={(clientX) => {
-                    const rect = mainRef.current?.getBoundingClientRect();
-                    if (!rect || rect.width <= 0) return;
-                    setLayoutPct(
-                      'leftPanePct',
-                      clampPct(((clientX - rect.left) / rect.width) * 100, 22, 72)
-                    );
-                  }}
-                />
-              )}
-
-              {/* RIGHT WORKBENCH COLUMN: 100% Visualizer Stage */}
-              <section className="flex-1 min-w-0 flex flex-col min-h-[480px] lg:min-h-0 lg:h-full lg:overflow-hidden">
-                <VisualizerStage
-                  isDesktop={isDesktop}
-                  topBarSlot={
-                    <>
-                      <NarrationBar />
-                      <PredictOverlayHost />
-                    </>
-                  }
-                />
-              </section>
             </main>
           )}
 
@@ -413,16 +510,33 @@ export default function App() {
         </>
       )}
 
+      {/* Opt-in corner guide button (0 RAM until opened) */}
+      <button
+        type="button"
+        onClick={() => setGuideOpen(true)}
+        title={locale === 'es' ? 'Guía de funciones (opcional)' : 'Feature guide (opt-in)'}
+        aria-label={locale === 'es' ? 'Abrir guía de funciones' : 'Open feature guide'}
+        className="fixed bottom-12 right-3 z-40 h-7 w-7 rounded-full bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
+      >
+        ?
+      </button>
+
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <GuideModal locale={locale} onClose={() => setGuideOpen(false)} />
+        </Suspense>
+      )}
+
       {toast && (
         <div
           role="status"
-          className="fixed bottom-14 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
+          className="fixed bottom-12 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
           style={{
             borderColor:
               toast.kind === 'error'
-                ? '#F67070'
+                ? 'var(--accent-danger)'
                 : toast.kind === 'warn'
-                ? '#EAB308'
+                ? 'var(--accent-warn)'
                 : 'var(--border-active)',
           }}
         >

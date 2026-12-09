@@ -149,3 +149,44 @@ x = 2
         for snippet in ("import os", "import js", "open('/etc/passwd')", "import subprocess"):
             t = run_trace(snippet)
             self.assertEqual(t["status"], "runtime_error", snippet)
+
+    def test_serialize_dispatch_and_3d_slices(self):
+        import sys
+        sys.path.insert(0, "src/engines/python")
+        import tracer
+
+        # Verifica que _PyValuePool.serialize() realmente despacha ndarray y DataFrame
+        budget = tracer._Budget(64)
+        pool = tracer._PyValuePool(set(), set(), set(), budget)
+        arr2d = _MockNdArray([[1.0, 3.0], [5.0, 7.0]])
+        vid_arr = pool.serialize(arr2d, "mat")
+        node_arr = pool.pool[vid_arr]
+        self.assertEqual(node_arr["kind"], "ndarray")
+        self.assertAlmostEqual(node_arr["mean"], 4.0)
+        self.assertAlmostEqual(node_arr["sum"], 16.0)
+        self.assertIsNotNone(node_arr["std"])
+
+        df = _MockDataFrame(["x", "y"], [[1, 10], [2, None]], ["int64", "float64"], index=[("A", 0), ("B", 1)])
+        vid_df = pool.serialize(df, "df")
+        node_df = pool.pool[vid_df]
+        self.assertEqual(node_df["kind"], "dataframe")
+        self.assertEqual(node_df["indexLabels"], ["A / 0", "B / 1"])
+        self.assertEqual(node_df["colStats"][1]["nullCount"], 1)
+
+        # Tensor 3D con múltiples cortes
+        class _MockNd3(_MockNdArray):
+            def __init__(self, data):
+                self._data = data
+                self.dtype = "int64"
+                self.shape = (len(data), len(data[0]), len(data[0][0]))
+                self.nbytes = 32
+            def __getitem__(self, key):
+                return _MockNdArray(self._data[key], self.dtype)
+
+        t3 = _MockNd3([[[1, 2], [3, 4]], [[5, 6], [7, 8]]])
+        _, node3 = tracer._serialize_ndarray_node(t3)
+        self.assertEqual(node3["ndim"], 3)
+        self.assertEqual(len(node3["slices"]), 2)
+        self.assertEqual(node3["sliceLabels"], ["[0, :, :]", "[1, :, :]"])
+        self.assertEqual(node3["slices"][1], [5, 6, 7, 8])
+        json.dumps(node3, allow_nan=False)

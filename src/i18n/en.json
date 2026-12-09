@@ -223,7 +223,15 @@
     "ndarrayTitle": "NumPy Tensor",
     "dfSummary": "Summary",
     "dfTruncated": "Showing {shownRows} / {totalRows} rows · {shownCols} / {totalCols} cols",
-    "tensorSlice": "Slice {slice}"
+    "tensorSlice": "Slice {slice}",
+    "ndModeHeat": "Heat",
+    "ndModePlain": "Plain",
+    "ndModeBars": "Bars",
+    "dfFilterPlaceholder": "Filter rows...",
+    "dfDiffToggle": "Diff",
+    "dfStatsToggle": "Stats",
+    "dfNoMatch": "No rows match the current filter.",
+    "dfRowsShown": "{shown} / {total} rows"
   },
   "diagnostics": {
     "compileError": "Compile Error (Line {line}): {message}",
@@ -274,7 +282,11 @@
     "pd_cleaning_pipeline_title": "[Pandas] CSV Cleaning & Missing Values",
     "pd_cleaning_pipeline_desc": "In-memory StringIO CSV parsing, fillna imputation, derived columns, and sorting.",
     "pd_groupby_merge_title": "[Pandas] GroupBy Aggregation & Merge",
-    "pd_groupby_merge_desc": "Department aggregation via groupby().agg() joined against goals with pd.merge()."
+    "pd_groupby_merge_desc": "Department aggregation via groupby().agg() joined against goals with pd.merge().",
+    "np_3d_tensor_ops_title": "[NumPy] 3D Tensor, Slices & Axis Reduction",
+    "np_3d_tensor_ops_desc": "Browse 3D slices interactively, inspect diverging heatmaps, and view 1D bar reductions.",
+    "pd_pivot_timeseries_title": "[Pandas] Pivot Table, Series & Cumsum",
+    "pd_pivot_timeseries_desc": "Pivot table with named index, cumulative totals, and boolean Series masks."
   },
   "narr": {
     "fastIo": "Configured fast C++ I/O",

@@ -84,7 +84,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
       }
       if (stepCounterRef.current) {
         stepCounterRef.current.textContent =
-          total > 0 ? t(locale, 'narration.stepCounter', { current: idx + 1, total }) : '';
+          total > 0 ? t(locale, 'narration.stepCounter', { current: idx + 1, total }) : '0 / 0';
       }
       if (backBtnRef.current) {
         backBtnRef.current.disabled = total === 0 || idx <= 0;
@@ -112,21 +112,24 @@ export const TimelineBar = React.memo(function TimelineBar() {
     });
   }, [trace, locale]);
 
-  const milestoneTicks = useMemo(() => {
-    if (!trace || trace.steps.length <= 1) return [];
+  const milestonePaths = useMemo(() => {
+    if (!trace || trace.steps.length <= 1) return null;
     const maxIdx = trace.steps.length - 1;
-    const ticks: Array<{ idx: number; pct: number; color: string }> = [];
+    const callPts: string[] = [];
+    const retPts: string[] = [];
+    const outPts: string[] = [];
     const stride = trace.steps.length > 400 ? Math.ceil(trace.steps.length / 200) : 1;
     for (let i = 0; i < trace.steps.length; i += stride) {
       const m = getStepMilestone(trace, i);
       if (!m) continue;
-      ticks.push({
-        idx: i,
-        pct: (i / maxIdx) * 100,
-        color: m === 'call' ? '#3B82F6' : m === 'return' ? '#EAB308' : '#22C55E',
-      });
+      const x = ((i / maxIdx) * 1000).toFixed(1);
+      const seg = `M${x},0V9`;
+      if (m === 'call') callPts.push(seg);
+      else if (m === 'return') retPts.push(seg);
+      else outPts.push(seg);
     }
-    return ticks;
+    if (!callPts.length && !retPts.length && !outPts.length) return null;
+    return { call: callPts.join(''), ret: retPts.join(''), out: outPts.join('') };
   }, [trace]);
 
   const scrubFromPointer = (clientX: number) => {
@@ -180,15 +183,15 @@ export const TimelineBar = React.memo(function TimelineBar() {
   };
 
   return (
-    <footer className="h-12 shrink-0 bg-elevated border-t border-subtle px-3 flex items-center justify-between gap-4 select-none">
-      {/* Left: Transport controls */}
-      <div className="flex items-center gap-0.5 shrink-0">
+    <footer className="h-10 shrink-0 bg-canvas px-2.5 pb-1 flex items-center justify-between gap-3 select-none">
+      {/* Left: Transport strip */}
+      <div className="flex items-center gap-0.5 bg-panel border border-subtle rounded-md px-1 h-8 shrink-0">
         <button
           type="button"
           onClick={() => setStepIndex(0)}
           disabled={totalSteps === 0}
           title={t(locale, 'timeline.reset')}
-          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
+          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
         >
           <RotateCcwIcon className="w-3.5 h-3.5" />
         </button>
@@ -198,7 +201,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           type="button"
           onClick={stepBackward}
           title={t(locale, 'timeline.stepBack')}
-          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
+          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
         >
           <ChevronLeftIcon className="w-3.5 h-3.5" />
         </button>
@@ -208,12 +211,13 @@ export const TimelineBar = React.memo(function TimelineBar() {
           onClick={togglePlay}
           disabled={totalSteps <= 1}
           title={isPlaying ? t(locale, 'timeline.pauseTip') : t(locale, 'timeline.playTip')}
-          className="mx-1 h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold bg-primary text-canvas disabled:opacity-35 transition-opacity duration-100 hover:opacity-90"
+          className="mx-0.5 h-6 px-2.5 inline-flex items-center gap-1 rounded text-[11.5px] font-medium bg-elevated hover:bg-control text-primary disabled:opacity-30"
+          style={isPlaying ? { color: 'var(--accent-warn)' } : { color: 'var(--accent-run)' }}
         >
           {isPlaying ? (
-            <PauseIcon className="w-3.5 h-3.5" />
+            <PauseIcon className="w-3 h-3" />
           ) : (
-            <PlayIcon className="w-3.5 h-3.5 fill-current" />
+            <PlayIcon className="w-3 h-3 fill-current" />
           )}
           <span>{isPlaying ? t(locale, 'timeline.pause') : t(locale, 'timeline.play')}</span>
         </button>
@@ -223,17 +227,19 @@ export const TimelineBar = React.memo(function TimelineBar() {
           type="button"
           onClick={stepForward}
           title={t(locale, 'timeline.stepForward')}
-          className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
+          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
         >
           <ChevronRightIcon className="w-3.5 h-3.5" />
         </button>
+
+        <span className="h-3.5 w-px bg-subtle mx-0.5" aria-hidden="true" />
 
         <button
           ref={stepOverBtnRef}
           type="button"
           onClick={stepOver}
           title={t(locale, 'timeline.stepOverTip')}
-          className="h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium text-secondary hover:text-primary hover:bg-hover disabled:opacity-35 transition-colors duration-100"
+          className="h-6 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
         >
           <SkipForwardIcon className="w-3.5 h-3.5" />
           <span className="hidden md:inline">{t(locale, 'timeline.stepOver')}</span>
@@ -244,8 +250,8 @@ export const TimelineBar = React.memo(function TimelineBar() {
           onClick={jumpToNextBreakpoint}
           disabled={!hasBreakpoints || totalSteps === 0}
           title={t(locale, 'timeline.breakpointTip')}
-          className="h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium hover:bg-hover disabled:opacity-35 transition-colors duration-100"
-          style={{ color: '#F67070' }}
+          className="h-6 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium hover:bg-hover disabled:opacity-30"
+          style={{ color: 'var(--accent-danger)' }}
         >
           <FastForwardIcon className="w-3.5 h-3.5" />
           <span className="hidden md:inline">{t(locale, 'timeline.breakpoint')}</span>
@@ -257,7 +263,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
             disabled={totalSteps === 0}
             onClick={() => setCondOpen((o) => !o)}
             title={t(locale, 'timeline.condBpPlaceholder')}
-            className={`h-7 px-2 inline-flex items-center gap-1 rounded-md text-xs font-medium disabled:opacity-35 transition-colors duration-100 ${
+            className={`h-6 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium disabled:opacity-30 ${
               condOpen || conditionalBreakpoint
                 ? 'bg-control text-primary'
                 : 'text-secondary hover:text-primary hover:bg-hover'
@@ -270,7 +276,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           {condOpen && (
             <form
               onSubmit={handleRunCondition}
-              className="absolute left-0 bottom-9 z-40 w-72 bg-elevated border border-active rounded-md p-2 flex items-center gap-1.5"
+              className="absolute left-0 bottom-8 z-40 w-72 bg-elevated border border-active rounded-md p-2 flex items-center gap-1.5"
             >
               <input
                 type="text"
@@ -292,62 +298,68 @@ export const TimelineBar = React.memo(function TimelineBar() {
         </div>
       </div>
 
-      {/* Center: Step counter + Scrubber track with GPU-composited transform fill & playhead */}
-      <div className="flex-1 min-w-[120px] flex items-center gap-3">
+      {/* Center: Scrubber bar */}
+      <div className="flex-1 min-w-[120px] h-8 bg-panel border border-subtle rounded-md px-3 flex items-center gap-3">
         <span
           ref={stepCounterRef}
-          className="text-[11px] font-mono text-secondary tabular-nums shrink-0 min-w-[76px]"
+          className="text-[11px] font-mono text-secondary tabular-nums shrink-0 min-w-[70px]"
         />
         <div
           ref={trackRef}
           onMouseDown={handleTrackMouseDown}
-          className="relative flex-1 h-6 flex items-center cursor-pointer group"
+          className="relative flex-1 h-5 flex items-center cursor-pointer"
         >
-          <div className="w-full h-[3px] bg-subtle rounded-full relative overflow-visible">
-            {milestoneTicks.map((tick) => (
-              <span
-                key={tick.idx}
-                style={{ left: `${tick.pct}%`, backgroundColor: tick.color }}
-                className="absolute -top-[3px] w-px h-[9px] opacity-60 pointer-events-none"
-              />
-            ))}
+          <div className="w-full h-[3px] bg-control rounded-full relative overflow-visible">
+            {milestonePaths && (
+              <svg
+                viewBox="0 0 1000 9"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                className="absolute left-0 -top-[3px] w-full h-[9px] opacity-60 pointer-events-none"
+              >
+                {milestonePaths.call && (
+                  <path d={milestonePaths.call} stroke="#0a84ff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                )}
+                {milestonePaths.ret && (
+                  <path d={milestonePaths.ret} stroke="#ffa116" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                )}
+                {milestonePaths.out && (
+                  <path d={milestonePaths.out} stroke="#2cbb5d" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+                )}
+              </svg>
+            )}
             <div
               ref={fillRef}
-              className="w-full h-full bg-primary/70 rounded-full origin-left pointer-events-none"
-              style={{ transform: 'scaleX(0)' }}
+              className="w-full h-full rounded-full origin-left pointer-events-none"
+              style={{ transform: 'scaleX(0)', backgroundColor: 'var(--accent-run)' }}
             />
             <div
               ref={thumbWrapRef}
               className="absolute inset-0 pointer-events-none"
               style={{ transform: 'translateX(0%)' }}
             >
-              <div className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-primary border border-elevated pointer-events-none" />
+              <div className="absolute left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-primary border border-panel pointer-events-none" />
             </div>
           </div>
         </div>
       </div>
 
       {/* Right: Speed selector */}
-      <div className="flex items-center gap-1 shrink-0">
-        <span className="text-[11px] text-secondary mr-1 hidden sm:inline">
-          {t(locale, 'timeline.speed')}
-        </span>
-        <div className="flex items-center bg-stage rounded-md p-0.5">
-          {SPEEDS.map((sp) => (
-            <button
-              key={sp}
-              type="button"
-              onClick={() => setPlaySpeed(sp)}
-              className={`h-6 px-2 font-mono text-[11px] tabular-nums rounded transition-colors duration-100 ${
-                playSpeed === sp
-                  ? 'bg-control text-primary font-semibold'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              {sp}x
-            </button>
-          ))}
-        </div>
+      <div className="flex items-center bg-panel border border-subtle rounded-md p-0.5 h-8 shrink-0">
+        {SPEEDS.map((sp) => (
+          <button
+            key={sp}
+            type="button"
+            onClick={() => setPlaySpeed(sp)}
+            className={`h-6 px-2 font-mono text-[11px] tabular-nums rounded-sm ${
+              playSpeed === sp
+                ? 'bg-control text-primary font-semibold'
+                : 'text-secondary hover:text-primary'
+            }`}
+          >
+            {sp}x
+          </button>
+        ))}
       </div>
     </footer>
   );

@@ -30,7 +30,7 @@
     if (!allowInternalFetch) {
       throw new TypeError('Network access is disabled inside VisualMania Python sandbox');
     }
-    const rawUrl = typeof input === 'string' ? input : input && input.url ? input.url : '';
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url ? input.url : '';
     const clean = rawUrl.split('?')[0].split('#')[0];
     const fileName = clean.slice(clean.lastIndexOf('/') + 1);
     const entry = assetMap.get(fileName);
@@ -148,11 +148,16 @@
     allowInternalFetch = true;
     try {
       await pyodide.loadPackage(missing);
-      for (const p of missing) loadedPackages.add(p);
-      postToParent({ type: 'PYODIDE_STATUS', status: 'ready' });
     } finally {
       allowInternalFetch = false;
     }
+    for (const p of missing) {
+      if (p === 'numpy' || p === 'pandas') {
+        await pyodide.runPythonAsync('import ' + p);
+      }
+      loadedPackages.add(p);
+    }
+    postToParent({ type: 'PYODIDE_STATUS', status: 'ready' });
   };
 
   const handlePortMessage = async (event) => {
@@ -234,6 +239,12 @@
     port.start();
     postToParent({ type: 'SANDBOX_READY', origin: String(window.origin) });
   });
+
+  try {
+    window.parent.postMessage({ type: 'VM_SANDBOX_BOOT' }, '*');
+  } catch {
+    // ignore
+  }
 })();
 </script>
 </body>

@@ -6,7 +6,7 @@ import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
 import { attachTraceZram } from '../types/traceZram';
 import type { WorkerTraceResponse } from './cppTrace.worker';
 import type { PyFastWorkerResponse } from './pyFastTrace.worker';
-import { PyodideSandboxClient } from './pyodideSandboxClient';
+import { PyodideSandboxClient, detectRequiredDsPackages } from './pyodideSandboxClient';
 import type { PythonWorkerResponse } from './pythonTrace.worker';
 
 export type PyodideStatus = 'idle' | 'loading' | 'loading_ds' | 'ready' | 'error';
@@ -94,6 +94,7 @@ export function createTraceRunner() {
 
   let warmPyWorker: Worker | null = null;
   let warmPySandbox: PyodideSandboxClient | null = null;
+  let sandboxDisabled = false;
   let pyIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearCppIdle = () => {
@@ -263,58 +264,26 @@ export function createTraceRunner() {
 
       cancelActive = () => finish(empty(), false);
 
-      const startPyodideRun = () => {
+      const startPyodideWorkerRun = () => {
         if (settled) return;
         activePyTier = 'pyodide';
         clearPyIdle();
-
-        if (supportsOpaqueSandbox()) {
-          const wasWarm = warmPySandbox !== null;
-          if (!warmPySandbox) {
-            warmPySandbox = new PyodideSandboxClient();
-          }
-          arm(wasWarm ? 20000 : 60000);
-          void warmPySandbox
-            .run({
-              requestId,
-              sourceCode,
-              stdin,
-              ...normalized,
-              onStatus: (st, msg) => {
-                if (settled) return;
-                if (st === 'loading_ds') arm(60000);
-                if (st === 'ready') arm(20000);
-                if (st === 'error') sawErrorStatus = true;
-                onStatus?.(st, msg);
-              },
-            })
-            .then((payload) => {
-              if (settled) return;
-              payload.opsProfileData = buildOpsProfile(payload);
-              attachTraceZram(payload, { keepStepIndex: 0 });
-              finish(payload, !sawErrorStatus);
-            })
-            .catch((err) => {
-              if (settled) return;
-              fail(err instanceof Error ? err.message : String(err), 'PYODIDE_ERR');
-            });
-          return;
-        }
-
+        const dsPackages = detectRequiredDsPackages(sourceCode);
         const wasWarm = warmPyWorker !== null;
         if (!warmPyWorker) {
           warmPyWorker = new Worker(new URL('./pythonTrace.worker.ts', import.meta.url), {
             type: 'module',
           });
         }
-        arm(wasWarm ? 15000 : 45000);
+        arm(wasWarm ? 45000 : 90000);
         warmPyWorker.onerror = (event) => fail(event.message || 'Python worker error', 'PYODIDE_ERR');
         warmPyWorker.onmessageerror = () => fail('Invalid worker message', 'PYODIDE_ERR');
         warmPyWorker.onmessage = ({ data }: MessageEvent<PythonWorkerResponse>) => {
           if (settled) return;
           try {
             if ('type' in data && data.type === 'PYODIDE_STATUS') {
-              if (data.status === 'ready') arm(15000);
+              if (data.status === 'loading_ds') arm(90000);
+              if (data.status === 'ready') arm(45000);
               if (data.status === 'error') sawErrorStatus = true;
               onStatus?.(data.status, data.message);
               return;
@@ -335,8 +304,53 @@ export function createTraceRunner() {
           requestId,
           sourceCode,
           stdin,
+          packagesToLoad: dsPackages,
           ...normalized,
         });
+      };
+
+      const startPyodideRun = () => {
+        if (settled) return;
+        activePyTier = 'pyodide';
+        clearPyIdle();
+
+        if (supportsOpaqueSandbox() && !sandboxDisabled) {
+          const wasWarm = warmPySandbox !== null;
+          if (!warmPySandbox) {
+            warmPySandbox = new PyodideSandboxClient();
+          }
+          arm(wasWarm ? 45000 : 90000);
+          void warmPySandbox
+            .run({
+              requestId,
+              sourceCode,
+              stdin,
+              ...normalized,
+              onStatus: (st, msg) => {
+                if (settled) return;
+                if (st === 'loading_ds') arm(90000);
+                if (st === 'ready') arm(45000);
+                if (st === 'error') sawErrorStatus = true;
+                onStatus?.(st, msg);
+              },
+            })
+            .then((payload) => {
+              if (settled) return;
+              payload.opsProfileData = buildOpsProfile(payload);
+              attachTraceZram(payload, { keepStepIndex: 0 });
+              finish(payload, !sawErrorStatus);
+            })
+            .catch((err) => {
+              console.warn('[VisualMania] Pyodide sandbox fallback to worker:', err);
+              if (settled) return;
+              sandboxDisabled = true;
+              destroyPyTier2();
+              startPyodideWorkerRun();
+            });
+          return;
+        }
+
+        startPyodideWorkerRun();
       };
 
       const startFastPythonRun = () => {

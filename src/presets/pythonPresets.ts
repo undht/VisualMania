@@ -506,6 +506,41 @@ report = pd.merge(summary, targets, on="dept")
 report["met_goal"] = report["total_rev"] >= report["goal"]
 print(report[["dept", "total_rev", "met_goal"]].to_string(index=False))`,
   },
+  {
+    id: 'np_3d_tensor_ops',
+    category: 'ds',
+    titleKey: 'presets.np_3d_tensor_ops_title',
+    descKey: 'presets.np_3d_tensor_ops_desc',
+    stdin: '',
+    code: `import numpy as np
+
+# Tensor 3D (3 capas x 3 filas x 4 columnas)
+tensor = np.arange(-18, 18, dtype=float).reshape(3, 3, 4)
+centered = tensor - tensor.mean()
+layer_avg = centered.mean(axis=0).round(2)
+col_profile = layer_avg.sum(axis=0).round(2)
+positive_mask = layer_avg > 0
+print(f"Tensor={tensor.shape} Profile={col_profile.tolist()}")`,
+  },
+  {
+    id: 'pd_pivot_timeseries',
+    category: 'ds',
+    titleKey: 'presets.pd_pivot_timeseries_title',
+    descKey: 'presets.pd_pivot_timeseries_desc',
+    stdin: '',
+    code: `import pandas as pd
+
+orders = pd.DataFrame({
+    "day": ["Mon", "Mon", "Tue", "Tue", "Wed", "Wed"],
+    "channel": ["Web", "App", "Web", "App", "Web", "App"],
+    "sales": [140, 95, 160, 120, 130, 175],
+})
+pivot = orders.pivot_table(index="day", columns="channel", values="sales", aggfunc="sum")
+pivot["Total"] = pivot["App"] + pivot["Web"]
+pivot["CumSales"] = pivot["Total"].cumsum()
+top_days = pivot["Total"] >= 260
+print(pivot.to_string())`,
+  },
 ];
 
 export const PYTHON_PRESETS: CpPreset[] = [...PYTHON_CP_PRESETS, ...PYTHON_DS_PRESETS];

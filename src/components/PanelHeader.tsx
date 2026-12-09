@@ -23,20 +23,22 @@ export const PanelHeader = React.memo(function PanelHeader({
   const locale = useWorkbenchStore((s) => s.locale);
 
   return (
-    <div className="h-9 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
-      <div className="flex items-center gap-2 min-w-0">
-        {icon && <span className="text-secondary shrink-0 flex items-center">{icon}</span>}
-        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-primary truncate">
-          {title}
-        </span>
+    <div className="h-9 shrink-0 bg-elevated border-b border-subtle px-2.5 flex items-center justify-between gap-2 select-none">
+      <div className="flex items-center gap-1.5 min-w-0">
+        {icon && (
+          <span className="shrink-0 flex items-center" style={{ color: 'var(--accent-run)' }}>
+            {icon}
+          </span>
+        )}
+        <span className="text-[12px] font-medium text-primary truncate">{title}</span>
         {meta && (
-          <span className="text-[11px] font-mono text-muted tabular-nums shrink-0 px-1.5 py-0.5 rounded bg-stage border border-subtle">
+          <span className="text-[11px] font-mono text-muted tabular-nums shrink-0 ml-1">
             {meta}
           </span>
         )}
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 shrink-0">
         {rightSlot}
         {onToggleMaximize && (
           <button
@@ -45,10 +47,10 @@ export const PanelHeader = React.memo(function PanelHeader({
             aria-pressed={isMaximized}
             title={isMaximized ? t(locale, 'panel.restore') : t(locale, 'panel.maximize')}
             aria-label={isMaximized ? t(locale, 'panel.restore') : t(locale, 'panel.maximize')}
-            className={`h-6 px-1.5 inline-flex items-center gap-1 rounded border text-[11px] font-medium transition-colors duration-100 ${
+            className={`h-6 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium ${
               isMaximized
-                ? 'bg-control border-active text-primary'
-                : 'border-transparent text-secondary hover:text-primary hover:bg-hover hover:border-subtle'
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
             }`}
           >
             {isMaximized ? (

@@ -74,17 +74,14 @@ export const ResizeDivider = React.memo(function ResizeDivider({
       onDoubleClick={onReset}
       title={t(locale, 'panel.dragResize')}
       className={`group relative shrink-0 select-none flex items-center justify-center ${
-        isVertical
-          ? 'w-1.5 cursor-col-resize'
-          : 'h-1.5 cursor-row-resize'
+        isVertical ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize'
       }`}
     >
-      {/* Subtle pill grab handle: neutral on hover, accent blue only while dragging */}
       <div
-        className={`pointer-events-none rounded-full transition-colors duration-100 ${
-          isVertical ? 'w-[2px] h-7' : 'h-[2px] w-7'
-        } ${dragging ? 'opacity-100' : 'bg-active/60 opacity-40 group-hover:opacity-100'}`}
-        style={dragging ? { backgroundColor: '#3B82F6' } : undefined}
+        className={`pointer-events-none rounded-full ${
+          isVertical ? 'w-[2px] h-5 group-hover:h-10' : 'h-[2px] w-5 group-hover:w-10'
+        } ${dragging ? '' : 'bg-active group-hover:bg-accent-primary'}`}
+        style={dragging ? { backgroundColor: 'var(--accent-primary)' } : undefined}
       />
     </div>
   );

@@ -86,14 +86,31 @@ export interface NdArrayValue {
   readonly typeName: string;
   readonly dtype: string;
   readonly shape: readonly number[];
+  readonly ndim?: number;
+  readonly size?: number;
   readonly sampleRows: number;
   readonly sampleCols: number;
   readonly values: readonly (number | string | boolean | null)[];
+  readonly slices?: readonly (readonly (number | string | boolean | null)[])[];
+  readonly sliceLabels?: readonly string[];
   readonly min?: number | null;
   readonly max?: number | null;
   readonly mean?: number | null;
+  readonly std?: number | null;
+  readonly sum?: number | null;
+  readonly trueCount?: number;
   readonly nanCount?: number;
+  readonly infCount?: number;
   readonly truncated?: boolean;
+}
+
+export interface DataFrameColStats {
+  readonly nullCount: number;
+  readonly uniqueCount?: number;
+  readonly min?: number | null;
+  readonly max?: number | null;
+  readonly mean?: number | null;
+  readonly std?: number | null;
 }
 
 export interface DataFrameValue {
@@ -101,8 +118,10 @@ export interface DataFrameValue {
   readonly typeName: 'DataFrame' | 'Series';
   readonly columns: readonly string[];
   readonly dtypes: readonly string[];
+  readonly indexName?: string;
   readonly indexLabels: readonly string[];
   readonly rows: readonly (readonly (number | string | boolean | null)[])[];
+  readonly colStats?: readonly DataFrameColStats[];
   readonly totalRows: number;
   readonly totalCols: number;
   readonly truncatedRows?: boolean;

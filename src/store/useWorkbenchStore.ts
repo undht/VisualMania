@@ -1059,6 +1059,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           payload.zram?.dispose();
           set({ batchResults: { ...results } });
         }
+        batchRunner.reclaimIdleMemory();
         set({ isRunningBatch: false });
       },
 

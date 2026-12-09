@@ -80,6 +80,9 @@ class _Budget:
         if isinstance(value, (list, tuple, dict, set, frozenset, bytes, bytearray, str, collections.deque)):
             if sys.getsizeof(value, 0) > self.remaining:
                 raise _MemoryLimit()
+        elif _is_numpy_ndarray(value):
+            if int(getattr(value, "nbytes", 0)) > self.remaining:
+                raise _MemoryLimit()
 
     def record(self, value):
         self.charge(64 + _estimate_bytes(value))
@@ -216,11 +219,18 @@ MAX_DF_ROWS = 50
 MAX_DF_COLS = 16
 MAX_NDARRAY_DIM = 64
 MAX_NDARRAY_CELLS = 4096
+MAX_NDARRAY_SLICES = 8
 
 
 def _is_numpy_ndarray(val):
     t = type(val)
     return t.__name__ == "ndarray" and (t.__module__ == "numpy" or t.__module__.startswith("numpy."))
+
+
+def _is_numpy_scalar(val):
+    t = type(val)
+    tmod = getattr(t, "__module__", "")
+    return (tmod == "numpy" or tmod.startswith("numpy.")) and hasattr(val, "item") and not _is_numpy_ndarray(val)
 
 
 def _is_pandas_df(val):
@@ -231,6 +241,22 @@ def _is_pandas_df(val):
 def _is_pandas_series(val):
     t = type(val)
     return t.__name__ == "Series" and t.__module__.startswith("pandas")
+
+
+def _format_index_label(idx):
+    if isinstance(idx, tuple):
+        return " / ".join(str(p) for p in idx)[:32]
+    return str(idx)[:32]
+
+
+def _extract_index_name(index_obj):
+    names = getattr(index_obj, "names", None)
+    if names:
+        clean = [str(n) for n in names if n is not None]
+        if clean:
+            return " / ".join(clean)[:32]
+    name = getattr(index_obj, "name", None)
+    return str(name)[:32] if name is not None else ""
 
 
 def _sanitize_ds_scalar(val):
@@ -271,41 +297,69 @@ def _sanitize_ds_scalar(val):
     return str(val)[:120]
 
 
+def _flatten_2d_sample(view, max_rows, max_cols):
+    vshape = [int(d) for d in getattr(view, "shape", ())]
+    if len(vshape) == 0:
+        return 1, 1, [_sanitize_ds_scalar(view.item() if hasattr(view, "item") else view)], False
+    if len(vshape) == 1:
+        cols = min(vshape[0], max_cols)
+        sub = view[:cols]
+        return 1, cols, [_sanitize_ds_scalar(x) for x in sub.tolist()], vshape[0] > max_cols
+    rows = min(vshape[0], max_rows)
+    cols = min(vshape[1], max_cols)
+    trunc = vshape[0] > max_rows or vshape[1] > max_cols
+    if rows * cols > MAX_NDARRAY_CELLS:
+        rows = max(1, MAX_NDARRAY_CELLS // max(1, cols))
+        trunc = True
+    sub = view[:rows, :cols]
+    return rows, cols, [_sanitize_ds_scalar(x) for row in sub.tolist() for x in row], trunc
+
+
 def _serialize_ndarray_node(val):
     shape = [int(d) for d in getattr(val, "shape", ())]
     dtype_str = str(getattr(val, "dtype", "object"))
     ndim = len(shape)
+    total_size = 1
+    for d in shape:
+        total_size *= d
+    if ndim == 0:
+        total_size = 1
 
-    # Reduce >=3D tensors to leading 2D slice [0, ..., :, :] for bounded viewport
-    view = val
-    while len(getattr(view, "shape", ())) > 2:
-        if view.shape[0] == 0:
-            view = view.reshape((0, 0))
-            break
-        view = view[0]
+    slices_data = None
+    slice_labels = None
+    truncated = False
 
-    vshape = [int(d) for d in getattr(view, "shape", ())]
-    truncated = ndim > 2
-    if len(vshape) == 0:
-        sample_rows, sample_cols = 1, 1
-        raw_vals = [_sanitize_ds_scalar(view.item() if hasattr(view, "item") else view)]
-    elif len(vshape) == 1:
-        sample_rows = 1
-        sample_cols = min(vshape[0], MAX_NDARRAY_DIM)
-        if vshape[0] > MAX_NDARRAY_DIM:
-            truncated = True
-        sub = view[:sample_cols]
-        raw_vals = [_sanitize_ds_scalar(x) for x in sub.tolist()]
+    if ndim >= 3:
+        # Reduce >3D down to 3D by indexing leading axes at 0, then sample up to MAX_NDARRAY_SLICES along axis 0
+        prefix = []
+        view3 = val
+        while len(getattr(view3, "shape", ())) > 3:
+            if view3.shape[0] == 0:
+                break
+            prefix.append("0")
+            view3 = view3[0]
+        v3shape = [int(d) for d in getattr(view3, "shape", ())]
+        if len(v3shape) == 3 and v3shape[0] > 0:
+            depth = min(v3shape[0], MAX_NDARRAY_SLICES)
+            per_slice_max_rows = max(1, min(MAX_NDARRAY_DIM, MAX_NDARRAY_CELLS // max(1, depth * min(max(1, v3shape[2]), MAX_NDARRAY_DIM))))
+            slices_data = []
+            slice_labels = []
+            sample_rows, sample_cols = 0, 0
+            truncated = ndim > 3 or v3shape[0] > MAX_NDARRAY_SLICES
+            for s_idx in range(depth):
+                r_cnt, c_cnt, vals_s, tr_s = _flatten_2d_sample(view3[s_idx], per_slice_max_rows, MAX_NDARRAY_DIM)
+                if s_idx == 0:
+                    sample_rows, sample_cols = r_cnt, c_cnt
+                slices_data.append(vals_s)
+                lbl_parts = prefix + [str(s_idx), ":", ":"]
+                slice_labels.append("[" + ", ".join(lbl_parts) + "]")
+                if tr_s:
+                    truncated = True
+            raw_vals = slices_data[0]
+        else:
+            sample_rows, sample_cols, raw_vals, truncated = 0, 0, [], True
     else:
-        sample_rows = min(vshape[0], MAX_NDARRAY_DIM)
-        sample_cols = min(vshape[1], MAX_NDARRAY_DIM)
-        if vshape[0] > MAX_NDARRAY_DIM or vshape[1] > MAX_NDARRAY_DIM:
-            truncated = True
-        if sample_rows * sample_cols > MAX_NDARRAY_CELLS:
-            sample_rows = max(1, MAX_NDARRAY_CELLS // max(1, sample_cols))
-            truncated = True
-        sub = view[:sample_rows, :sample_cols]
-        raw_vals = [_sanitize_ds_scalar(x) for row in sub.tolist() for x in row]
+        sample_rows, sample_cols, raw_vals, truncated = _flatten_2d_sample(val, MAX_NDARRAY_DIM, MAX_NDARRAY_DIM)
 
     # Fast digest for zero-copy vid reuse across non-mutating steps
     try:
@@ -322,15 +376,31 @@ def _serialize_ndarray_node(val):
 
     finite_nums = []
     nan_count = 0
-    for item in raw_vals:
+    inf_count = 0
+    true_count = 0
+    is_bool_arr = dtype_str == "bool"
+    sample_pool = [v for sl in slices_data for v in sl] if slices_data else raw_vals
+    for item in sample_pool:
         if item is None:
             nan_count += 1
-        elif isinstance(item, (int, float)) and not isinstance(item, bool):
+        elif item in ("Inf", "-Inf"):
+            inf_count += 1
+        elif isinstance(item, bool):
+            is_bool_arr = True
+            if item:
+                true_count += 1
+        elif isinstance(item, (int, float)):
             finite_nums.append(float(item))
 
     min_v = min(finite_nums) if finite_nums else None
     max_v = max(finite_nums) if finite_nums else None
-    mean_v = (sum(finite_nums) / len(finite_nums)) if finite_nums else None
+    sum_v = sum(finite_nums) if finite_nums else None
+    mean_v = (sum_v / len(finite_nums)) if finite_nums else None
+    if finite_nums:
+        var_v = sum((x - mean_v) ** 2 for x in finite_nums) / len(finite_nums)
+        std_v = math.sqrt(var_v)
+    else:
+        std_v = None
 
     key = ("ndarray", tuple(shape), dtype_str, digest)
     node = {
@@ -338,16 +408,53 @@ def _serialize_ndarray_node(val):
         "typeName": "ndarray",
         "dtype": dtype_str,
         "shape": shape,
+        "ndim": ndim,
+        "size": total_size,
         "sampleRows": sample_rows,
         "sampleCols": sample_cols,
         "values": raw_vals,
         "min": min_v,
         "max": max_v,
         "mean": mean_v,
+        "std": std_v,
+        "sum": sum_v,
         "nanCount": nan_count,
+        "infCount": inf_count,
         "truncated": truncated,
     }
+    if is_bool_arr:
+        node["trueCount"] = true_count
+    if slices_data is not None:
+        node["slices"] = slices_data
+        node["sliceLabels"] = slice_labels
     return key, node
+
+
+def _compute_col_stats(rows, col_idx):
+    nulls = 0
+    uniq = set()
+    nums = []
+    for r in rows:
+        cell = r[col_idx] if col_idx < len(r) else None
+        if cell is None:
+            nulls += 1
+        else:
+            if len(uniq) < 256:
+                uniq.add(cell)
+            if isinstance(cell, (int, float)) and not isinstance(cell, bool):
+                nums.append(float(cell))
+    stat = {
+        "nullCount": nulls,
+        "uniqueCount": len(uniq),
+    }
+    if nums:
+        mean_v = sum(nums) / len(nums)
+        var_v = sum((x - mean_v) ** 2 for x in nums) / len(nums)
+        stat["min"] = min(nums)
+        stat["max"] = max(nums)
+        stat["mean"] = mean_v
+        stat["std"] = math.sqrt(var_v)
+    return stat
 
 
 def _serialize_dataframe_node(val, is_series=False):
@@ -360,10 +467,12 @@ def _serialize_dataframe_node(val, is_series=False):
         col_name = str(val.name) if getattr(val, "name", None) is not None else "value"
         columns = [col_name]
         dtypes = [str(getattr(val, "dtype", "object"))]
-        index_labels = [str(idx)[:32] for idx in sub.index.tolist()]
+        index_name = _extract_index_name(sub.index)
+        index_labels = [_format_index_label(idx) for idx in sub.index.tolist()]
         raw_col = sub.tolist()
         rows = [[_sanitize_ds_scalar(x)] for x in raw_col]
         null_count = sum(1 for r in rows if r[0] is None)
+        col_stats = [_compute_col_stats(rows, 0)]
         tail_sig = _sanitize_ds_scalar(val.iloc[-1]) if total_rows > MAX_DF_ROWS else None
         key = (
             "dataframe",
@@ -371,6 +480,7 @@ def _serialize_dataframe_node(val, is_series=False):
             total_rows,
             col_name,
             dtypes[0],
+            index_name,
             tuple(index_labels),
             tuple(r[0] for r in rows),
             tail_sig,
@@ -380,8 +490,10 @@ def _serialize_dataframe_node(val, is_series=False):
             "typeName": "Series",
             "columns": columns,
             "dtypes": dtypes,
+            "indexName": index_name,
             "indexLabels": index_labels,
             "rows": rows,
+            "colStats": col_stats,
             "totalRows": total_rows,
             "totalCols": total_cols,
             "truncatedRows": truncated_rows,
@@ -395,9 +507,13 @@ def _serialize_dataframe_node(val, is_series=False):
     truncated_rows = total_rows > MAX_DF_ROWS
     truncated_cols = total_cols > MAX_DF_COLS
     sub = val.iloc[:MAX_DF_ROWS, :MAX_DF_COLS]
-    columns = [str(c)[:40] for c in sub.columns.tolist()]
+    columns = [
+        (" / ".join(str(p) for p in c) if isinstance(c, tuple) else str(c))[:40]
+        for c in sub.columns.tolist()
+    ]
     dtypes = [str(dt) for dt in sub.dtypes.tolist()]
-    index_labels = [str(idx)[:32] for idx in sub.index.tolist()]
+    index_name = _extract_index_name(sub.index)
+    index_labels = [_format_index_label(idx) for idx in sub.index.tolist()]
     rows = []
     null_count = 0
     for raw_row in sub.itertuples(index=False, name=None):
@@ -408,6 +524,7 @@ def _serialize_dataframe_node(val, is_series=False):
                 null_count += 1
             clean_row.append(sc)
         rows.append(clean_row)
+    col_stats = [_compute_col_stats(rows, c_idx) for c_idx in range(len(columns))]
     tail_sig = None
     if truncated_rows and total_cols > 0:
         try:
@@ -421,6 +538,7 @@ def _serialize_dataframe_node(val, is_series=False):
         total_cols,
         tuple(columns),
         tuple(dtypes),
+        index_name,
         tuple(index_labels),
         tuple(tuple(r) for r in rows),
         tail_sig,
@@ -430,8 +548,10 @@ def _serialize_dataframe_node(val, is_series=False):
         "typeName": "DataFrame",
         "columns": columns,
         "dtypes": dtypes,
+        "indexName": index_name,
         "indexLabels": index_labels,
         "rows": rows,
+        "colStats": col_stats,
         "totalRows": total_rows,
         "totalCols": total_cols,
         "truncatedRows": truncated_rows,
@@ -513,6 +633,26 @@ class _PyValuePool:
             return self.alloc_primitive(val, "float", role)
         if isinstance(val, str):
             return self.alloc_primitive(val, "str", role)
+        if _is_numpy_ndarray(val):
+            key, node = _serialize_ndarray_node(val)
+            return self._intern_node(key, node)
+        if _is_pandas_df(val):
+            key, node = _serialize_dataframe_node(val, is_series=False)
+            return self._intern_node(key, node)
+        if _is_pandas_series(val):
+            key, node = _serialize_dataframe_node(val, is_series=True)
+            return self._intern_node(key, node)
+        if _is_numpy_scalar(val):
+            sc = _sanitize_ds_scalar(val)
+            if sc is None:
+                return self.alloc_primitive("nan", type(val).__name__, role)
+            if isinstance(sc, bool):
+                return self.alloc_primitive(sc, "bool", role)
+            if isinstance(sc, int):
+                return self.alloc_primitive(sc, "int", role)
+            if isinstance(sc, float):
+                return self.alloc_primitive(sc, "float", role)
+            return self.alloc_primitive(str(sc), type(val).__name__, role)
 
         obj_id = id(val)
         if depth >= MAX_DEPTH or obj_id in seen_ids:
@@ -1456,9 +1596,11 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             sys.setrecursionlimit(orig_recursion_limit)
         except Exception:
             pass
+        _keep_warm = ("numpy", "pandas", "dateutil", "pytz", "six", "packaging")
         for mod_name in list(sys.modules.keys()):
             if mod_name not in orig_modules:
-                sys.modules.pop(mod_name, None)
+                if mod_name.split(".", 1)[0] not in _keep_warm:
+                    sys.modules.pop(mod_name, None)
 
     detected_views = []
     used_targets = set()

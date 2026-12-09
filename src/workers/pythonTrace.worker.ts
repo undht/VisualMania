@@ -10,12 +10,13 @@ export interface PythonWorkerRequest {
   stdin: string;
   maxSteps: number;
   memoryMiB: number;
+  packagesToLoad?: string[];
 }
 
 export type PythonWorkerResponse =
   | {
       type: 'PYODIDE_STATUS';
-      status: 'loading' | 'ready' | 'error';
+      status: 'loading' | 'loading_ds' | 'ready' | 'error';
       message?: string;
     }
   | {
@@ -27,6 +28,7 @@ export type PythonWorkerResponse =
 
 interface PyodideInstance {
   runPythonAsync: (code: string) => Promise<unknown>;
+  loadPackage: (names: string | string[]) => Promise<unknown>;
   globals: {
     get: (name: string) => unknown;
     set: (name: string, value: unknown) => void;
@@ -61,13 +63,14 @@ function hardenWorkerScope(): void {
         configurable: false,
       });
     } catch {
-      // Some browser engines define non-configurable prototype accessors; ignore safely.
+      // Ignore non-configurable host accessors
     }
   }
 }
 
 let pyodidePromise: Promise<PyodideInstance> | null = null;
 let scopeHardened = false;
+const loadedPackages = new Set<string>();
 
 async function ensurePyodide(indexURL: string): Promise<PyodideInstance> {
   if (pyodidePromise) return pyodidePromise;
@@ -105,11 +108,35 @@ async function ensurePyodide(indexURL: string): Promise<PyodideInstance> {
   }
 }
 
+async function ensurePackages(pyodide: PyodideInstance, packages?: string[]): Promise<void> {
+  const missing = (packages ?? []).filter((p) => !loadedPackages.has(p));
+  if (missing.length === 0) return;
+
+  trustedPostMessage({
+    type: 'PYODIDE_STATUS',
+    status: 'loading_ds',
+  } satisfies PythonWorkerResponse);
+
+  await pyodide.loadPackage(missing);
+  for (const p of missing) {
+    if (p === 'numpy' || p === 'pandas') {
+      await pyodide.runPythonAsync('import ' + p);
+    }
+    loadedPackages.add(p);
+  }
+
+  trustedPostMessage({
+    type: 'PYODIDE_STATUS',
+    status: 'ready',
+  } satisfies PythonWorkerResponse);
+}
+
 self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
-  const { requestId, sourceCode, stdin, maxSteps, memoryMiB } = event.data;
+  const { requestId, sourceCode, stdin, maxSteps, memoryMiB, packagesToLoad } = event.data;
 
   try {
     const pyodide = await ensurePyodide(event.data.indexURL);
+    await ensurePackages(pyodide, packagesToLoad);
     const directives = parseVizDirectives(sourceCode);
 
     pyodide.globals.set('_vm_arg_source', sourceCode);

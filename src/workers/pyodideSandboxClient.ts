@@ -29,10 +29,12 @@ export function detectRequiredDsPackages(sourceCode: string): string[] {
   const lines = sourceCode.split('\n');
   for (const raw of lines) {
     const line = raw.replace(/#.*$/, '');
-    if (/\b(?:import|from)\s+pandas\b/.test(line)) {
+    if (!/\b(?:import|from)\b/.test(line)) continue;
+    if (/\b(?:from\s+pandas(?:\.|\b)|import\s+[^;]*\bpandas(?:\.|\b))/.test(line)) {
       needed.add('numpy');
       needed.add('pandas');
-    } else if (/\b(?:import|from)\s+numpy\b/.test(line)) {
+    }
+    if (/\b(?:from\s+numpy(?:\.|\b)|import\s+[^;]*\bnumpy(?:\.|\b))/.test(line)) {
       needed.add('numpy');
     }
   }
@@ -82,6 +84,7 @@ export class PyodideSandboxClient {
     stdin: string;
   } | null = null;
   private disposed = false;
+  private cleanupBootListener: (() => void) | null = null;
 
   private get pyodideBaseUrl(): string {
     return new URL('pyodide/', document.baseURI).href;
@@ -99,22 +102,57 @@ export class PyodideSandboxClient {
       iframe.setAttribute('sandbox', 'allow-scripts');
       iframe.setAttribute('aria-hidden', 'true');
       iframe.style.display = 'none';
-      iframe.src = this.sandboxPageUrl;
 
       const channel = new MessageChannel();
       const port = channel.port1;
+      let initSent = false;
+      let settled = false;
+
+      const cleanupBoot = () => {
+        clearTimeout(bootTimer);
+        window.removeEventListener('message', onBootMessage);
+        this.cleanupBootListener = null;
+      };
+
+      const sendInit = () => {
+        if (initSent || settled || this.disposed || !iframe.contentWindow) return;
+        initSent = true;
+        try {
+          iframe.contentWindow.postMessage({ type: 'VM_SANDBOX_INIT' }, '*', [channel.port2]);
+        } catch (err) {
+          settled = true;
+          cleanupBoot();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      };
+
+      const onBootMessage = (ev: MessageEvent) => {
+        if (ev.source !== iframe.contentWindow) return;
+        if (ev.data && ev.data.type === 'VM_SANDBOX_BOOT') {
+          sendInit();
+        }
+      };
 
       const bootTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanupBoot();
         reject(new Error('Python sandbox iframe timed out during bootstrap'));
-      }, 15_000);
+      }, 5_000);
+
+      this.cleanupBootListener = cleanupBoot;
+      window.addEventListener('message', onBootMessage);
 
       port.onmessage = (event: MessageEvent) => {
         const msg = event.data;
         if (!msg || typeof msg !== 'object') return;
 
         if (msg.type === 'SANDBOX_READY') {
-          clearTimeout(bootTimer);
-          resolve();
+          if (!settled) {
+            settled = true;
+            cleanupBoot();
+            resolve();
+          }
           return;
         }
 
@@ -185,18 +223,21 @@ export class PyodideSandboxClient {
       };
 
       iframe.onload = () => {
-        if (this.disposed || !iframe.contentWindow) return;
-        iframe.contentWindow.postMessage({ type: 'VM_SANDBOX_INIT' }, '*', [channel.port2]);
+        if (this.disposed || initSent || settled) return;
+        setTimeout(sendInit, 60);
       };
 
       iframe.onerror = () => {
-        clearTimeout(bootTimer);
+        if (settled) return;
+        settled = true;
+        cleanupBoot();
         reject(new Error('Failed to load Python sandbox iframe'));
       };
 
       this.iframe = iframe;
       this.port = port;
       port.start();
+      iframe.src = this.sandboxPageUrl;
       document.body.appendChild(iframe);
     });
 
@@ -310,6 +351,7 @@ export class PyodideSandboxClient {
 
   dispose(): void {
     this.disposed = true;
+    this.cleanupBootListener?.();
     this.pendingAcks.clear();
     if (this.activeRequest) {
       this.activeRequest = null;

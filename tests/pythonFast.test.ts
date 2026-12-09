@@ -202,8 +202,8 @@ print(res, caught)
     }
   });
 
-  it('routes all 4 Data Science presets to pyodide tier', () => {
-    assert.equal(PYTHON_DS_PRESETS.length, 4);
+  it('routes all 6 Data Science presets to pyodide tier', () => {
+    assert.equal(PYTHON_DS_PRESETS.length, 6);
     for (const preset of PYTHON_DS_PRESETS) {
       assert.equal(classifyPythonEngine(preset.code).tier, 'pyodide', `DS preset ${preset.id} should route to pyodide`);
     }

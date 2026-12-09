@@ -223,7 +223,15 @@
     "ndarrayTitle": "Tensor NumPy",
     "dfSummary": "Resumen",
     "dfTruncated": "Mostrando {shownRows} / {totalRows} filas · {shownCols} / {totalCols} columnas",
-    "tensorSlice": "Corte {slice}"
+    "tensorSlice": "Corte {slice}",
+    "ndModeHeat": "Mapa",
+    "ndModePlain": "Plano",
+    "ndModeBars": "Barras",
+    "dfFilterPlaceholder": "Filtrar filas...",
+    "dfDiffToggle": "Diff",
+    "dfStatsToggle": "Stats",
+    "dfNoMatch": "Ninguna fila coincide con el filtro.",
+    "dfRowsShown": "{shown} / {total} filas"
   },
   "diagnostics": {
     "compileError": "Error de compilación (Línea {line}): {message}",
@@ -274,7 +282,11 @@
     "pd_cleaning_pipeline_title": "[Pandas] Limpieza de CSV y Nulos",
     "pd_cleaning_pipeline_desc": "Carga desde StringIO, imputación con fillna, columna derivada y ordenación.",
     "pd_groupby_merge_title": "[Pandas] GroupBy + Merge Relacional",
-    "pd_groupby_merge_desc": "Agregación por departamento con groupby().agg() y unión con objetivos mediante pd.merge()."
+    "pd_groupby_merge_desc": "Agregación por departamento con groupby().agg() y unión con objetivos mediante pd.merge().",
+    "np_3d_tensor_ops_title": "[NumPy] Tensor 3D, Cortes y Reducción por Eje",
+    "np_3d_tensor_ops_desc": "Explora capas 3D con el selector de cortes, mapa divergente positivo/negativo y perfil 1D.",
+    "pd_pivot_timeseries_title": "[Pandas] Pivot Table, Series y Acumulados",
+    "pd_pivot_timeseries_desc": "Tabla dinámica con índice nombrado, acumulados cumsum() y Series booleanas."
   },
   "narr": {
     "fastIo": "Configurada entrada/salida rápida de C++",
