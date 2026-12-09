@@ -236,6 +236,8 @@ export interface WorkbenchState {
   runTrace: (targetStepIndex?: number) => Promise<void>;
   stopTrace: () => void;
   selectPreset: (presetId: string) => void;
+  syncOieCases: (cases: Array<{ name: string; stdin: string; expectedOutput?: string }>) => void;
+  loadOieLesson: (lesson: { id: string; code: string; stdin: string; expectedOutput?: string; interactive?: boolean; cases?: Array<{ name: string; stdin: string; expectedOutput?: string }> }) => void;
   setCode: (code: string) => void;
   setStdin: (stdin: string) => void;
   setLanguage: (lang: Language) => void;
@@ -477,6 +479,37 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           isPlaying: false,
           pyodideStatus: s.language === 'python' ? 'idle' : s.pyodideStatus,
         }));
+      },
+
+      loadOieLesson: ({ id, code, stdin, expectedOutput, interactive = false, cases }) => {
+        const { trace, drafts } = get();
+        const builtCases: TestCaseItem[] = cases && cases.length > 0
+          ? cases.map((c, i) => ({ id: 'tc_' + (i + 1), name: c.name, stdin: c.stdin, ...(c.expectedOutput ? { expectedOutput: c.expectedOutput } : {}) }))
+          : [{ id: 'tc_1', name: 'Ejemplo OIE', stdin, ...(expectedOutput ? { expectedOutput } : {}) }];
+        set({
+          ...invalidate(trace),
+          language: 'cpp', locale: 'es', selectedPresetId: id, code,
+          stdin: builtCases[0].stdin, testCases: builtCases, activeTestCaseId: builtCases[0].id,
+          interactiveStdinMode: interactive, interactiveBuffer: '', interactiveEofClosed: false,
+          batchResults: {},
+          drafts: { ...drafts, cpp: { selectedPresetId: id, code, stdin: builtCases[0].stdin } },
+          breakpoints: [], pinnedVars: [], hiddenVars: [], viewOverrides: {},
+          maximizedPanel: null, isPlaying: false, pendingPredictionStep: null,
+        });
+        void get().runTrace();
+      },
+
+      syncOieCases: (cases) => {
+        const built: TestCaseItem[] = cases.map((c, i) => ({
+          id: 'tc_' + (i + 1), name: c.name, stdin: c.stdin,
+          ...(c.expectedOutput ? { expectedOutput: c.expectedOutput } : {}),
+        }));
+        if (built.length === 0) return;
+        set({
+          stdin: built[0].stdin, testCases: built, activeTestCaseId: built[0].id,
+          interactiveStdinMode: false, interactiveBuffer: '', interactiveEofClosed: false,
+          batchResults: {},
+        });
       },
 
       selectPreset: (presetId) => {

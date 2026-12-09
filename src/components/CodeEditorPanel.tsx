@@ -45,6 +45,7 @@ import {
 import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
 import { CodeIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
+import { OieCodeZoom } from '../oie/OieCodeZoom';
 
 // Effects for execution line & breakpoint gutter sync
 const setExecLinesEffect = StateEffect.define<{
@@ -398,6 +399,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const theme = useWorkbenchStore((s) => s.theme);
   const trace = useWorkbenchStore((s) => s.trace);
   const codeViewMode = useWorkbenchStore((s) => s.codeViewMode);
+  const [conceptZoom, setConceptZoom] = React.useState(false);
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
 
   const setCode = useWorkbenchStore((s) => s.setCode);
@@ -714,6 +716,8 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('code')}
         rightSlot={
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => setConceptZoom((z) => !z)} title="Zoom didáctico: aísla el bloque clave de la clase" className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${conceptZoom ? 'bg-control border-active text-primary' : 'bg-elevated border-subtle text-secondary hover:text-primary'}`} style={conceptZoom ? { color: 'var(--accent-primary)' } : undefined}>{conceptZoom ? '🔍 Zoom: ON' : '🔍 Zoom'}</button>
           <div className="flex items-center bg-stage rounded-md p-0.5">
             {(
               [
@@ -734,7 +738,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
                 key={opt.id}
                 type="button"
                 title={opt.tip}
-                onClick={() => setCodeViewMode(opt.id)}
+                onClick={() => { setConceptZoom(false); setCodeViewMode(opt.id); }}
                 className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
                   codeViewMode === opt.id
                     ? 'bg-control text-primary'
@@ -745,6 +749,8 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
               </button>
             ))}
           </div>
+        
+          </div>
         }
       />
 
@@ -752,12 +758,13 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
       <div
         ref={hostRef}
         className={`cm-workbench-host flex-1 min-h-0 overflow-hidden ${
-          codeViewMode === 'full' ? 'block' : 'hidden'
+          !conceptZoom && codeViewMode === 'full' ? 'block' : 'hidden'
         }`}
       />
 
       {/* Focused Function / Step-by-step read-only slice */}
-      {codeViewMode !== 'full' && (
+      {conceptZoom && <OieCodeZoom onEditFull={() => setConceptZoom(false)} />}
+      {!conceptZoom && codeViewMode !== 'full' && (
         <FocusedCodeSlice
           code={code}
           codeViewMode={codeViewMode}

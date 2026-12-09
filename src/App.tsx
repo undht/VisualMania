@@ -2,7 +2,10 @@ import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, use
 import { CodeEditorPanel } from './components/CodeEditorPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ActivityIcon, TerminalIcon, VariablesIcon, XIcon } from './components/Icons';
+import { ActivityIcon, CodeIcon, VariablesIcon, XIcon } from './components/Icons';
+import { OIE_LESSONS, getOieLessonById } from './oie/oieCurriculum';
+import { OieLessonPanel } from './oie/OieLessonPanel';
+import { OieConceptVisuals } from './oie/OieConceptVisuals';
 import { NarrationBar } from './components/NarrationBar';
 import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
 import { ResizeDivider } from './components/ResizeDivider';
@@ -20,7 +23,7 @@ const VersusWorkbench = lazy(() => import('./components/VersusWorkbench'));
 const StateConsoleVisualizer = lazy(() => import('./visualizers/StateConsoleVisualizer'));
 const GuideModal = lazy(() => import('./components/GuideModal'));
 
-type LeftTab = 'visualizer' | 'variables' | 'console';
+type LeftTab = 'lesson' | 'visualizer' | 'variables';
 
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -74,6 +77,8 @@ function NotInitializedFallback() {
 
 export default function App() {
   const theme = useWorkbenchStore((s) => s.theme);
+  const selectedPresetId = useWorkbenchStore((s) => s.selectedPresetId);
+  const loadOieLesson = useWorkbenchStore((s) => s.loadOieLesson);
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const isPlaying = useWorkbenchStore((s) => s.isPlaying);
@@ -99,7 +104,7 @@ export default function App() {
   const resetLayoutPct = useWorkbenchStore((s) => s.resetLayoutPct);
 
   const [notice, setNotice] = useState('');
-  const [leftTab, setLeftTab] = useState<LeftTab>('visualizer');
+  const [leftTab, setLeftTab] = useState<LeftTab>('lesson');
   const [guideOpen, setGuideOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -123,7 +128,7 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    document.title = 'VisualMania';
+    document.title = 'VisualMania · OIE Nivel Inicial';
   }, []);
 
   // Aggressively reclaim RAM when tab is backgrounded
@@ -169,11 +174,14 @@ export default function App() {
         if (active) setNotice('invalid');
         return;
       }
-      if (useWorkbenchStore.getState().sharedBackup) {
-        useWorkbenchStore.getState().closeShared();
-      }
-      if (active && useWorkbenchStore.getState().language === 'cpp') {
-        void runTrace();
+      const st = useWorkbenchStore.getState();
+      if (st.sharedBackup) st.closeShared();
+      if (active) {
+        if (st.language !== 'cpp' || !OIE_LESSONS.some((l) => l.id === st.selectedPresetId)) {
+          st.loadOieLesson(OIE_LESSONS[0]);
+        } else {
+          void runTrace();
+        }
       }
     };
     void init();
@@ -280,35 +288,16 @@ export default function App() {
     return <NotInitializedFallback />;
   };
 
-  const leftTabs: Array<{
-    id: LeftTab;
-    label: string;
-    icon: React.ReactNode;
-    accent: string;
-  }> = [
-    {
-      id: 'visualizer',
-      label: locale === 'es' ? 'Visualizador' : 'Visualizer',
-      icon: <ActivityIcon className="w-3.5 h-3.5" />,
-      accent: 'var(--accent-primary)',
-    },
-    {
-      id: 'variables',
-      label: t(locale, 'inspector.title'),
-      icon: <VariablesIcon className="w-3.5 h-3.5" />,
-      accent: 'var(--accent-warn)',
-    },
-    {
-      id: 'console',
-      label: locale === 'es' ? 'Consola' : 'Console',
-      icon: <TerminalIcon className="w-3.5 h-3.5" />,
-      accent: 'var(--accent-run)',
-    },
+  const currentLesson = useMemo(() => getOieLessonById(selectedPresetId), [selectedPresetId]);
+  const leftTabs: Array<{ id: LeftTab; label: string; icon: React.ReactNode; accent: string }> = [
+    { id: 'lesson', label: 'Lección y Sintaxis', icon: <CodeIcon className="w-3.5 h-3.5" />, accent: 'var(--accent-primary)' },
+    { id: 'visualizer', label: 'Visualizador', icon: <ActivityIcon className="w-3.5 h-3.5" />, accent: 'var(--accent-run)' },
+    { id: 'variables', label: 'Variables', icon: <VariablesIcon className="w-3.5 h-3.5" />, accent: 'var(--accent-warn)' },
   ];
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
-      <TopBar />
+      <TopBar onAfterRun={() => setLeftTab('visualizer')} />
 
       {notice && (
         <div
@@ -425,22 +414,20 @@ export default function App() {
                       topBarSlot={
                         <>
                           <NarrationBar />
+                          <OieConceptVisuals />
                           <PredictOverlayHost />
                         </>
                       }
                     />
                   )}
                   {leftTab === 'variables' && <VariableInspector embedded />}
-                  {leftTab === 'console' && (
-                    <Suspense
-                      fallback={
-                        <div className="h-full flex items-center justify-center bg-panel text-xs text-muted">
-                          {t(locale, 'viz.loading')}
-                        </div>
-                      }
-                    >
-                      <StateConsoleVisualizer isMaximized={false} />
-                    </Suspense>
+                  {leftTab === 'lesson' && (
+                    <OieLessonPanel
+                      lesson={currentLesson}
+                      onSelectLesson={(next) => loadOieLesson(next)}
+                      onResetCode={() => loadOieLesson(currentLesson)}
+                      onOpenVisualizer={() => { setLeftTab('visualizer'); if (!trace) void runTrace(); }}
+                    />
                   )}
                 </div>
               </section>
@@ -507,6 +494,10 @@ export default function App() {
           )}
 
           <TimelineBar />
+          <div className="h-6 shrink-0 bg-canvas border-t border-subtle px-3 flex items-center justify-between gap-2 text-[11px] text-muted select-none">
+            <span className="truncate">VisualMania · Edición OIE Inicial — Hecho por <strong className="text-secondary font-medium">Cristian Opait</strong></span>
+            <a href="https://visualmania.visualmania.workers.dev" target="_blank" rel="noopener noreferrer" className="text-secondary hover:text-primary no-underline shrink-0">visualmania.visualmania.workers.dev ↗</a>
+          </div>
         </>
       )}
 
@@ -516,7 +507,7 @@ export default function App() {
         onClick={() => setGuideOpen(true)}
         title={locale === 'es' ? 'Guía de funciones (opcional)' : 'Feature guide (opt-in)'}
         aria-label={locale === 'es' ? 'Abrir guía de funciones' : 'Open feature guide'}
-        className="fixed bottom-12 right-3 z-40 h-7 w-7 rounded-full bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
+        className="fixed bottom-16 right-3 z-40 h-7 w-7 rounded-full bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
       >
         ?
       </button>
