@@ -18,7 +18,7 @@ This file is automatically loaded by **Antigravity** and **Codex** (and other `A
 - **Execution Engines (Off Main Thread):**
   - **C++ (`src/engines/cpp/` + `src/workers/cppTrace.worker.ts`):** Custom lexer, parser, AST, and step tracer supporting CP idioms (`<bits/stdc++.h>`, STL containers, `pair`, `stringstream`, `<random>`, scientific literals, digit separators, macros, casts, lambdas, optional strict 32/64-bit integer wrap, 256-bit BigInt guard). Tested against 20 real Olympiad problems (`Alicante 3.0`: `20/20` execute & visualize) plus 16 native `g++` preset comparisons.
   - **Python 3 (2-Tier Hybrid Engine):**
-    - **Tier 1 Default (`src/engines/python/fast/` + `src/engines/python/router.ts` + `src/workers/pyFastTrace.worker.ts`):** Pure-TypeScript Python 3 lexer, parser, explicit-stack VM (`BigInt`, Euclidean `//`/`%`, CP stdlib, `@lru_cache` memo hits) and tracer (`<5ms` boot, `~5-10 MB` RAM, `connect-src 'none'`, `15s` idle TTL) handling ~95% of CP Python programs without booting WASM.
+    - **Tier 1 Default (`src/engines/python/fast/` + `src/engines/python/router.ts` + `src/workers/pyFastTrace.worker.ts`):** Pure-TypeScript Python 3 lexer, parser, explicit-stack VM (`BigInt`, Euclidean `//`/`%`, CP stdlib, `@lru_cache` memo hits) and tracer (`connect-src 'none'`, `15s` idle TTL). The 5 ms boot, 5–10 MB RAM and 95% coverage figures are targets. Run tests/phaseAudit.test.ts with CPython 3.14 for step and frame comparisons.
     - **Tier 2 Sandbox (`public/py-sandbox.html` + `src/workers/pyodideSandboxClient.ts` + `src/engines/python/tracer.py`):** Real CPython + lazy on-demand `numpy` & `pandas` wheels (`prepare-python.mjs`, SHA-256 verified, all assets `< 25 MiB`) hosted inside an opaque-origin `<iframe sandbox="allow-scripts">` (`origin === 'null'`, parent-proxied buffers over `MessageChannel`, zero direct network access, `30s` idle TTL).
   - **Worker Pool (`src/workers/traceClient.ts`):** Reusable warm C++ (`15s` idle TTL) and Pyodide (`30s` idle TTL) workers per workbench with `reclaimIdleMemory()` on background/hidden tabs, request-ID cancellation safety (cancelled runs can never overwrite newer runs), and `15s` execution / `45s` Pyodide load timeouts.
 - **Trace Data Model & Active RAM Compression (`src/types/trace.ts`, `src/types/traceHelpers.ts`, `src/types/traceZram.ts`):**
@@ -93,8 +93,8 @@ Follow these user-approved design decisions unless explicitly asked to change th
 npm ci                 # Required once after pulling 2ff45c7+ so node_modules/pyodide exists
 npm run dev            # Runs prepare-python.mjs -> vite dev server
 npm run typecheck      # tsc --noEmit
-npm test               # Node/TS test suite (73 tests incl. Python Tier 1 differential & DS ZRAM suites)
-npm run test:python    # CPython tracer unit tests (13 tests incl. NumPy/Pandas serialization & sandbox)
+npm test               # Node/TS test suite including Python differential and DS ZRAM suites
+npm run test:python    # CPython tracer unit tests including NumPy/Pandas serialization and sandbox
 npm run test:native    # Compares C++ presets against native g++ (16 presets)
 npm run build          # prepare-python.mjs -> tsc --noEmit && vite build -> dist/
 npm run preview        # Local production preview on dist/

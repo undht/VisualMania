@@ -346,6 +346,16 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### Unreleased — Python trace accuracy and snapshot reuse
+
+- **Date:** 2026-12-09
+- **Execution:** Corrected integer-seeded random sequences, decimal ties, unreachable control-flow diagnostics and stable comparator sorting. Late worker errors can no longer interrupt a newer run.
+- **Playback:** Class bodies, multiline constructors and list comprehensions now expose intermediate states. Python lists reuse unchanged chunks after single-cell edits.
+- **Data science:** Fingerprint all displayed tensor slices without copying the full array. Series show up to 64 rows. Sandbox requests must resolve to transferred virtual assets and wheel verification fails closed.
+- **Regression coverage:** Compare all 16 competitive presets with native Python, including resolved steps and frames on CPython 3.14. Exercise deep recursion, cancellation, rounding, ordering and visible tensor mutations.
+
+---
+
 ## Sources & Traceability
 
 - **Regular Gemini Web Chats (Exported PDFs provided in this session):**

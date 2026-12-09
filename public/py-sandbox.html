@@ -30,9 +30,15 @@
     if (!allowInternalFetch) {
       throw new TypeError('Network access is disabled inside VisualMania Python sandbox');
     }
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url ? input.url : '';
-    const clean = rawUrl.split('?')[0].split('#')[0];
-    const fileName = clean.slice(clean.lastIndexOf('/') + 1);
+    // Pyodide passes URL objects for WASM and the standard library, and may
+    // pass strings or Requests for wheels. Only resolve the virtual asset root.
+    const rawUrl = input instanceof URL ? input.href : typeof input === 'string' ? input : input?.url;
+    if (!rawUrl) throw new TypeError('Missing sandbox asset URL');
+    const url = new URL(rawUrl, SANDBOX_BASE);
+    url.search = '';
+    url.hash = '';
+    if (!url.href.startsWith(SANDBOX_BASE)) throw new TypeError('Blocked sandbox asset origin');
+    const fileName = url.href.slice(SANDBOX_BASE.length);
     const entry = assetMap.get(fileName);
     if (!entry) {
       throw new TypeError('Blocked sandbox fetch: ' + fileName);
@@ -230,6 +236,7 @@
   };
 
   window.addEventListener('message', (event) => {
+    if (event.source !== window.parent || window.parent === window) return;
     if (port !== null) return;
     if (!event.data || event.data.type !== 'VM_SANDBOX_INIT') return;
     const transferred = event.ports && event.ports[0];

@@ -23,6 +23,7 @@ export type VmCommand =
       kwargs: Record<string, PyVal>;
       line: number;
     }
+  | { kind: 'class_body'; name: string; env: ScopeEnv; line: number; gen: VmGen }
   | { kind: 'line'; line: number }
   | { kind: 'yield_val'; value: PyVal };
 
@@ -143,6 +144,7 @@ export interface PyClassMethod {
   readonly func: PyVal;
 }
 export interface PyBuiltin {
+  readonly comparator?: PyVal;
   readonly kind: 'builtin';
   readonly name: string;
   readonly fn: BuiltinFn;
@@ -874,6 +876,29 @@ export function sliceIndicesList(slice: PySlice, len: number): number[] {
   return out;
 }
 
+// A Python comparator can suspend for traced calls. Native Array.sort cannot yield.
+export function* sortWithComparator(items: PyVal[], comparator: PyVal, reverse: boolean, line: number): VmGen<PyVal[]> {
+  let src = items.slice(), dst = new Array<PyVal>(items.length);
+  for (let width = 1; width < src.length; width *= 2) {
+    for (let start = 0; start < src.length; start += 2 * width) {
+      const mid = Math.min(start + width, src.length);
+      const end = Math.min(mid + width, src.length);
+      let left = start, right = mid;
+      for (let k = start; k < end; k++) {
+        if (left === mid) dst[k] = src[right++];
+        else if (right === end) dst[k] = src[left++];
+        else {
+          const order = yield { kind: 'call', callee: comparator, args: [src[left], src[right]], kwargs: {}, line };
+          const n = asFloatNum(order);
+          dst[k] = (reverse ? n < 0 : n > 0) ? src[right++] : src[left++];
+        }
+      }
+    }
+    [src, dst] = [dst, src];
+  }
+  return src;
+}
+
 export function formatFloatPy(n: number): string {
   if (Number.isNaN(n)) return 'nan';
   if (n === Infinity) return 'inf';
@@ -981,6 +1006,29 @@ export function pyStrValue(v: PyVal): string {
   return pyRepr(v);
 }
 
+// Round the exact binary value to decimal using Python's ties-to-even rule.
+export function fixedDecimal(x: number, places: number): string {
+  if (!Number.isFinite(x)) return formatFloatPy(x);
+  if (places > 324 || places < 0) throw new FastPythonFallbackError('decimal precision');
+  const bits = new DataView(new ArrayBuffer(8));
+  bits.setFloat64(0, Math.abs(x));
+  const raw = bits.getBigUint64(0),
+    exp = Number(raw >> 52n);
+  const shift = Math.max(1, exp) - 1023 - 52;
+  let scaled = ((raw & ((1n << 52n) - 1n)) + (exp ? 1n << 52n : 0n)) * 10n ** BigInt(places);
+  if (shift >= 0) scaled <<= BigInt(shift);
+  else {
+    const divisor = 1n << BigInt(-shift),
+      twice = 2n * (scaled % divisor);
+    scaled /= divisor;
+    if (twice > divisor || (twice === divisor && scaled % 2n === 1n)) scaled++;
+  }
+  const s = scaled.toString().padStart(places + 1, '0');
+  return (
+    (x < 0 || Object.is(x, -0) ? '-' : '') +
+    (places ? s.slice(0, -places) + '.' + s.slice(-places) : s)
+  );
+}
 export function formatPyValue(val: PyVal, spec: string): string {
   if (!spec) return pyStrValue(val);
   const m = spec.match(
@@ -1066,7 +1114,8 @@ export function formatPyValue(val: PyVal, spec: string): string {
         body = absN.toExponential(p);
         if (typeChar === 'E') body = body.toUpperCase();
       } else if (typeChar === 'f' || typeChar === 'F' || typeChar === '%') {
-        body = absN.toFixed(p);
+        body = fixedDecimal(absN, p);
+        if (typeChar === 'F') body = body.toUpperCase();
         if (grouping) {
           const [intPart, fracPart] = body.split('.');
           body = applyGrouping(intPart, grouping, 3) + (fracPart !== undefined ? '.' + fracPart : '');
@@ -1303,6 +1352,11 @@ function getListMethod(list: PyList, attr: string): PyVal | undefined {
       return pyBuiltin('list.sort', function* (_args, kwargs, ctx) {
         const keyFn = kwargs.key && kwargs.key.kind !== 'none' ? kwargs.key : null;
         const reverse = kwargs.reverse ? pyTruthy(kwargs.reverse) : false;
+        if (keyFn?.kind === 'builtin' && keyFn.comparator) {
+          const sorted = yield* sortWithComparator(list.items, keyFn.comparator, reverse, ctx.getCurrentLine());
+          sorted.forEach((v, i) => { list.items[i] = v; });
+          return PY_NONE;
+        }
         const decorated: Array<{ item: PyVal; key: PyVal; idx: number }> = [];
         for (let i = 0; i < list.items.length; i++) {
           const item = list.items[i];
