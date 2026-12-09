@@ -24,6 +24,8 @@ export const TopBar = React.memo(function TopBar() {
   const selectedPresetId = useWorkbenchStore((s) => s.selectedPresetId);
   const versusMode = useWorkbenchStore((s) => s.versusMode);
   const isRunning = useWorkbenchStore((s) => s.isRunning);
+  const isStale = useWorkbenchStore((s) => s.isStale);
+  const trace = useWorkbenchStore((s) => s.trace);
 
   const setLanguage = useWorkbenchStore((s) => s.setLanguage);
   const setLocale = useWorkbenchStore((s) => s.setLocale);
@@ -69,6 +71,8 @@ export const TopBar = React.memo(function TopBar() {
     }
   };
 
+  const hasStaleTrace = isStale && trace !== null;
+
   return (
     <>
       <header className="min-h-11 py-1 shrink-0 bg-elevated border-b border-subtle px-3 flex flex-wrap items-center justify-between gap-2 select-none">
@@ -79,12 +83,23 @@ export const TopBar = React.memo(function TopBar() {
             <span style={{ color: '#F67070' }}>Mania</span>
           </span>
 
+          <span
+            className="h-4 w-px shrink-0 hidden sm:inline-block"
+            style={{ backgroundColor: 'var(--border-subtle)' }}
+            aria-hidden="true"
+          />
+
           <div className="flex items-center gap-1.5 min-w-0">
-            <div className="flex items-center bg-stage rounded-md p-0.5 shrink-0">
+            <div
+              role="group"
+              aria-label={t(locale, 'topbar.presetLabel')}
+              className="flex items-center bg-stage border border-subtle rounded-md p-0.5 shrink-0"
+            >
               <button
                 type="button"
+                aria-pressed={language === 'cpp'}
                 onClick={() => setLanguage('cpp')}
-                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
+                className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors duration-100 ${
                   language === 'cpp'
                     ? 'bg-control text-primary'
                     : 'text-secondary hover:text-primary'
@@ -94,8 +109,9 @@ export const TopBar = React.memo(function TopBar() {
               </button>
               <button
                 type="button"
+                aria-pressed={language === 'python'}
                 onClick={() => setLanguage('python')}
-                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
+                className={`px-2 py-0.5 text-[11px] font-semibold rounded transition-colors duration-100 ${
                   language === 'python'
                     ? 'bg-control text-primary'
                     : 'text-secondary hover:text-primary'
@@ -143,11 +159,16 @@ export const TopBar = React.memo(function TopBar() {
         <div className="flex flex-wrap items-center gap-1">
           <LimitSettings />
 
-          <div className="flex items-center bg-stage rounded-md p-0.5 mr-0.5">
+          <div
+            role="group"
+            aria-label="Language"
+            className="flex items-center bg-stage border border-subtle rounded-md p-0.5 mr-0.5"
+          >
             <button
               type="button"
+              aria-pressed={locale === 'es'}
               onClick={() => setLocale('es')}
-              className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded transition-colors duration-100 ${
+              className={`px-1.5 py-0.5 text-[11px] font-semibold rounded transition-colors duration-100 ${
                 locale === 'es'
                   ? 'bg-control text-primary'
                   : 'text-secondary hover:text-primary'
@@ -157,8 +178,9 @@ export const TopBar = React.memo(function TopBar() {
             </button>
             <button
               type="button"
+              aria-pressed={locale === 'en'}
               onClick={() => setLocale('en')}
-              className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded transition-colors duration-100 ${
+              className={`px-1.5 py-0.5 text-[11px] font-semibold rounded transition-colors duration-100 ${
                 locale === 'en'
                   ? 'bg-control text-primary'
                   : 'text-secondary hover:text-primary'
@@ -168,13 +190,20 @@ export const TopBar = React.memo(function TopBar() {
             </button>
           </div>
 
+          <span
+            className="h-4 w-px mx-0.5 hidden sm:inline-block"
+            style={{ backgroundColor: 'var(--border-subtle)' }}
+            aria-hidden="true"
+          />
+
           <button
             type="button"
+            aria-pressed={versusMode}
             onClick={toggleVersusMode}
-            className={`h-7 px-2 text-xs font-medium rounded-md inline-flex items-center gap-1.5 transition-colors duration-100 ${
+            className={`h-7 px-2 text-xs font-medium rounded-md border inline-flex items-center gap-1.5 transition-colors duration-100 ${
               versusMode
-                ? 'bg-control text-primary'
-                : 'text-secondary hover:text-primary hover:bg-hover'
+                ? 'bg-control border-active text-primary'
+                : 'border-transparent text-secondary hover:text-primary hover:bg-hover hover:border-subtle'
             }`}
           >
             <ColumnsIcon className="w-3.5 h-3.5" />
@@ -184,7 +213,7 @@ export const TopBar = React.memo(function TopBar() {
           <button
             type="button"
             onClick={() => void handleShare()}
-            className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1.5 transition-colors duration-100"
+            className="h-7 px-2 text-xs font-medium rounded-md border border-transparent text-secondary hover:text-primary hover:bg-hover hover:border-subtle inline-flex items-center gap-1.5 transition-colors duration-100"
             style={copied ? { color: 'var(--accent-success)' } : undefined}
           >
             {copied ? <CheckIcon className="w-3.5 h-3.5" /> : <ShareIcon className="w-3.5 h-3.5" />}
@@ -194,7 +223,7 @@ export const TopBar = React.memo(function TopBar() {
           <button
             type="button"
             onClick={() => setExportOpen(true)}
-            className="h-7 px-2 text-xs font-medium rounded-md text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1.5 transition-colors duration-100"
+            className="h-7 px-2 text-xs font-medium rounded-md border border-transparent text-secondary hover:text-primary hover:bg-hover hover:border-subtle inline-flex items-center gap-1.5 transition-colors duration-100"
           >
             <DownloadIcon className="w-3.5 h-3.5" />
             <span>{t(locale, 'topbar.export')}</span>
@@ -205,7 +234,7 @@ export const TopBar = React.memo(function TopBar() {
             onClick={toggleTheme}
             title={t(locale, 'topbar.themeToggle')}
             aria-label={t(locale, 'topbar.themeToggle')}
-            className="h-7 w-7 flex items-center justify-center rounded-md text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
+            className="h-7 w-7 flex items-center justify-center rounded-md border border-transparent text-secondary hover:text-primary hover:bg-hover hover:border-subtle transition-colors duration-100"
           >
             {theme === 'dark' ? (
               <SunIcon className="w-3.5 h-3.5" />
@@ -229,10 +258,17 @@ export const TopBar = React.memo(function TopBar() {
               <button
                 type="button"
                 onClick={() => void runTrace()}
+                title={hasStaleTrace ? t(locale, 'limits.staleTip') : undefined}
                 className="ml-1 h-7 px-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-white bg-accent-run transition-opacity duration-100 hover:opacity-90"
               >
                 <PlayIcon className="w-3 h-3 fill-current" />
                 <span>{t(locale, 'topbar.runTrace')}</span>
+                {hasStaleTrace && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             ))}
         </div>

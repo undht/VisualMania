@@ -26,11 +26,11 @@ export const PanelHeader = React.memo(function PanelHeader({
     <div className="h-9 shrink-0 bg-elevated border-b border-subtle px-3 flex items-center justify-between gap-2 select-none">
       <div className="flex items-center gap-2 min-w-0">
         {icon && <span className="text-secondary shrink-0 flex items-center">{icon}</span>}
-        <span className="text-[12.5px] font-medium text-primary truncate">
+        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-primary truncate">
           {title}
         </span>
         {meta && (
-          <span className="text-[11px] font-mono text-muted tabular-nums shrink-0">
+          <span className="text-[11px] font-mono text-muted tabular-nums shrink-0 px-1.5 py-0.5 rounded bg-stage border border-subtle">
             {meta}
           </span>
         )}
@@ -42,11 +42,13 @@ export const PanelHeader = React.memo(function PanelHeader({
           <button
             type="button"
             onClick={onToggleMaximize}
+            aria-pressed={isMaximized}
             title={isMaximized ? t(locale, 'panel.restore') : t(locale, 'panel.maximize')}
-            className={`h-6 px-1.5 inline-flex items-center gap-1 rounded text-[11px] font-medium transition-colors duration-100 ${
+            aria-label={isMaximized ? t(locale, 'panel.restore') : t(locale, 'panel.maximize')}
+            className={`h-6 px-1.5 inline-flex items-center gap-1 rounded border text-[11px] font-medium transition-colors duration-100 ${
               isMaximized
-                ? 'bg-control text-primary'
-                : 'text-secondary hover:text-primary hover:bg-hover'
+                ? 'bg-control border-active text-primary'
+                : 'border-transparent text-secondary hover:text-primary hover:bg-hover hover:border-subtle'
             }`}
           >
             {isMaximized ? (

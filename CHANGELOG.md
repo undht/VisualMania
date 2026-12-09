@@ -24,6 +24,9 @@ flowchart LR
     v330 --> v340["v3.4.0 Active RAM Compression (Browser ZRAM, Uint32Array ValuePool & Worker Reclaim)"]
     v340 --> v350["v3.5.0 Tier 1 Pure-TypeScript Python Engine (CP Fast Path)"]
     v350 --> v360["v3.6.0 Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer (a82e801)"]
+    v360 --> v361["v3.6.1 Export Studio, Pure-TS WebM Muxer & Background Tab Rendering"]
+    v361 --> v362["v3.6.2 Live Interactive Stdin for C++ & Tier 1 Python (3ff9c03, df929d6)"]
+    v362 --> v370["v3.7.0 Anti-AI-Slop Surface Contrast & TopBar Precision Polish"]
 ```
 
 ---
@@ -360,3 +363,20 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - `43e994b` (`2026-12-07 21:23:25 +0100`, `DavidFB-13`) — *Document the v3.2.1 Python loading fix*
   - `0ce9aca` (`2026-12-08 13:01:14 +0100`) — *v3.5.0-wip: add Tier 1 Python engine error types and lexer*
   - `a82e801` (`2026-12-08 15:55:07 +0100`) — *feat: Phase 3 Tier-1 Python VM & Phase 4 sandboxed NumPy/Pandas visualizer (v3.6.0)*
+
+##### v3.6.2 — Live Interactive Stdin for C++ & Tier 1 Python
+*   **Date/Time:**  2026-12-08 22:59 +01:00
+*   **Git Commits:**  `3ff9c03` (*feat: soporte de entrada estandar interactiva en vivo para C++ y Python*), `df929d6` (*chore: eliminar archivo residual node:fs*)
+###### Added
+*   **Live Interactive Stdin Execution (**  **src/types/trace.ts**  **,**  **src/engines/cpp/tracer.ts**  **,**  **src/engines/python/fast/**  **,**  **StdinPanel.tsx**  **):**  Added `waiting_for_input` pause/resume trace status (`StdinRequestInfo`) when `cin >>`, `getline(cin, ...)`, `input()`, or `sys.stdin.readline()` reaches EOF in **Interactive** mode, auto-focusing the **Entrada** drawer tab on the waiting line with live line submission and explicit EOF closure.
+*   **Worker & Store Wiring (**  **cppTrace.worker.ts**  **,**  **pyFastTrace.worker.ts**  **,**  **traceClient.ts**  **,**  **useWorkbenchStore.ts**  **,**  **es.json**  **,**  **en.json**  **):**  Propagated `interactiveStdin`, `interactiveBuffer`, and `interactiveEofClosed` across C++ and Tier 1 Python workers while preserving the Tier 2 Pyodide sandbox contract.
+###### Fixed
+*   **Repository Cleanup (**  **df929d6**  **):**  Removed residual `node:fs` artifact from the repository root.
+
+--------------------------------------------------------------------------------
+
+##### v3.7.0 — Anti-AI-Slop Surface Contrast & TopBar Precision Polish
+*   **Date/Time:**  2026-12-09 18:45 +01:00
+###### Changed
+*   **Surface Tokens & Keyboard Focus Rings (**  **src/index.css**  **):**  Refined 3-tier neutral dark/light contrast tokens, synced native `color-scheme` for form controls, and added `:focus-visible` outlines while preserving `Inter` UI typography and ligature-free `JetBrains Mono` code surfaces.
+*   **TopBar & PanelHeader Craft (**  **TopBar.tsx**  **,**  **PanelHeader.tsx**  **):**  Added bordered segmented controls for `C++ | Python` and `ES | EN`, hairline section dividers, `aria-pressed` states, refined metadata chips, and a subtle stale-trace indicator on the primary run CTA.
