@@ -390,6 +390,15 @@ interface CodeEditorPanelProps {
   isMaximized?: boolean;
 }
 
+const CLEAN_CPP_TEMPLATE = `#include <iostream>
+using namespace std;
+
+int main() {
+    
+    return 0;
+}
+`;
+
 export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   isMaximized = false,
 }: CodeEditorPanelProps) {
@@ -403,6 +412,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
 
   const setCode = useWorkbenchStore((s) => s.setCode);
+  const setStdin = useWorkbenchStore((s) => s.setStdin);
   const setCodeViewMode = useWorkbenchStore((s) => s.setCodeViewMode);
   const toggleBreakpoint = useWorkbenchStore((s) => s.toggleBreakpoint);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
@@ -717,6 +727,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         onToggleMaximize={() => toggleMaximize('code')}
         rightSlot={
           <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => { setConceptZoom(false); setCode(CLEAN_CPP_TEMPLATE); setStdin(''); }} title="Cargar plantilla limpia de C++ para experimentar desde cero" className="px-2 py-0.5 text-[11px] font-medium rounded border bg-elevated border-subtle text-secondary hover:text-primary hover:border-active">Plantilla</button>
             <button type="button" onClick={() => setConceptZoom((z) => !z)} title="Zoom didáctico: aísla el bloque clave de la clase" className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${conceptZoom ? 'bg-control border-active text-primary' : 'bg-elevated border-subtle text-secondary hover:text-primary'}`} style={conceptZoom ? { color: 'var(--accent-primary)' } : undefined}><span className="inline-flex items-center gap-1"><ZoomInIcon className="w-3 h-3 shrink-0" /><span>{conceptZoom ? 'Zoom: ON' : 'Zoom'}</span></span></button>
           <div className="flex items-center bg-stage rounded-md p-0.5">
             {(

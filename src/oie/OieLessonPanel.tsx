@@ -14,6 +14,7 @@ import { OIE_BLOCKS, OIE_LESSONS, type OieLesson } from './oieCurriculum';
 import { getExercisesForLesson } from './oieExercises';
 import { OiePracticePanel } from './OiePracticePanel';
 import { getTheoryForLesson, type OieTheoryBlock } from './theory';
+import { getQuickChecksForLesson } from './theory/quickChecks';
 
 interface Props {
   lesson: OieLesson;
@@ -53,14 +54,17 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
   onOpenVisualizer,
 }: Props) {
   const [mode, setMode] = useState<'learn' | 'practice'>('learn');
+  const [answers, setAnswers] = useState<Record<string, number>>({});
   const loadOieLesson = useWorkbenchStore((s) => s.loadOieLesson);
 
   useEffect(() => {
     setMode('learn');
+    setAnswers({});
   }, [lesson.id]);
 
   const exercises = useMemo(() => getExercisesForLesson(lesson.id), [lesson.id]);
   const theory = useMemo(() => getTheoryForLesson(lesson.id), [lesson.id]);
+  const quickChecks = useMemo(() => getQuickChecksForLesson(lesson.id), [lesson.id]);
 
   const idx = OIE_LESSONS.findIndex((l) => l.id === lesson.id);
   const prev = idx > 0 ? OIE_LESSONS[idx - 1] : null;
@@ -169,7 +173,10 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
                     }
                     className="h-6 px-2 rounded bg-control hover:bg-hover border border-subtle text-[11px] font-semibold text-primary inline-flex items-center gap-1"
                   >
-                    <PlayIcon className="w-2.5 h-2.5 fill-current" style={{ color: 'var(--accent-run)' }} />
+                    <PlayIcon
+                      className="w-2.5 h-2.5 fill-current"
+                      style={{ color: 'var(--accent-run)' }}
+                    />
                     <span>Probar en el editor</span>
                   </button>
                 )}
@@ -303,6 +310,105 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
                   </div>
                 ))}
               </div>
+            </section>
+          )}
+
+          {quickChecks.length > 0 && (
+            <section className="flex flex-col gap-2.5 pt-2 border-t border-subtle">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold text-primary m-0">
+                  Comprueba lo aprendido: ¿Qué imprime esto?
+                </h2>
+                <span className="text-[11px] font-mono text-muted">
+                  {quickChecks.length} preguntas
+                </span>
+              </div>
+
+              {quickChecks.map((qc, qIdx) => {
+                const picked = answers[qc.id];
+                const answered = picked !== undefined;
+                const isCorrect = picked === qc.correctIndex;
+                return (
+                  <div
+                    key={qc.id}
+                    className="rounded-md border border-subtle bg-elevated/30 p-3 flex flex-col gap-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-semibold text-primary">
+                        {qIdx + 1}. {qc.question}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          loadOieLesson({ id: lesson.id, code: qc.code, stdin: '' });
+                          onOpenVisualizer();
+                        }}
+                        className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[11px] font-medium text-secondary hover:text-primary shrink-0"
+                      >
+                        Ver en visualizador
+                      </button>
+                    </div>
+
+                    <pre className="m-0 p-2 rounded bg-panel border border-subtle font-code text-[11.5px] leading-snug text-primary overflow-x-auto whitespace-pre">
+                      {qc.code}
+                    </pre>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {qc.options.map((opt, optIdx) => {
+                        let border = 'var(--border-subtle)';
+                        let bg = 'var(--bg-panel)';
+                        let color = 'var(--text-primary)';
+                        if (answered) {
+                          if (optIdx === qc.correctIndex) {
+                            border = 'var(--accent-run)';
+                            bg = 'rgba(44, 187, 93, 0.12)';
+                            color = 'var(--accent-run)';
+                          } else if (optIdx === picked) {
+                            border = 'var(--accent-danger)';
+                            bg = 'rgba(239, 71, 67, 0.12)';
+                            color = 'var(--accent-danger)';
+                          }
+                        }
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              setAnswers((prevAns) => ({ ...prevAns, [qc.id]: optIdx }))
+                            }
+                            style={{ borderColor: border, backgroundColor: bg, color }}
+                            className="px-2.5 py-1.5 rounded border font-code text-[11.5px] font-medium text-left hover:border-active"
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {answered && (
+                      <div
+                        className="rounded px-2.5 py-1.5 text-[11.5px] border"
+                        style={{
+                          borderColor: isCorrect ? 'var(--accent-run)' : 'var(--accent-danger)',
+                          backgroundColor: isCorrect
+                            ? 'rgba(44, 187, 93, 0.08)'
+                            : 'rgba(239, 71, 67, 0.08)',
+                        }}
+                      >
+                        <strong
+                          className="mr-1"
+                          style={{
+                            color: isCorrect ? 'var(--accent-run)' : 'var(--accent-danger)',
+                          }}
+                        >
+                          {isCorrect ? 'Correcto:' : 'Revisa esto:'}
+                        </strong>
+                        <span className="text-primary">{qc.explanation}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </section>
           )}
 

@@ -1,24 +1,65 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIcon, PlayIcon, TargetIcon } from '../components/Icons';
+import { ActivityIcon, CheckIcon, CodeIcon, PlayIcon, TargetIcon } from '../components/Icons';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { OieExercise } from './oieExercises';
-
-const SOLVED_KEY = 'vm_oie_solved_v1';
-
-function readSolved(): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(SOLVED_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-  } catch {
-    return {};
-  }
-}
+import {
+  OIE_PROGRESS_EVENT,
+  markExerciseSolved,
+  readSolvedMap,
+} from './oieProgress';
 
 interface Props {
   lessonId: string;
   exercises: OieExercise[];
   onOpenVisualizer: () => void;
 }
+
+function getJudgeUrl(source: string): { label: string; url: string } | null {
+  const aer = source.match(/AceptaElReto\s*#(\d+)/i);
+  if (aer) {
+    return {
+      label: `Abrir #${aer[1]} en AceptaElReto`,
+      url: `https://aceptaelreto.com/problem/statement.php?id=${aer[1]}`,
+    };
+  }
+  const euler = source.match(/Project\s+Euler\s*#(\d+)/i);
+  if (euler) {
+    return {
+      label: `Abrir #${euler[1]} en Project Euler`,
+      url: `https://projecteuler.net/problem=${euler[1]}`,
+    };
+  }
+  return null;
+}
+
+function cleanCodeForJudge(code: string): string {
+  return code
+    .split('\n')
+    .filter((ln) => !/^\s*\/\/\s*@viz\b/.test(ln))
+    .join('\n')
+    .trimEnd() + '\n';
+}
+
+const JUDGE_SKELETONS = [
+  {
+    id: 'cases_t',
+    title: '1. Número de casos al principio (T)',
+    desc: 'Cuando la primera línea indica cuántos casos vienen después.',
+    code: `int T;\ncin >> T;\nwhile (T--) {\n    // Lee un caso y resuélvelo aquí\n}`,
+  },
+  {
+    id: 'sentinel',
+    title: '2. Termina con centinela (ej. 0 o 0 0)',
+    desc: 'Cuando la entrada acaba al leer un valor especial que no se procesa.',
+    code: `int n;\nwhile (cin >> n && n != 0) {\n    // Resuelve el caso aquí\n}`,
+  },
+  {
+    id: 'eof',
+    title: '3. Hasta fin de entrada (EOF)',
+    desc: 'Cuando no avisan cuántos casos hay y lees hasta que se acaban los datos.',
+    code: `int x;\nwhile (cin >> x) {\n    // Resuelve el caso aquí\n}`,
+  },
+];
 
 export const OiePracticePanel = React.memo(function OiePracticePanel({
   lessonId,
@@ -27,9 +68,11 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
 }: Props) {
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [showHint, setShowHint] = useState(false);
+  const [showJudgeHelp, setShowJudgeHelp] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [checkedId, setCheckedId] = useState<string | null>(null);
   const [solvedMap, setSolvedMap] = useState<Record<string, boolean>>(() =>
-    typeof window !== 'undefined' ? readSolved() : {}
+    typeof window !== 'undefined' ? readSolvedMap() : {}
   );
 
   const batchResults = useWorkbenchStore((s) => s.batchResults);
@@ -39,8 +82,15 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
   const runAllTestCases = useWorkbenchStore((s) => s.runAllTestCases);
 
   useEffect(() => {
+    const sync = () => setSolvedMap(readSolvedMap());
+    window.addEventListener(OIE_PROGRESS_EVENT, sync);
+    return () => window.removeEventListener(OIE_PROGRESS_EVENT, sync);
+  }, []);
+
+  useEffect(() => {
     setSelectedIdx(0);
     setShowHint(false);
+    setShowJudgeHelp(false);
     setCheckedId(null);
   }, [lessonId]);
 
@@ -62,18 +112,13 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
 
   useEffect(() => {
     if (!ex || !allPassed || solvedMap[ex.id]) return;
-    const next = { ...solvedMap, [ex.id]: true };
-    setSolvedMap(next);
-    try {
-      window.localStorage.setItem(SOLVED_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
-    }
+    setSolvedMap(markExerciseSolved(ex.id));
   }, [ex, allPassed, solvedMap]);
 
   if (!ex) return null;
 
   const solvedInLesson = exercises.filter((item) => solvedMap[item.id]).length;
+  const judgeLink = getJudgeUrl(ex.source);
 
   const loadCode = (code: string) => {
     setCheckedId(null);
@@ -91,6 +136,15 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
     syncOieCases(ex.cases);
     setCheckedId(ex.id);
     await runAllTestCases();
+  };
+
+  const copyText = (id: string, text: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopiedId(id);
+        setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1500);
+      });
+    }
   };
 
   return (
@@ -138,7 +192,7 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
       )}
 
       <div className="rounded-md border border-subtle bg-elevated/40 p-3 flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <span
               className="px-1.5 py-0.5 rounded bg-panel border border-subtle font-mono text-[10.5px] font-semibold"
@@ -155,7 +209,20 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
               </span>
             )}
           </div>
-          <span className="text-[11px] text-muted">{ex.cases.length} casos</span>
+          <div className="flex items-center gap-2">
+            {judgeLink && (
+              <a
+                href={judgeLink.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] font-medium text-secondary hover:text-primary no-underline"
+                style={{ color: 'var(--accent-primary)' }}
+              >
+                {judgeLink.label} ↗
+              </a>
+            )}
+            <span className="text-[11px] text-muted">{ex.cases.length} casos</span>
+          </div>
         </div>
         <h2 className="text-[14px] font-semibold text-primary m-0">{ex.title}</h2>
         <p className="text-secondary m-0">{ex.statement}</p>
@@ -202,7 +269,67 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
           <ActivityIcon className="w-3.5 h-3.5" />
           <span>Ver solución animada</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => copyText('judge_code', cleanCodeForJudge(useWorkbenchStore.getState().code))}
+          title="Copia tu código actual del editor sin comentarios // @viz para enviarlo al juez"
+          className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary inline-flex items-center gap-1.5"
+        >
+          {copiedId === 'judge_code' ? (
+            <>
+              <CheckIcon className="w-3.5 h-3.5" style={{ color: 'var(--accent-run)' }} />
+              <span>Copiado</span>
+            </>
+          ) : (
+            <>
+              <CodeIcon className="w-3.5 h-3.5" />
+              <span>Copiar para el juez</span>
+            </>
+          )}
+        </button>
       </div>
+
+      {judgeLink && (
+        <div className="rounded-md border border-subtle bg-elevated/30 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowJudgeHelp((v) => !v)}
+            className="w-full px-3 py-2 text-left text-[11.5px] font-medium text-secondary hover:text-primary flex items-center justify-between gap-2"
+          >
+            <span>Esqueleto para entregar varios casos en el juez oficial</span>
+            <span className="font-mono text-[10.5px]">{showJudgeHelp ? 'Ocultar' : 'Mostrar'}</span>
+          </button>
+          {showJudgeHelp && (
+            <div className="px-3 pb-3 pt-1 border-t border-subtle flex flex-col gap-2.5">
+              <p className="m-0 text-[11.5px] text-secondary">
+                Aquí probamos 1 caso por pestaña para que la animación sea corta y clara. Al enviar tu solución a AceptaElReto, envuelve tu código con el bucle que indique el enunciado oficial:
+              </p>
+              {JUDGE_SKELETONS.map((sk) => (
+                <div
+                  key={sk.id}
+                  className="rounded border border-subtle bg-panel/70 overflow-hidden"
+                >
+                  <div className="px-2.5 py-1.5 border-b border-subtle bg-elevated/50 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-primary">{sk.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyText(sk.id, sk.code)}
+                      className="text-[10.5px] font-medium text-secondary hover:text-primary"
+                    >
+                      {copiedId === sk.id ? 'Copiado' : 'Copiar'}
+                    </button>
+                  </div>
+                  <div className="px-2.5 py-1.5 text-[11px] text-secondary">{sk.desc}</div>
+                  <pre className="m-0 px-2.5 pb-2 font-code text-[11px] text-primary overflow-x-auto whitespace-pre">
+                    {sk.code}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {showHint && (
         <div
@@ -226,7 +353,7 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
             color: 'var(--accent-run)',
           }}
         >
-          ✓ ¡Accepted! Tu solución pasa todos los casos de prueba.
+          ✓ Accepted. Tu solución pasa todos los casos de prueba.
         </div>
       )}
 

@@ -1,139 +1,203 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
-export type CatPose = 'idle' | 'crouch' | 'jump' | 'land';
+export type CatPose = 'idle' | 'crouch' | 'jump' | 'land' | 'happy' | 'talk' | 'alert';
 
-export interface OieCatMascotProps {
-  pose?: CatPose;
+interface OieCatMascotProps {
   size?: number;
+  pose?: CatPose;
+  facing?: 'right' | 'left';
   headOnly?: boolean;
   className?: string;
-  onClick?: () => void;
-  title?: string;
 }
 
+const HEAD_OUT = 'M2 0h1v1h-1zM16 0h1v1h-1zM1 1h1v1h-1zM3 1h1v1h-1zM15 1h1v1h-1zM17 1h1v1h-1zM1 2h1v1h-1zM4 2h1v1h-1zM14 2h1v1h-1zM17 2h1v1h-1zM1 3h1v1h-1zM5 3h9v1h-9zM17 3h1v1h-1zM1 4h1v1h-1zM17 4h1v1h-1zM1 5h1v1h-1zM17 5h1v1h-1zM1 6h1v1h-1zM17 6h1v1h-1zM1 7h1v1h-1zM17 7h1v1h-1zM0 8h2v1h-2zM17 8h2v1h-2zM1 9h1v1h-1zM17 9h1v1h-1zM0 10h2v1h-2zM17 10h2v1h-2zM1 11h1v1h-1zM17 11h1v1h-1zM2 12h1v1h-1zM16 12h1v1h-1z';
+const HEAD_FILL = 'M2 1h1v1h-1zM16 1h1v1h-1zM2 2h2v1h-2zM15 2h2v1h-2zM2 3h3v1h-3zM14 3h3v1h-3zM2 4h15v1h-15zM2 5h15v1h-15zM2 6h15v1h-15zM2 7h2v1h-2zM6 7h7v1h-7zM15 7h2v1h-2zM2 8h2v1h-2zM6 8h7v1h-7zM15 8h2v1h-2zM2 9h5v1h-5zM8 9h1v1h-1zM10 9h1v1h-1zM12 9h5v1h-5zM2 10h6v1h-6zM9 10h1v1h-1zM11 10h6v1h-6zM2 11h15v1h-15zM3 12h13v1h-13z';
+const CHIN_OUT = 'M3 13h13v1h-13z';
+const NECK_OVERLAP = 'M5 12h9v1h-9z';
+const BODY_OUT = 'M3 13h2v1h-2zM14 13h2v1h-2zM3 14h1v1h-1zM15 14h1v1h-1zM3 15h1v1h-1zM15 15h1v1h-1zM2 16h1v1h-1zM16 16h1v1h-1zM2 17h1v1h-1zM4 17h1v1h-1zM7 17h1v1h-1zM11 17h1v1h-1zM14 17h1v1h-1zM1 18h1v1h-1zM4 18h1v1h-1zM7 18h1v1h-1zM11 18h1v1h-1zM14 18h1v1h-1zM1 19h4v1h-4zM7 19h5v1h-5zM14 19h4v1h-4zM4 20h4v1h-4zM11 20h4v1h-4z';
+const BODY_FILL = 'M5 13h9v1h-9zM4 14h11v1h-11zM4 15h11v1h-11zM3 16h13v1h-13zM3 17h1v1h-1zM5 17h2v1h-2zM8 17h3v1h-3zM12 17h2v1h-2zM15 17h2v1h-2zM2 18h2v1h-2zM5 18h2v1h-2zM8 18h3v1h-3zM12 18h2v1h-2zM15 18h2v1h-2zM5 19h2v1h-2zM12 19h2v1h-2z';
+const JUMP_OUT = 'M3 13h2v1h-2zM14 13h2v1h-2zM3 14h1v1h-1zM15 14h1v1h-1zM2 15h1v1h-1zM16 15h1v1h-1zM1 16h1v1h-1zM4 16h1v1h-1zM14 16h1v1h-1zM17 16h1v1h-1zM1 17h1v1h-1zM4 17h1v1h-1zM7 17h5v1h-5zM14 17h1v1h-1zM17 17h1v1h-1zM2 18h2v1h-2zM5 18h2v1h-2zM12 18h2v1h-2zM15 18h2v1h-2z';
+const JUMP_FILL = 'M5 13h9v1h-9zM4 14h11v1h-11zM3 15h13v1h-13zM2 16h2v1h-2zM5 16h9v1h-9zM15 16h2v1h-2zM2 17h2v1h-2zM5 17h2v1h-2zM12 17h2v1h-2zM15 17h2v1h-2z';
+const TAIL_OUT = 'M19 13h1v1h-1zM18 14h1v1h-1zM20 14h1v1h-1zM18 15h1v1h-1zM20 15h1v1h-1zM17 16h1v1h-1zM20 16h1v1h-1zM19 17h1v1h-1zM17 18h2v1h-2z';
+const TAIL_FILL = 'M19 14h1v1h-1zM19 15h1v1h-1zM18 16h2v1h-2zM17 17h2v1h-2z';
+
+const EYES_NORMAL = 'M4 7h2v2h-2zM13 7h2v2h-2z';
+const EYES_BLINK = 'M4 8h2v1h-2zM13 8h2v1h-2z';
+const EYES_HAPPY = 'M4 8h1v1h-1zM5 7h1v1h-1zM6 8h1v1h-1zM12 8h1v1h-1zM13 7h1v1h-1zM14 8h1v1h-1z';
+const EYES_ALERT = 'M4 6h2v3h-2zM13 6h2v3h-2z';
+const MOUTH_NORMAL = 'M7 9h1v1h-1zM9 9h1v1h-1zM11 9h1v1h-1zM8 10h1v1h-1zM10 10h1v1h-1z';
+const MOUTH_TALK = 'M7 9h1v1h-1zM9 9h1v1h-1zM11 9h1v1h-1zM8 10h3v1h-3zM9 11h1v1h-1z';
+const MOUTH_ALERT = 'M8 10h3v1h-3zM9 9h1v1h-1z';
+
 export const OieCatMascot = React.memo(function OieCatMascot({
+  size = 64,
   pose = 'idle',
-  size = 44,
+  facing = 'right',
   headOnly = false,
   className = '',
-  onClick,
-  title,
 }: OieCatMascotProps) {
-  const viewBox = headOnly ? '2 0 15 13' : '0 0 20 22';
-  const height = headOnly ? Math.round((size * 13) / 15) : Math.round((size * 22) / 20);
+  const [blinking, setBlinking] = useState(false);
+  const [talkOpen, setTalkOpen] = useState(false);
+
+  useEffect(() => {
+    if (headOnly) return;
+    let alive = true;
+    let t1: ReturnType<typeof setTimeout> | null = null;
+    let t2: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      const wait = 2800 + Math.random() * 2200;
+      t1 = setTimeout(() => {
+        if (!alive) return;
+        setBlinking(true);
+        t2 = setTimeout(() => {
+          if (!alive) return;
+          setBlinking(false);
+          schedule();
+        }, 130);
+      }, wait);
+    };
+    schedule();
+    return () => {
+      alive = false;
+      if (t1) clearTimeout(t1);
+      if (t2) clearTimeout(t2);
+    };
+  }, [headOnly]);
+
+  useEffect(() => {
+    if (pose !== 'talk' || headOnly) {
+      setTalkOpen(false);
+      return;
+    }
+    const id = setInterval(() => setTalkOpen((v) => !v), 170);
+    const stop = setTimeout(() => {
+      clearInterval(id);
+      setTalkOpen(false);
+    }, 1400);
+    return () => {
+      clearInterval(id);
+      clearTimeout(stop);
+    };
+  }, [pose, headOnly]);
+
+  const isJump = pose === 'jump';
+  const eyesPath =
+    pose === 'happy'
+      ? EYES_HAPPY
+      : pose === 'alert'
+      ? EYES_ALERT
+      : blinking && !isJump
+      ? EYES_BLINK
+      : EYES_NORMAL;
+  const mouthPath =
+    pose === 'alert' ? MOUTH_ALERT : talkOpen ? MOUTH_TALK : MOUTH_NORMAL;
+
+  const bodyTransform =
+    pose === 'crouch'
+      ? 'scale(1.1, 0.86) translateY(2px)'
+      : pose === 'land'
+      ? 'scale(1.08, 0.9) translateY(1px)'
+      : pose === 'jump'
+      ? 'scale(0.94, 1.08) rotate(-7deg)'
+      : 'scale(1, 1)';
+
+  const flip = facing === 'left' ? 'scaleX(-1)' : '';
+
+  if (headOnly) {
+    return (
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 19 14"
+        width={size}
+        height={Math.round((size * 14) / 19)}
+        shapeRendering="crispEdges"
+        className={className}
+        style={{
+          filter: 'drop-shadow(0 0 0.8px rgba(255,255,255,0.42))',
+          display: 'block',
+        }}
+        aria-hidden="true"
+      >
+        <path d={HEAD_FILL} fill="#4a4c51" />
+        <path d={HEAD_OUT + CHIN_OUT} fill="#2c2e33" />
+        <path d={pose === 'alert' ? EYES_ALERT : EYES_NORMAL} fill="#000000" />
+        <path d={pose === 'alert' ? MOUTH_ALERT : MOUTH_NORMAL} fill="#000000" />
+      </svg>
+    );
+  }
+
+  const isResting = pose === 'idle' || pose === 'happy';
 
   return (
-    <svg
-      width={size}
-      height={height}
-      viewBox={viewBox}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={
-        onClick
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
-      aria-label={title}
-      className={`oie-cat-svg oie-cat-pose-${pose} ${onClick ? 'cursor-pointer' : ''} ${className}`}
+    <div
+      className={`inline-block select-none ${className}`}
       style={{
-        filter: 'drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25))',
-        overflow: 'visible',
+        width: size,
+        height: size,
+        transform: `${flip} ${bodyTransform}`.trim(),
+        transformOrigin: '50% 92%',
+        transition: 'transform 130ms cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
-      <style>{
-        `
-        .oie-cat-svg {
-          transform-origin: 50% 100%;
-          transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+      <style>{`
+        @keyframes oieCatTailWag {
+          0%, 100% { transform: rotate(-6deg); }
+          50% { transform: rotate(9deg); }
         }
-        .oie-cat-pose-idle {
-          animation: oieCatContainerBreath 3.2s ease-in-out infinite;
-        }
-        .oie-cat-pose-crouch {
-          transform: translateY(1.2px) scaleX(1.06) scaleY(0.92);
-        }
-        .oie-cat-pose-jump {
-          transform: translateY(-3.5px) scaleX(0.96) scaleY(1.04);
-        }
-        .oie-cat-pose-land {
-          transform: translateY(0.6px) scaleX(1.04) scaleY(0.95);
-        }
-        .oie-cat-eye {
-          transform-origin: center 7.5px;
-          animation: oieCatBlink 4.6s ease-in-out infinite;
+        @keyframes oieCatWholeBreath {
+          0%, 100% { transform: scaleY(1); }
+          50% { transform: scaleY(1.018); }
         }
         .oie-cat-tail {
-          transform-origin: 14px 18px;
-          animation: oieCatTailSway 2.8s ease-in-out infinite;
+          transform-origin: 16.5px 17px;
+          animation: oieCatTailWag 2.1s ease-in-out infinite;
         }
-        @keyframes oieCatContainerBreath {
-          0%, 100% { transform: scaleY(1); }
-          50% { transform: scaleY(1.016); }
+        .oie-cat-tail-jump {
+          transform-origin: 16.5px 17px;
+          transform: rotate(22deg);
         }
-        @keyframes oieCatBlink {
-          0%, 92%, 100% { transform: scaleY(1); }
-          95% { transform: scaleY(0.12); }
+        .oie-cat-whole-idle {
+          transform-origin: 50% 100%;
+          animation: oieCatWholeBreath 3.2s ease-in-out infinite;
         }
-        @keyframes oieCatTailSway {
-          0%, 100% { transform: rotate(0deg); }
-          50% { transform: rotate(7deg); }
-        }
-        `
-      }</style>
-
-      {!headOnly && (
-        <g className="oie-cat-body">
-          {/* Cola */}
-          <path
-            className="oie-cat-tail"
-            d="M14 18c2.4 0 3.8-1.4 3.8-3.4 0-1-.5-1.6-1.2-1.6-.6 0-1 .5-1 1.1 0 .9-.6 1.7-1.6 1.9"
-            stroke="#4a4c51"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-          />
-          {/* Solape interno en el cuello para evitar grietas en cualquier pose */}
-          <path d="M5 12h9v1h-9z" fill="#4a4c51" />
-          {/* Torso */}
-          <rect x="4.5" y="12.5" width="10" height="7" rx="3" fill="#4a4c51" />
-          {/* Pecho claro */}
-          <ellipse cx="9.5" cy="15.8" rx="2.6" ry="2.5" fill="#d4d7dd" />
-          {/* Patas */}
-          <rect x="5.4" y="18.2" width="2.5" height="2.4" rx="1" fill="#3a3c41" />
-          <rect x="11.1" y="18.2" width="2.5" height="2.4" rx="1" fill="#3a3c41" />
-          <rect x="5.6" y="19.6" width="2.1" height="1" rx="0.5" fill="#d4d7dd" />
-          <rect x="11.3" y="19.6" width="2.1" height="1" rx="0.5" fill="#d4d7dd" />
+      `}</style>
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        viewBox="0 0 21 21"
+        width={size}
+        height={size}
+        shapeRendering="crispEdges"
+        className={isResting ? 'oie-cat-whole-idle' : ''}
+        style={{
+          overflow: 'visible',
+          filter:
+            'drop-shadow(0 0 1.2px rgba(255,255,255,0.4)) drop-shadow(0 4px 8px rgba(0,0,0,0.42))',
+        }}
+      >
+        {/* Cola */}
+        <g className={isJump ? 'oie-cat-tail-jump' : 'oie-cat-tail'}>
+          <path d={TAIL_FILL} fill="#4a4c51" />
+          <path d={TAIL_OUT} fill="#2c2e33" />
         </g>
-      )}
 
-      {/* Cabeza (sin translateY independiente) */}
-      <g className="oie-cat-head">
-        {/* Orejas */}
-        <path d="M4.5 5.2L4.8 1.2L8.2 3.8Z" fill="#4a4c51" />
-        <path d="M14.5 5.2L14.2 1.2L10.8 3.8Z" fill="#4a4c51" />
-        <path d="M5.3 4.4L5.5 2.2L7.3 3.8Z" fill="#d48c99" />
-        <path d="M13.7 4.4L13.5 2.2L11.7 3.8Z" fill="#d48c99" />
-        {/* Cráneo */}
-        <rect x="3.5" y="3.2" width="12" height="9.2" rx="4.4" fill="#4a4c51" />
-        {/* Ojos */}
-        <rect className="oie-cat-eye" x="6.1" y="6.6" width="1.7" height="2" rx="0.8" fill="#f8fafc" />
-        <rect className="oie-cat-eye" x="11.2" y="6.6" width="1.7" height="2" rx="0.8" fill="#f8fafc" />
-        <circle className="oie-cat-eye" cx="7.0" cy="7.5" r="0.55" fill="#18181b" />
-        <circle className="oie-cat-eye" cx="12.1" cy="7.5" r="0.55" fill="#18181b" />
-        {/* Hocico y nariz */}
-        <ellipse cx="9.5" cy="9.7" rx="2.1" ry="1.35" fill="#d4d7dd" />
-        <path d="M8.9 9.1h1.2l-.6.7z" fill="#e07a8b" />
-        {/* Bigotes */}
-        <path d="M2.2 8.4l2.1.3M2.2 9.8l2.1-.1M16.8 8.4l-2.1.3M16.8 9.8l-2.1-.1" stroke="#9ca3af" strokeWidth="0.65" strokeLinecap="round" />
-      </g>
-    </svg>
+        {/* Cuerpo + solape interno de cuello para evitar grietas en cualquier pose */}
+        <g>
+          <path d={NECK_OVERLAP} fill="#4a4c51" />
+          <path d={isJump ? JUMP_FILL : BODY_FILL} fill="#4a4c51" />
+          <path d={isJump ? JUMP_OUT : BODY_OUT} fill="#2c2e33" />
+        </g>
+
+        {/* Cabeza unida al cuerpo (sin translateY independiente) */}
+        <g>
+          <path d={HEAD_FILL} fill="#4a4c51" />
+          <path d={HEAD_OUT} fill="#2c2e33" />
+          <path d={eyesPath} fill="#000000" />
+          <path d={mouthPath} fill="#000000" />
+          {pose !== 'happy' && !blinking && (
+            <path d="M4 7h0.55v0.55h-0.55zM13 7h0.55v0.55h-0.55z" fill="#ffffff" opacity="0.55" />
+          )}
+        </g>
+      </svg>
+    </div>
   );
 });

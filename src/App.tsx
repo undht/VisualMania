@@ -6,6 +6,7 @@ import { ActivityIcon, CodeIcon, VariablesIcon, XIcon } from './components/Icons
 import { OIE_LESSONS, getOieLessonById } from './oie/oieCurriculum';
 import { OieLessonPanel } from './oie/OieLessonPanel';
 import { OieConceptVisuals } from './oie/OieConceptVisuals';
+import { OieCatMascot } from './oie/OieCatMascot';
 import { NarrationBar } from './components/NarrationBar';
 import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
 import { ResizeDivider } from './components/ResizeDivider';
@@ -505,10 +506,10 @@ export default function App() {
       <button
         type="button"
         onClick={() => setGuideOpen(true)}
-        title={locale === 'es' ? 'Guía de funciones (opcional)' : 'Feature guide (opt-in)'}
+        title="Guía interactiva con la mascota OIE"
         aria-label={locale === 'es' ? 'Abrir guía de funciones' : 'Open feature guide'}
         className="fixed bottom-16 right-3 z-40 h-7 w-7 rounded-[6px] bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
-      >?</button>
+      ><OieCatMascot headOnly size={20} /></button>
 
       {guideOpen && (
         <Suspense fallback={null}>
