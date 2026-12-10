@@ -190,3 +190,99 @@ textarea:focus-visible {
   font-size: 11px;
   padding: 4px 8px;
 }
+
+/* === APPLE_MACOS_BUTTONS_START === */
+button {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease,
+    filter 120ms ease,
+    transform 80ms ease;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:not(:disabled):active {
+  transform: translateY(0.5px);
+  filter: brightness(0.95);
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.36);
+}
+
+/* Botones elevados / secundarios estilo macOS: bordes nítidos de 6px y brillo superior sutil */
+button.bg-elevated.border {
+  border-radius: 6px;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 1px rgba(0, 0, 0, 0.25);
+}
+
+button.bg-elevated.border:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: var(--bg-hover);
+}
+
+[data-theme='light'] button.bg-elevated.border {
+  border-color: rgba(0, 0, 0, 0.13);
+  background-color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 1.5px rgba(0, 0, 0, 0.06);
+}
+
+[data-theme='light'] button.bg-elevated.border:hover:not(:disabled) {
+  border-color: rgba(0, 0, 0, 0.22);
+  background-color: #f7f7f8;
+}
+
+/* Botones de acento (Ejecutar, Comprobar, Empezar, Intentar) estilo Apple */
+button.bg-accent-primary,
+button.bg-accent-run {
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+button.bg-accent-primary:hover:not(:disabled),
+button.bg-accent-run:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+[data-theme='light'] button.bg-accent-primary,
+[data-theme='light'] button.bg-accent-run {
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+/* Pestañas / Segmented Control activo estilo macOS */
+button.bg-control {
+  border-radius: 5px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+[data-theme='light'] button.bg-control {
+  background-color: #ffffff;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* Evitar esquinas redondeadas dentro de grupos divididos (TopBar) */
+.divide-x > button {
+  border-radius: 0;
+}
+/* === APPLE_MACOS_BUTTONS_END === */

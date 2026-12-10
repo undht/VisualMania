@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { SlidersIcon } from '../components/Icons';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { formatTraceValueShort, getStepLine, resolveStepState } from '../types/traceHelpers';
 import { extractConceptSlice } from './oieCodeZoomHelper';
@@ -81,7 +82,7 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
         {slice.hiddenTop > 0 && (
           <button type="button" onClick={onEditFull}
             className="self-start mb-1 px-2 py-0.5 rounded bg-elevated border border-subtle text-[11px] font-sans text-muted hover:text-primary">
-            ⚙️ {slice.hiddenTop} líneas de preparación C++ ocultas (clic para ver)
+            <span className="inline-flex items-center gap-1.5"><SlidersIcon className="w-3 h-3 shrink-0" /><span>{slice.hiddenTop} líneas de preparación C++ ocultas (clic para ver)</span></span>
           </button>
         )}
 
@@ -136,7 +137,7 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
         {slice.hiddenBottom > 0 && (
           <button type="button" onClick={onEditFull}
             className="self-start mt-1 px-2 py-0.5 rounded bg-elevated border border-subtle text-[11px] font-sans text-muted hover:text-primary">
-            ⚙️ {slice.hiddenBottom} líneas finales ocultas
+            <span className="inline-flex items-center gap-1.5"><SlidersIcon className="w-3 h-3 shrink-0" /><span>{slice.hiddenBottom} líneas finales ocultas</span></span>
           </button>
         )}
       </div>

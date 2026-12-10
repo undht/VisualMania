@@ -507,10 +507,8 @@ export default function App() {
         onClick={() => setGuideOpen(true)}
         title={locale === 'es' ? 'Guía de funciones (opcional)' : 'Feature guide (opt-in)'}
         aria-label={locale === 'es' ? 'Abrir guía de funciones' : 'Open feature guide'}
-        className="fixed bottom-16 right-3 z-40 h-7 w-7 rounded-full bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
-      >
-        ?
-      </button>
+        className="fixed bottom-16 right-3 z-40 h-7 w-7 rounded-[6px] bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
+      >?</button>
 
       {guideOpen && (
         <Suspense fallback={null}>

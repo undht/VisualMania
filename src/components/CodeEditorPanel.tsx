@@ -43,7 +43,7 @@ import {
   resolveStepState,
 } from '../types/traceHelpers';
 import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
-import { CodeIcon } from './Icons';
+import { CodeIcon, ZoomInIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
 import { OieCodeZoom } from '../oie/OieCodeZoom';
 
@@ -717,7 +717,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         onToggleMaximize={() => toggleMaximize('code')}
         rightSlot={
           <div className="flex items-center gap-1.5">
-            <button type="button" onClick={() => setConceptZoom((z) => !z)} title="Zoom didáctico: aísla el bloque clave de la clase" className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${conceptZoom ? 'bg-control border-active text-primary' : 'bg-elevated border-subtle text-secondary hover:text-primary'}`} style={conceptZoom ? { color: 'var(--accent-primary)' } : undefined}>{conceptZoom ? '🔍 Zoom: ON' : '🔍 Zoom'}</button>
+            <button type="button" onClick={() => setConceptZoom((z) => !z)} title="Zoom didáctico: aísla el bloque clave de la clase" className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${conceptZoom ? 'bg-control border-active text-primary' : 'bg-elevated border-subtle text-secondary hover:text-primary'}`} style={conceptZoom ? { color: 'var(--accent-primary)' } : undefined}><span className="inline-flex items-center gap-1"><ZoomInIcon className="w-3 h-3 shrink-0" /><span>{conceptZoom ? 'Zoom: ON' : 'Zoom'}</span></span></button>
           <div className="flex items-center bg-stage rounded-md p-0.5">
             {(
               [
