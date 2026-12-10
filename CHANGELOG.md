@@ -1,26 +1,5 @@
 # VisualMania — Version History & Evolution
 
-## [v3.7.0] — 2026-12-09
-
-### UI Frontend (Rediseño estilo LeetCode y bajo consumo de RAM)
-- Reescritura completa del shell frontend (`src/App.tsx`, `src/index.css`, `tailwind.config.ts`, `TopBar`, `TimelineBar`, `WorkbenchDrawer`, `PanelHeader`, `ResizeDivider`, `NarrationBar`) con estética plana estilo LeetCode (`#0f0f0f` / `#1a1a1a` / `#262626`, sin sombras, blurs ni degradados).
-- Layout dividido tipo LeetCode: selector de presets con navegación rápida (`< > 🔀`), barra de acción central segmentada, panel izquierdo con pestañas (`Visualizador | Variables | Consola`) y columna derecha `Code` + cajón inferior colapsable (`Entrada | Salida | Variables | Observar`).
-- Eliminación de fuentes web externas en `index.html`, aislamiento de reflows con `contain: layout style` (`.lc-card`), desmontaje limpio de pestañas inactivas y cajón colapsado.
-
-### Visualización ampliada de NumPy y Pandas
-- **Corrección crítica en `src/engines/python/tracer.py`:** conexión de `_serialize_ndarray_node` y `_serialize_dataframe_node` dentro de `_PyValuePool.serialize()`, desempaquetado de escalares de NumPy, medición de `ndarray.nbytes` en el presupuesto de memoria y conservación de extensiones C cálidas (`numpy` / `pandas`) en `sys.modules`.
-- **Soporte ampliado de datos (`src/types/trace.ts` + `tracer.py`):** tensores NumPy 1D/2D/3D con hasta 8 cortes navegables, estadísticas completas (`min`, `max`, `mean`, `std`, `sum`, `trueCount`, `nanCount`, `infCount`), `DataFrame`/`Series` con `indexName`, `MultiIndex` y estadísticas por columna (`colStats`).
-- **`DataFrameVisualizer.tsx`:** navegador de cortes 3D (`< [0, :, :] >`), modos `Mapa` (escala divergente positivo/negativo y máscaras booleanas) / `Plano` / `Barras` 1D, inspector de coordenadas al hover sin re-renders, filtro de filas en vivo, ordenación por columna y toggles `Diff` y `Stats`.
-- **Nuevos presets DS:** `np_3d_tensor_ops` (tensor 3D y reducción por eje) y `pd_pivot_timeseries` (pivot table, `cumsum` y `Series` booleanas), junto a pruebas ampliadas en `tests/test_python_ds.py` y `tests/pythonFast.test.ts`.
-
-### Estabilidad de Pyodide Sandbox y Rendimiento
-- **Arreglo de arranque y timeout en Pyodide (`public/py-sandbox.html`, `pyodideSandboxClient.ts`, `pythonTrace.worker.ts`, `traceClient.ts`, `public/sw.js`):** handshake determinista `VM_SANDBOX_BOOT`, soporte de `URL` en `lockedFetch`, pre-importación de `numpy`/`pandas` antes de activar `sys.settrace`, fallback automático al Web Worker con carga de wheels y actualización de caché SW a `vm-app-v5`.
-- **Detección de imports combinados:** soporte para líneas como `import numpy as np, pandas as pd` en `detectRequiredDsPackages()`.
-- **Optimizaciones de RAM/CPU:** carga `React.lazy()` bajo demanda de `ExportStudioModal`, eliminación del re-escaneo de `detectCpTraps` en cada tecla en `NarrationBar`, liberación automática de `batchRunner` tras `runAllTestCases()` y consolidación de hitos del `TimelineBar` en un único `<svg>`.
-
-### Guía interactiva opt-in
-- Nuevo componente diferido `src/components/GuideModal.tsx` accesible desde un botón discreto `?` en la esquina inferior derecha (0 RAM hasta abrirse) con documentación completa por secciones en ES y EN.
-
 ## Executive Overview
 
 **VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with hardened off-main-thread Web Workers, self-hosted on-demand Pyodide (`v0.27.5`) WebAssembly execution, 14 specialized visualizers, deterministic offline learning & debugging tools, PWA offline caching, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).
@@ -47,7 +26,7 @@ flowchart LR
     v350 --> v360["v3.6.0 Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer (a82e801)"]
     v360 --> v361["v3.6.1 Export Studio, Pure-TS WebM Muxer & Background Tab Rendering"]
     v361 --> v362["v3.6.2 Live Interactive Stdin for C++ & Tier 1 Python (3ff9c03, df929d6)"]
-    v362 --> v370["v3.7.0 Anti-AI-Slop Surface Contrast & TopBar Precision Polish"]
+    v362 --> v370["v3.7.0 Workbench redesign, data science views and optional guide"]
 ```
 
 ---
@@ -71,6 +50,10 @@ flowchart LR
 | **v3.4.0** | `2026-12-08 12:30` | Antigravity (`undht`) | — | Phase 2: Browser ZRAM (`CompressionStream('deflate-raw')` 256-step cold paging + typed-array O(1) metadata), `Uint32Array` CoW array chunks + bounded structural hash-consing in `ValuePoolBuilder`, tightened worker TTLs (`15s`/`30s`), `visibilitychange` memory reclaim, and ZRAM status inside `LimitSettings`. |
 | **v3.5.0** | `2026-12-08 13:01 – 15:55` (commit timestamps) | GitHub commit history | `0ce9aca` (WIP), `a82e801` | Phase 3: Pure-TypeScript Python VM, networkless worker, automatic Pyodide fallback, and 16-preset CPython differential parity suite. |
 | **v3.6.0** | `2026-12-08 15:55` (commit timestamp) | GitHub commit history | `a82e801` | Phase 4: Opaque-origin Pyodide sandbox, lazy verified NumPy/Pandas wheels, bounded data science trace model, `DataFrameVisualizer`, and 4 offline DS presets. |
+| **v3.6.1** | 2026-12-08 | Git history | 4faa888 | Export Studio and background rendering |
+| **v3.6.2** | 2026-12-08 | Git history | 3ff9c03, df929d6 | Interactive standard input |
+| **v3.7.0** | 2026-12-09 | Git history | f734b3d, 37c5e31 | Workbench redesign, tensor browsing, Pyodide fixes and optional guide |
+| **Unreleased** | 2026-12-09 | Git history | 77c90b0, ebc2934 | Python trace accuracy, snapshot reuse and license update |
 
 ---
 
@@ -326,14 +309,6 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
-### v3.6.1 — Export Studio & Background Tab Rendering
-#### Added
-- **Export Studio Modal & Interactive HTML Deck (`ExportStudioModal.tsx`, `exportPresentation.ts`):** Manim/Studio themes, 16:9 & 9:16 layouts, 0.25x/0.5x/1x speeds, single-pass typewriter reveal, dynamic recursion framing, and standalone HTML.
-- **Pure-TS WebM Muxer (`webmMuxer.ts`):** Client-side Matroska/WebM muxing for WebCodecs `VideoEncoder` streams.
-
-#### Fixed
-- **Background Tab Exports & 9:16 Camera (`exportVisualizer.ts`, `exportPresentation.ts`):** Prevented background tab stalls via `MessageChannel` yields, `navigator.locks`, `willReadFrequently: true`, and VP9/VP8 fallbacks; clamped 9:16 camera bounds (`0.5 / zoom`), disabled ligatures (`!=`), sanitized `\n`, and fixed active/next line highlights (`index.css`, `CodeEditorPanel.tsx`).
-
 ### v3.6.0 — Phase 4: Opaque-Origin Pyodide Sandbox, NumPy/Pandas & DataFrameVisualizer
 
 - **Date/Time:** `2026-12-08 15:55 +01:00` (commit timestamp)
@@ -346,9 +321,51 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### v3.6.1 — Export Studio & Background Tab Rendering
+#### Added
+- **Export Studio Modal & Interactive HTML Deck (`ExportStudioModal.tsx`, `exportPresentation.ts`):** Manim/Studio themes, 16:9 & 9:16 layouts, 0.25x/0.5x/1x speeds, single-pass typewriter reveal, dynamic recursion framing, and standalone HTML.
+- **Pure-TS WebM Muxer (`webmMuxer.ts`):** Client-side Matroska/WebM muxing for WebCodecs `VideoEncoder` streams.
+
+#### Fixed
+- **Background Tab Exports & 9:16 Camera (`exportVisualizer.ts`, `exportPresentation.ts`):** Prevented background tab stalls via `MessageChannel` yields, `navigator.locks`, `willReadFrequently: true`, and VP9/VP8 fallbacks; clamped 9:16 camera bounds (`0.5 / zoom`), disabled ligatures (`!=`), sanitized `\n`, and fixed active/next line highlights (`index.css`, `CodeEditorPanel.tsx`).
+
+---
+
+### v3.6.2 — Live Interactive Stdin for C++ & Tier 1 Python
+- **Date/Time:** 2026-12-08 22:59 +01:00
+- **Git Commits:** `3ff9c03` (*feat: soporte de entrada estandar interactiva en vivo para C++ y Python*), `df929d6` (*chore: eliminar archivo residual node:fs*)
+#### Added
+- **Live Interactive Stdin Execution (src/types/trace.ts,src/engines/cpp/tracer.ts,src/engines/python/fast/,StdinPanel.tsx):** Added `waiting_for_input` pause/resume trace status (`StdinRequestInfo`) when `cin >>`, `getline(cin, ...)`, `input()`, or `sys.stdin.readline()` reaches EOF in **Interactive** mode, auto-focusing the **Entrada** drawer tab on the waiting line with live line submission and explicit EOF closure.
+- **Worker & Store Wiring (cppTrace.worker.ts,pyFastTrace.worker.ts,traceClient.ts,useWorkbenchStore.ts,es.json,en.json):** Propagated `interactiveStdin`, `interactiveBuffer`, and `interactiveEofClosed` across C++ and Tier 1 Python workers while preserving the Tier 2 Pyodide sandbox contract.
+#### Fixed
+- **Repository Cleanup (df929d6):** Removed residual `node:fs` artifact from the repository root.
+
+---
+
+### v3.7.0 — Workbench redesign and expanded data science views
+
+- **Date:** 2026-12-09
+- **Git commits:** f734b3d, 37c5e31
+
+#### Workbench and guide
+- Reorganized the editor, preset navigation, run controls and playback timeline. Removed external font requests and isolated layout updates to reduce redraws.
+- Added an optional walkthrough available from the help button. The guide and Export Studio load on demand.
+
+#### NumPy, pandas and Pyodide
+- Connected array and table serializers to the Python tracer. Browse up to eight slices of a 3D tensor, inspect values and compare changes across steps.
+- Added np_3d_tensor_ops and pd_pivot_timeseries for axis reductions and time-series pivot tables.
+- Fixed sandbox startup and timeout handling. Combined imports now trigger loading of both NumPy and pandas.
+
+#### Contrast and controls
+- **Surface Tokens & Keyboard Focus Rings (src/index.css):** Refined 3-tier neutral dark/light contrast tokens, synced native `color-scheme` for form controls, and added `:focus-visible` outlines while preserving `Inter` UI typography and ligature-free `JetBrains Mono` code surfaces.
+- **TopBar & PanelHeader Craft (TopBar.tsx,PanelHeader.tsx):** Added bordered segmented controls for `C++ | Python` and `ES | EN`, hairline section dividers, `aria-pressed` states, refined metadata chips, and a subtle stale-trace indicator on the primary run CTA.
+
+---
+
 ### Unreleased — Python trace accuracy and snapshot reuse
 
 - **Date:** 2026-12-09
+- **License:** Adopted PolyForm Noncommercial 1.0.0 (ebc2934).
 - **Execution:** Corrected integer-seeded random sequences, decimal ties, unreachable control-flow diagnostics and stable comparator sorting. Late worker errors can no longer interrupt a newer run.
 - **Playback:** Class bodies, multiline constructors and list comprehensions now expose intermediate states. Python lists reuse unchanged chunks after single-cell edits.
 - **Data science:** Fingerprint all displayed tensor slices without copying the full array. Series show up to 64 rows. Sandbox requests must resolve to transferred virtual assets and wheel verification fails closed.
@@ -394,20 +411,13 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - `43e994b` (`2026-12-07 21:23:25 +0100`, `DavidFB-13`) — *Document the v3.2.1 Python loading fix*
   - `0ce9aca` (`2026-12-08 13:01:14 +0100`) — *v3.5.0-wip: add Tier 1 Python engine error types and lexer*
   - `a82e801` (`2026-12-08 15:55:07 +0100`) — *feat: Phase 3 Tier-1 Python VM & Phase 4 sandboxed NumPy/Pandas visualizer (v3.6.0)*
-
-##### v3.6.2 — Live Interactive Stdin for C++ & Tier 1 Python
-*   **Date/Time:**  2026-12-08 22:59 +01:00
-*   **Git Commits:**  `3ff9c03` (*feat: soporte de entrada estandar interactiva en vivo para C++ y Python*), `df929d6` (*chore: eliminar archivo residual node:fs*)
-###### Added
-*   **Live Interactive Stdin Execution (**  **src/types/trace.ts**  **,**  **src/engines/cpp/tracer.ts**  **,**  **src/engines/python/fast/**  **,**  **StdinPanel.tsx**  **):**  Added `waiting_for_input` pause/resume trace status (`StdinRequestInfo`) when `cin >>`, `getline(cin, ...)`, `input()`, or `sys.stdin.readline()` reaches EOF in **Interactive** mode, auto-focusing the **Entrada** drawer tab on the waiting line with live line submission and explicit EOF closure.
-*   **Worker & Store Wiring (**  **cppTrace.worker.ts**  **,**  **pyFastTrace.worker.ts**  **,**  **traceClient.ts**  **,**  **useWorkbenchStore.ts**  **,**  **es.json**  **,**  **en.json**  **):**  Propagated `interactiveStdin`, `interactiveBuffer`, and `interactiveEofClosed` across C++ and Tier 1 Python workers while preserving the Tier 2 Pyodide sandbox contract.
-###### Fixed
-*   **Repository Cleanup (**  **df929d6**  **):**  Removed residual `node:fs` artifact from the repository root.
-
---------------------------------------------------------------------------------
-
-##### v3.7.0 — Anti-AI-Slop Surface Contrast & TopBar Precision Polish
-*   **Date/Time:**  2026-12-09 18:45 +01:00
-###### Changed
-*   **Surface Tokens & Keyboard Focus Rings (**  **src/index.css**  **):**  Refined 3-tier neutral dark/light contrast tokens, synced native `color-scheme` for form controls, and added `:focus-visible` outlines while preserving `Inter` UI typography and ligature-free `JetBrains Mono` code surfaces.
-*   **TopBar & PanelHeader Craft (**  **TopBar.tsx**  **,**  **PanelHeader.tsx**  **):**  Added bordered segmented controls for `C++ | Python` and `ES | EN`, hairline section dividers, `aria-pressed` states, refined metadata chips, and a subtle stale-trace indicator on the primary run CTA.
+- e391818 (2026-12-08 16:48:24 +0100, David) — docs: integrate v3.5.0 and v3.6.0 into chronological changelog
+- 4faa888 (2026-12-08 18:48:01 +0100, undht) — fix(export): prevent background tab throttling, fix 9:16 camera bounds and disable ligatures
+- cd76c1b (2026-12-08 18:55:13 +0100, undht) — docs: document v3.6.1 in CHANGELOG.md
+- 3ff9c03 (2026-12-08 22:12:20 +0100, undht) — feat: soporte de entrada estandar interactiva en vivo para C++ y Python
+- df929d6 (2026-12-08 22:17:17 +0100, undht) — chore: eliminar archivo residual node:fs
+- 03a325e (2026-12-08 23:51:38 +0100, undht) — feat(export): add 9:16 TikTok safe zones, stable recursion camera, and clean HTML deck
+- f734b3d (2026-12-09 18:48:45 +0100, undht) — feat(ui): apply anti-AI-slop surface polish and update CHANGELOG (v3.7.0)
+- 37c5e31 (2026-12-09 19:47:50 +0100, undht) — feat: LeetCode-style low-RAM UI, expanded NumPy/Pandas visualizer, opt-in guide & Pyodide fixes
+- 77c90b0 (2026-12-09 21:20:04 +0100, DavidFB-13) — Fix Python trace parity, worker cancellation and bounded tensor snapshots
+- ebc2934 (2026-12-09 23:40:53 +0100, undht) — chore(license): apply PolyForm Noncommercial 1.0.0
