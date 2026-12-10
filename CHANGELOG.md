@@ -27,6 +27,7 @@ flowchart LR
     v360 --> v361["v3.6.1 Export Studio, Pure-TS WebM Muxer & Background Tab Rendering"]
     v361 --> v362["v3.6.2 Live Interactive Stdin for C++ & Tier 1 Python (3ff9c03, df929d6)"]
     v362 --> v370["v3.7.0 Workbench redesign, data science views and optional guide"]
+    v370 --> v371["v3.7.1 Python trace accuracy, snapshot reuse and license update"]
 ```
 
 ---
@@ -53,7 +54,7 @@ flowchart LR
 | **v3.6.1** | 2026-12-08 | Git history | 4faa888 | Export Studio and background rendering |
 | **v3.6.2** | 2026-12-08 | Git history | 3ff9c03, df929d6 | Interactive standard input |
 | **v3.7.0** | 2026-12-09 | Git history | f734b3d, 37c5e31 | Workbench redesign, tensor browsing, Pyodide fixes and optional guide |
-| **Unreleased** | 2026-12-09 | Git history | 77c90b0, ebc2934 | Python trace accuracy, snapshot reuse and license update |
+| **v3.7.1** | 2026-12-09 | Git history | 77c90b0, ebc2934 | Python trace accuracy, snapshot reuse and license update |
 
 ---
 
@@ -362,7 +363,7 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
-### Unreleased — Python trace accuracy and snapshot reuse
+### v3.7.1 — Python trace accuracy, snapshot reuse and license update
 
 - **Date:** 2026-12-09
 - **License:** Adopted PolyForm Noncommercial 1.0.0 (ebc2934).
