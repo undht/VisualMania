@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIcon, CheckIcon, CodeIcon, PlayIcon, TargetIcon } from '../components/Icons';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { OieExercise } from './oieExercises';
+import { setActiveOieExercise } from './oieActiveExercise';
+import { OIE_VERDICT_EVENT, type OieVerdictDetail } from './OieCatCompanion';
 import {
   OIE_PROGRESS_EVENT,
   markExerciseSolved,
@@ -98,6 +100,7 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
 
   useEffect(() => {
     if (!ex) return;
+    setActiveOieExercise(ex);
     syncOieCases(ex.cases);
     setCheckedId(null);
   }, [ex, syncOieCases]);
@@ -114,6 +117,36 @@ export const OiePracticePanel = React.memo(function OiePracticePanel({
     if (!ex || !allPassed || solvedMap[ex.id]) return;
     setSolvedMap(markExerciseSolved(ex.id));
   }, [ex, allPassed, solvedMap]);
+
+  useEffect(() => {
+    if (!ex || !showResults || isRunningBatch || ex.cases.length === 0) return;
+    const results = ex.cases.map((c, i) => ({ c, r: batchResults[`tc_${i + 1}`] }));
+    if (results.some((item) => !item.r)) return;
+
+    let detail: OieVerdictDetail;
+    if (results.every((item) => item.r?.status === 'AC')) {
+      detail = {
+        kind: 'ac',
+        title: `Accepted en "${ex.title}"`,
+        detail: `Tu solución pasa los ${ex.cases.length} casos de prueba. Ya puedes copiarla para el juez o pasar al siguiente ejercicio.`,
+      };
+    } else {
+      const fail = results.find((item) => item.r?.status !== 'AC');
+      const isErr = fail?.r?.status === 'ERR';
+      const got = fail?.r?.errorMessage || fail?.r?.actual.trim() || '(vacía)';
+      const exp = fail?.c.expectedOutput.trim() || '';
+      detail = {
+        kind: isErr ? 'err' : 'wa',
+        title: isErr
+          ? `Error al evaluar ${fail?.c.name ?? 'un caso'}`
+          : `Wrong Answer en ${fail?.c.name ?? 'un caso'}`,
+        detail: isErr
+          ? `Detalle: ${got}. Revisa el código y prueba ese caso en el visualizador.`
+          : `Se esperaba "${exp.slice(0, 60)}" pero tu programa imprimió "${got.slice(0, 60)}". Revisa los casos o compáralo paso a paso.`,
+      };
+    }
+    window.dispatchEvent(new CustomEvent<OieVerdictDetail>(OIE_VERDICT_EVENT, { detail }));
+  }, [ex, showResults, isRunningBatch, batchResults]);
 
   if (!ex) return null;
 

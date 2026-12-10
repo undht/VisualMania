@@ -12,9 +12,11 @@ import {
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { OIE_BLOCKS, OIE_LESSONS, type OieLesson } from './oieCurriculum';
 import { getExercisesForLesson } from './oieExercises';
+import { setActiveOieExercise } from './oieActiveExercise';
 import { OiePracticePanel } from './OiePracticePanel';
 import { getTheoryForLesson, type OieTheoryBlock } from './theory';
 import { getQuickChecksForLesson } from './theory/quickChecks';
+import { OIE_VERDICT_EVENT, type OieVerdictDetail } from './OieCatCompanion';
 
 interface Props {
   lesson: OieLesson;
@@ -164,13 +166,14 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
                 {hasMain && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      setActiveOieExercise(null);
                       loadOieLesson({
                         id: lesson.id,
                         code: block.code,
                         stdin: block.stdin ?? '',
-                      })
-                    }
+                      });
+                    }}
                     className="h-6 px-2 rounded bg-control hover:bg-hover border border-subtle text-[11px] font-semibold text-primary inline-flex items-center gap-1"
                   >
                     <PlayIcon
@@ -256,7 +259,7 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
             </button>
             <button
               type="button"
-              onClick={onResetCode}
+              onClick={() => { setActiveOieExercise(null); onResetCode(); }}
               className="h-8 px-2.5 rounded-md text-[12px] font-medium bg-elevated border border-subtle hover:border-active text-primary inline-flex items-center gap-1.5"
             >
               <RotateCcwIcon className="w-3.5 h-3.5" />
@@ -340,6 +343,7 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
                       <button
                         type="button"
                         onClick={() => {
+                          setActiveOieExercise(null);
                           loadOieLesson({ id: lesson.id, code: qc.code, stdin: '' });
                           onOpenVisualizer();
                         }}
@@ -373,9 +377,19 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
                           <button
                             key={opt}
                             type="button"
-                            onClick={() =>
-                              setAnswers((prevAns) => ({ ...prevAns, [qc.id]: optIdx }))
-                            }
+                            onClick={() => {
+                              setAnswers((prevAns) => ({ ...prevAns, [qc.id]: optIdx }));
+                              const ok = optIdx === qc.correctIndex;
+                              window.dispatchEvent(
+                                new CustomEvent<OieVerdictDetail>(OIE_VERDICT_EVENT, {
+                                  detail: {
+                                    kind: ok ? 'quiz_ok' : 'quiz_wrong',
+                                    title: ok ? 'Respuesta correcta' : 'Casi — revisa la traza',
+                                    detail: qc.explanation,
+                                  },
+                                })
+                              );
+                            }}
                             style={{ borderColor: border, backgroundColor: bg, color }}
                             className="px-2.5 py-1.5 rounded border font-code text-[11.5px] font-medium text-left hover:border-active"
                           >

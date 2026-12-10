@@ -6,7 +6,7 @@ import { ActivityIcon, CodeIcon, VariablesIcon, XIcon } from './components/Icons
 import { OIE_LESSONS, getOieLessonById } from './oie/oieCurriculum';
 import { OieLessonPanel } from './oie/OieLessonPanel';
 import { OieConceptVisuals } from './oie/OieConceptVisuals';
-import { OieCatMascot } from './oie/OieCatMascot';
+import { OieCatCompanion } from './oie/OieCatCompanion';
 import { NarrationBar } from './components/NarrationBar';
 import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
 import { ResizeDivider } from './components/ResizeDivider';
@@ -502,14 +502,8 @@ export default function App() {
         </>
       )}
 
-      {/* Opt-in corner guide button (0 RAM until opened) */}
-      <button
-        type="button"
-        onClick={() => setGuideOpen(true)}
-        title="Guía interactiva con la mascota OIE"
-        aria-label={locale === 'es' ? 'Abrir guía de funciones' : 'Open feature guide'}
-        className="fixed bottom-16 right-3 z-40 h-7 w-7 rounded-[6px] bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
-      ><OieCatMascot headOnly size={20} /></button>
+      {/* Always-present OIE corner companion (Clippy/Clawd style, non-distracting) */}
+      <OieCatCompanion hidden={guideOpen} onOpenTour={() => setGuideOpen(true)} />
 
       {guideOpen && (
         <Suspense fallback={null}>
