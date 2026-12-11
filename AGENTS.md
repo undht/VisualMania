@@ -101,7 +101,6 @@ npm run preview        # Local production preview on dist/
 ```
 
 - **Before committing:** Always run `npm run typecheck`, `npm test`, and `npm run test:python` (plus `npm run build` when `node_modules/pyodide` is present and `npm run test:native` when modifying the C++ engine). Verify UI, worker, or header changes in a real browser.
-- **Branch policy:** Apply routine changes directly to the intended existing branch (`main` or `oie-inicial`) after checking its current HEAD and preserving branch-specific features. Create a temporary integration branch only for critical changes or a substantial regression risk that requires isolated validation. Do not create redundant branches; once temporary work is merged and verified, remove the temporary branch if authorized and supported. This policy does not override the verification requirements or the requirement for user authorization before pushing.
 - **Git etiquette:** Commit cleanly with clear messages and update `CHANGELOG.md` for notable changes. Do **not** run `git push` automatically unless the user asks (the remote uses interactive credentials and is shared with `DavidFB-13`).
 
 ---
