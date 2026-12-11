@@ -372,6 +372,15 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - **Data science:** Fingerprint all displayed tensor slices without copying the full array. Series show up to 64 rows. Sandbox requests must resolve to transferred virtual assets and wheel verification fails closed.
 - **Regression coverage:** Compare all 16 competitive presets with native Python, including resolved steps and frames on CPython 3.14. Exercise deep recursion, cancellation, rounding, ordering and visible tensor mutations.
 
+
+### Unreleased — Pyodide sandbox security audit
+
+- **Date:** 2026-12-11
+- **Security:** Port the [OIE sandbox audit (PR #3)](https://github.com/undht/VisualMania/pull/3): reject invalid package metadata, missing or mismatched SHA-256, unavailable verified wheels and non-opaque sandbox origins without downgrading to the compatibility worker on integrity failures.
+- **Lifecycle:** Abort pending downloads and settle bootstrap, asset acknowledgement and trace promises on disposal; ignore stale failure callbacks and cancel active Python runs before releasing resources.
+- **Regression coverage:** Six focused integrity/cancellation tests and a real Chromium/Chrome smoke test with local Pyodide, NumPy, Pandas and corrupted wheel rejection. Browser test runs when Chrome/Chromium is available.
+- **Scope:** Shared execution core only; no OIE curriculum or UI changes.
+
 ---
 
 ## Sources & Traceability
