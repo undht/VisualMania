@@ -8,6 +8,7 @@ import {
 import { OIE_EXERCISES, getExercisesForLesson } from '../oie/oieExercises';
 import {
   OIE_PROGRESS_EVENT,
+  MAX_PROGRESS_LENGTH,
   exportProgressJson,
   importProgressJson,
   readSolvedMap,
@@ -367,6 +368,7 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
             </span>
             <textarea
               rows={3}
+              maxLength={MAX_PROGRESS_LENGTH + 1}
               value={importDraft}
               onChange={(e) => setImportDraft(e.target.value)}
               placeholder='{"solved": ["aer_116", ...]}'

@@ -2,6 +2,8 @@
 
 ## [Unreleased] — OIE Inicial core security sync (2026-12-11)
 
+- OIE condition hints now scan for logical operators at the current cursor and skip source lines longer than 4,096 UTF-16 code units. Long conditions still run in the tracer.
+- OIE progress imports reject text over 16,384 UTF-16 code units before parsing. The paste field retains one extra unit so oversized input receives a size error.
 - Backported [`77c90b0`](https://github.com/undht/VisualMania/commit/77c90b021874c625f450b32acec69082dab85d30) from `main`, preserving the OIE Initial curriculum, interface and C++ engine.
 - Security: validate the sandbox initialization sender and transferred virtual asset URLs; fail closed when an expected SHA-256 cannot be verified.
 - Follow-up audit (2026-12-11): reject malformed wheel metadata, mismatched/unavailable SHA-256 and non-opaque sandbox origins without falling back to the less isolated worker. Abort pending fetches and reject bootstrap, asset ACK and trace promises on disposal; ignore stale failure callbacks. Unavailable wheel downloads also fail closed, and releasing Python cancels its active run before teardown. Added focused regression tests and a real-browser smoke test (when Chromium/Chrome is installed) for the opaque iframe, real Python/NumPy/Pandas, and corrupt wheels.

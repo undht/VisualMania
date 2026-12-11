@@ -102,7 +102,7 @@ function evalClause(raw: string, vars: Record<string, number>, pool: readonly Tr
 }
 
 function splitTopLevel(expr: string, sep: '&&' | '||'): string[] {
-  const re = sep === '&&' ? /&&|\band\b/g : /\|\||\bor\b/g;
+  const re = sep === '&&' ? /&&|\band\b/y : /\|\||\bor\b/y;
   const out: string[] = [];
   let depth = 0, last = 0;
   for (let i = 0; i < expr.length; i++) {
@@ -111,7 +111,7 @@ function splitTopLevel(expr: string, sep: '&&' | '||'): string[] {
     else if (depth === 0) {
       re.lastIndex = i;
       const m = re.exec(expr);
-      if (m && m.index === i) {
+      if (m) {
         out.push(expr.slice(last, i).trim());
         i += m[0].length - 1;
         last = i + 1;
@@ -123,6 +123,8 @@ function splitTopLevel(expr: string, sep: '&&' | '||'): string[] {
 }
 
 export function analyzeConditionLine(line: string, vars: Record<string, number>, pool: readonly TraceValue[]): CondVisual | null {
+  // The optional teaching overlay runs synchronously during playback.
+  if (line.length > 4096) return null;
   const m = line.match(/^\s*(else\s+if|if|while|for)\s*\((.*)\)/);
   if (!m) return null;
   const kind = (m[1].replace(/\s+/g, ' ') as CondVisual['kind']);

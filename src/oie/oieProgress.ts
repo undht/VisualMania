@@ -3,6 +3,7 @@ import { OIE_EXERCISES } from './oieExercises';
 export const OIE_SOLVED_KEY = 'vm_oie_solved_v1';
 export const OIE_PROGRESS_EVENT = 'vm-oie-progress-changed';
 
+export const MAX_PROGRESS_LENGTH = 16_384;
 const VALID_IDS = new Set(OIE_EXERCISES.map((ex) => ex.id));
 
 export function readSolvedMap(): Record<string, boolean> {
@@ -55,6 +56,9 @@ export function exportProgressJson(): string {
 export function importProgressJson(
   rawText: string
 ): { ok: true; added: number; total: number } | { ok: false; error: string } {
+  if (rawText.length > MAX_PROGRESS_LENGTH) {
+    return { ok: false, error: 'El texto supera el límite de 16 384 caracteres.' };
+  }
   try {
     const parsed = JSON.parse(rawText.trim()) as unknown;
     let ids: string[] = [];
