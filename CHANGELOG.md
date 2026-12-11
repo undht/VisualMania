@@ -4,6 +4,7 @@
 
 - Backported [`77c90b0`](https://github.com/undht/VisualMania/commit/77c90b021874c625f450b32acec69082dab85d30) from `main`, preserving the OIE Initial curriculum, interface and C++ engine.
 - Security: validate the sandbox initialization sender and transferred virtual asset URLs; fail closed when an expected SHA-256 cannot be verified.
+- Follow-up audit (2026-12-11): reject malformed wheel metadata, mismatched/unavailable SHA-256 and non-opaque sandbox origins without falling back to the less isolated worker. Abort pending fetches and reject bootstrap, asset ACK and trace promises on disposal; ignore stale failure callbacks. Added focused regression tests.
 - Stability: ignore late Python worker events after cancellation, reuse unchanged list chunks, fingerprint bounded displayed tensor data without copying entire arrays, and cap Series previews at 64 rows.
 - Python parity: integer-seeded random sequences, decimal rounding, invalid control-flow diagnostics, stable comparator sorting and improved class/comprehension/multiline tracing.
 - Regression coverage: port the upstream phase audit and data science tests; run the existing CI suite. CPython 3.14 is required for exact step/frame parity checks; browser sandbox checks remain a separate verification step.

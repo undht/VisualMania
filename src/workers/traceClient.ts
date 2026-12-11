@@ -6,7 +6,7 @@ import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
 import { attachTraceZram } from '../types/traceZram';
 import type { WorkerTraceResponse } from './cppTrace.worker';
 import type { PyFastWorkerResponse } from './pyFastTrace.worker';
-import { PyodideSandboxClient, detectRequiredDsPackages } from './pyodideSandboxClient';
+import { PyodideIntegrityError, PyodideSandboxClient, detectRequiredDsPackages } from './pyodideSandboxClient';
 import type { PythonWorkerResponse } from './pythonTrace.worker';
 
 export type PyodideStatus = 'idle' | 'loading' | 'loading_ds' | 'ready' | 'error';
@@ -248,6 +248,7 @@ export function createTraceRunner() {
       };
 
       const fail = (message: string, signal = 'WORKER_ERR') => {
+        if (settled) return;
         if (python) {
           sawErrorStatus = true;
           onStatus?.('error', message);
@@ -341,11 +342,21 @@ export function createTraceRunner() {
               finish(payload, !sawErrorStatus);
             })
             .catch((err) => {
-              console.warn('[VisualMania] Pyodide sandbox fallback to worker:', err);
               if (settled) return;
+              // An integrity failure is not a compatibility failure. Never retry
+              // the same assets through a less isolated execution path.
+              if (err instanceof PyodideIntegrityError) {
+                fail(err.message, 'PYODIDE_INTEGRITY_ERR');
+                return;
+              }
+              console.warn('[VisualMania] Pyodide sandbox fallback to worker:', err);
               sandboxDisabled = true;
               destroyPyTier2();
-              startPyodideWorkerRun();
+              try {
+                startPyodideWorkerRun();
+              } catch (error) {
+                fail(String(error), 'PYODIDE_ERR');
+              }
             });
           return;
         }
