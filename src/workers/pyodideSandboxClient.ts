@@ -41,15 +41,28 @@ export function detectRequiredDsPackages(sourceCode: string): string[] {
   return Array.from(needed);
 }
 
-async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
-  if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('SHA-256 requires a secure context');
-  const digest = await crypto.subtle.digest('SHA-256', buffer);
+export class PyodideIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PyodideIntegrityError';
+  }
+}
+
+export async function verifyPyodideAsset(buffer: ArrayBuffer, expected: string, name: string): Promise<void> {
+  if (!/^[a-f0-9]{64}$/i.test(expected)) throw new PyodideIntegrityError(`Missing or invalid SHA-256 for ${name}`);
+  if (typeof crypto === 'undefined' || !crypto.subtle) throw new PyodideIntegrityError('SHA-256 requires a secure context');
+  let digest: ArrayBuffer;
+  try {
+    digest = await crypto.subtle.digest('SHA-256', buffer);
+  } catch {
+    throw new PyodideIntegrityError(`SHA-256 verification unavailable for ${name}`);
+  }
   const bytes = new Uint8Array(digest);
   let hex = '';
   for (let i = 0; i < bytes.length; i++) {
     hex += bytes[i].toString(16).padStart(2, '0');
   }
-  return hex;
+  if (hex !== expected.toLowerCase()) throw new PyodideIntegrityError(`SHA-256 verification failed for ${name}`);
 }
 
 export interface SandboxRunParams {
@@ -74,7 +87,8 @@ export class PyodideSandboxClient {
   private lockData: PyodideLockFile | null = null;
   private transferredAssets = new Set<string>();
   private ackSeq = 0;
-  private pendingAcks = new Map<number, () => void>();
+  private pendingAcks = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
+  private abortController = new AbortController();
   private activeRequest: {
     requestId: number;
     resolve: (payload: TracePayload) => void;
@@ -84,7 +98,7 @@ export class PyodideSandboxClient {
     stdin: string;
   } | null = null;
   private disposed = false;
-  private cleanupBootListener: (() => void) | null = null;
+  private cancelBoot: (() => void) | null = null;
 
   private get pyodideBaseUrl(): string {
     return new URL('pyodide/', document.baseURI).href;
@@ -111,7 +125,7 @@ export class PyodideSandboxClient {
       const cleanupBoot = () => {
         clearTimeout(bootTimer);
         window.removeEventListener('message', onBootMessage);
-        this.cleanupBootListener = null;
+        this.cancelBoot = null;
       };
 
       const sendInit = () => {
@@ -127,7 +141,7 @@ export class PyodideSandboxClient {
       };
 
       const onBootMessage = (ev: MessageEvent) => {
-        if (ev.source !== iframe.contentWindow) return;
+        if (ev.source !== iframe.contentWindow || ev.origin !== 'null') return;
         if (ev.data && ev.data.type === 'VM_SANDBOX_BOOT') {
           sendInit();
         }
@@ -140,7 +154,12 @@ export class PyodideSandboxClient {
         reject(new Error('Python sandbox iframe timed out during bootstrap'));
       }, 5_000);
 
-      this.cleanupBootListener = cleanupBoot;
+      this.cancelBoot = () => {
+        if (settled) return;
+        settled = true;
+        cleanupBoot();
+        reject(new Error('Sandbox client disposed'));
+      };
       window.addEventListener('message', onBootMessage);
 
       port.onmessage = (event: MessageEvent) => {
@@ -151,6 +170,10 @@ export class PyodideSandboxClient {
           if (!settled) {
             settled = true;
             cleanupBoot();
+            if (msg.origin !== 'null') {
+              reject(new PyodideIntegrityError('Python sandbox did not have an opaque origin'));
+              return;
+            }
             resolve();
           }
           return;
@@ -160,7 +183,7 @@ export class PyodideSandboxClient {
           const cb = this.pendingAcks.get(msg.id);
           if (cb) {
             this.pendingAcks.delete(msg.id);
-            cb();
+            cb.resolve();
           }
           return;
         }
@@ -253,44 +276,64 @@ export class PyodideSandboxClient {
     const base = this.pyodideBaseUrl;
     const fetched = await Promise.all(
       missing.map(async (f) => {
-        const resp = await fetch(`${base}${f.name}`);
-        if (!resp.ok) {
-          throw new Error(`Failed to fetch Pyodide asset '${f.name}' (HTTP ${resp.status})`);
-        }
-        const buffer = await resp.arrayBuffer();
-        if (f.expectedSha256) {
-          const actual = await sha256Hex(buffer);
-          if (actual !== f.expectedSha256) {
-            throw new Error(`SHA-256 verification failed for ${f.name}`);
+        let buffer: ArrayBuffer;
+        try {
+          const resp = await fetch(`${base}${f.name}`, { signal: this.abortController.signal, redirect: 'error' });
+          if (!resp.ok) {
+            throw new Error(`Failed to fetch Pyodide asset '${f.name}' (HTTP ${resp.status})`);
           }
+          buffer = await resp.arrayBuffer();
+        } catch (error) {
+          if (this.disposed) throw new Error('Sandbox client disposed');
+          // A wheel that cannot be retrieved cannot be verified either. Do not
+          // downgrade on a parallel download error before other hashes finish.
+          if (f.expectedSha256 !== undefined) {
+            throw new PyodideIntegrityError(`Unable to retrieve verified Pyodide asset '${f.name}': ${String(error)}`);
+          }
+          throw error;
         }
+        if (f.expectedSha256 !== undefined) await verifyPyodideAsset(buffer, f.expectedSha256, f.name);
         if (f.name === 'pyodide-lock.json' && !this.lockData) {
-          this.lockData = JSON.parse(new TextDecoder().decode(buffer)) as PyodideLockFile;
+          try {
+            this.lockData = JSON.parse(new TextDecoder().decode(buffer)) as PyodideLockFile;
+          } catch {
+            throw new PyodideIntegrityError('Invalid Pyodide lock file');
+          }
         }
         return { name: f.name, buffer };
       })
     );
 
-    if (this.disposed || !this.port) return;
+    if (this.disposed || !this.port) throw new Error('Sandbox client disposed');
     const id = ++this.ackSeq;
     const transferList = fetched.map((a) => a.buffer);
 
-    await new Promise<void>((resolve) => {
-      this.pendingAcks.set(id, resolve);
-      this.port!.postMessage({ type: 'LOAD_ASSETS', id, assets: fetched }, transferList);
+    await new Promise<void>((resolve, reject) => {
+      this.pendingAcks.set(id, { resolve, reject });
+      try {
+        this.port!.postMessage({ type: 'LOAD_ASSETS', id, assets: fetched }, transferList);
+      } catch (error) {
+        this.pendingAcks.delete(id);
+        reject(error);
+      }
     });
 
+    if (this.disposed) throw new Error('Sandbox client disposed');
     for (const f of missing) this.transferredAssets.add(f.name);
   }
 
   private resolveTransitiveWheels(rootPackages: string[]): Array<{ name: string; expectedSha256: string }> {
-    if (!this.lockData) return [];
+    if (!this.lockData?.packages) throw new PyodideIntegrityError('Missing Pyodide package metadata');
     const seen = new Set<string>();
     const out: Array<{ name: string; expectedSha256: string }> = [];
     const walk = (pkgName: string) => {
       if (seen.has(pkgName)) return;
       const entry = this.lockData?.packages?.[pkgName];
-      if (!entry) return;
+      if (!entry || typeof entry.file_name !== 'string' || !/^[a-zA-Z0-9_.+-]+\.whl$/.test(entry.file_name) ||
+          typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256) ||
+          (entry.depends !== undefined && (!Array.isArray(entry.depends) || entry.depends.some((dep) => typeof dep !== 'string')))) {
+        throw new PyodideIntegrityError(`Invalid Pyodide package metadata for ${pkgName}`);
+      }
       seen.add(pkgName);
       out.push({ name: entry.file_name, expectedSha256: entry.sha256 });
       for (const dep of entry.depends ?? []) walk(dep);
@@ -325,6 +368,7 @@ export class PyodideSandboxClient {
 
     const directivesJson = JSON.stringify(parseVizDirectives(params.sourceCode));
     const { PYTHON_TRACER_SOURCE } = await import('../engines/python');
+    if (this.disposed || !this.port) throw new Error('Sandbox client disposed');
 
     return new Promise<TracePayload>((resolve, reject) => {
       this.activeRequest = {
@@ -351,10 +395,15 @@ export class PyodideSandboxClient {
 
   dispose(): void {
     this.disposed = true;
-    this.cleanupBootListener?.();
+    const error = new Error('Sandbox client disposed');
+    this.abortController.abort();
+    this.cancelBoot?.();
+    for (const ack of this.pendingAcks.values()) ack.reject(error);
     this.pendingAcks.clear();
     if (this.activeRequest) {
+      const active = this.activeRequest;
       this.activeRequest = null;
+      active.reject(error);
     }
     if (this.port) {
       try {
