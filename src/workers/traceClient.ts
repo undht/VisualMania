@@ -84,6 +84,7 @@ function buildRuntimeErrorPayload(
  */
 export function createTraceRunner() {
   let cancelActive: (() => void) | undefined;
+  let activeLanguage: Language | undefined;
   let counter = 0;
 
   let warmCppWorker: Worker | null = null;
@@ -203,6 +204,7 @@ export function createTraceRunner() {
         settled = true;
         clearTimeout(timer);
         cancelActive = undefined;
+        activeLanguage = undefined;
 
         if (python) {
           if (activePyTier === 'fast_ts') {
@@ -264,6 +266,7 @@ export function createTraceRunner() {
       };
 
       cancelActive = () => finish(empty(), false);
+      activeLanguage = language;
 
       const startPyodideWorkerRun = () => {
         if (settled) return;
@@ -471,6 +474,7 @@ export function createTraceRunner() {
     run,
     cancel: () => cancelActive?.(),
     releasePython: () => {
+      if (activeLanguage === 'python') cancelActive?.();
       destroyPyFastWorker();
       destroyPyTier2();
     },

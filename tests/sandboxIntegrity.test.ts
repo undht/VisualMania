@@ -73,3 +73,52 @@ test('disposing sandbox settles pending asset and trace promises and aborts fetc
   assert.equal(internal.pendingAcks.size, 0);
   assert.equal(internal.activeRequest, null);
 });
+
+test('unavailable wheel is an integrity failure, not a compatibility fallback', async () => {
+  const original = { fetch: globalThis.fetch, document: globalThis.document };
+  const client = new PyodideSandboxClient();
+  const internal = client as any;
+  let sent = false;
+  internal.port = { postMessage: () => { sent = true; }, close: () => {} };
+  Object.assign(globalThis, { document: { baseURI: 'https://example.test/' } });
+  try {
+    for (const fetchMock of [
+      async () => { throw new Error('network unavailable'); },
+      async () => new Response('', { status: 404 }),
+    ]) {
+      globalThis.fetch = fetchMock as typeof fetch;
+      await assert.rejects(internal.transferAssets([{ name: 'numpy.whl', expectedSha256: 'a'.repeat(64) }]), PyodideIntegrityError);
+      assert.equal(sent, false);
+    }
+  } finally {
+    client.dispose();
+    Object.assign(globalThis, original);
+  }
+});
+
+test('releasePython cancels an active sandbox run without starting a worker', async () => {
+  const original = { window: globalThis.window, document: globalThis.document, Worker: globalThis.Worker };
+  const oldRun = PyodideSandboxClient.prototype.run;
+  const oldDispose = PyodideSandboxClient.prototype.dispose;
+  let rejectRun: (error: Error) => void = () => {};
+  let workers = 0;
+  Object.assign(globalThis, {
+    window: {}, document: { createElement: () => ({}), body: {}, baseURI: 'https://example.test/' },
+    Worker: class { constructor() { workers++; throw new Error('Unexpected fallback'); } },
+  });
+  PyodideSandboxClient.prototype.run = () => new Promise((_resolve, reject) => { rejectRun = reject; });
+  PyodideSandboxClient.prototype.dispose = function () { rejectRun(new Error('disposed')); oldDispose.call(this); };
+  const runner = createTraceRunner();
+  try {
+    const pending = runner.run('python', 'import numpy as np', '', { maxSteps: 20, memoryMiB: 4 });
+    runner.releasePython();
+    assert.equal((await pending).status, 'aborted');
+    await Promise.resolve();
+    assert.equal(workers, 0);
+  } finally {
+    runner.dispose();
+    PyodideSandboxClient.prototype.run = oldRun;
+    PyodideSandboxClient.prototype.dispose = oldDispose;
+    Object.assign(globalThis, original);
+  }
+});

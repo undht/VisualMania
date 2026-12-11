@@ -276,11 +276,22 @@ export class PyodideSandboxClient {
     const base = this.pyodideBaseUrl;
     const fetched = await Promise.all(
       missing.map(async (f) => {
-        const resp = await fetch(`${base}${f.name}`, { signal: this.abortController.signal, redirect: 'error' });
-        if (!resp.ok) {
-          throw new Error(`Failed to fetch Pyodide asset '${f.name}' (HTTP ${resp.status})`);
+        let buffer: ArrayBuffer;
+        try {
+          const resp = await fetch(`${base}${f.name}`, { signal: this.abortController.signal, redirect: 'error' });
+          if (!resp.ok) {
+            throw new Error(`Failed to fetch Pyodide asset '${f.name}' (HTTP ${resp.status})`);
+          }
+          buffer = await resp.arrayBuffer();
+        } catch (error) {
+          if (this.disposed) throw new Error('Sandbox client disposed');
+          // A wheel that cannot be retrieved cannot be verified either. Do not
+          // downgrade on a parallel download error before other hashes finish.
+          if (f.expectedSha256 !== undefined) {
+            throw new PyodideIntegrityError(`Unable to retrieve verified Pyodide asset '${f.name}': ${String(error)}`);
+          }
+          throw error;
         }
-        const buffer = await resp.arrayBuffer();
         if (f.expectedSha256 !== undefined) await verifyPyodideAsset(buffer, f.expectedSha256, f.name);
         if (f.name === 'pyodide-lock.json' && !this.lockData) {
           try {
@@ -307,6 +318,7 @@ export class PyodideSandboxClient {
       }
     });
 
+    if (this.disposed) throw new Error('Sandbox client disposed');
     for (const f of missing) this.transferredAssets.add(f.name);
   }
 
