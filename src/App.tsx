@@ -20,7 +20,9 @@ const VersusWorkbench = lazy(() => import('./components/VersusWorkbench'));
 const StateConsoleVisualizer = lazy(() => import('./visualizers/StateConsoleVisualizer'));
 const GuideModal = lazy(() => import('./components/GuideModal'));
 
-type LeftTab = 'visualizer' | 'variables' | 'console';
+const TraceLab = lazy(() => import('./components/TraceLab'));
+
+type LeftTab = 'lab' | 'visualizer' | 'variables' | 'console';
 
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -299,6 +301,12 @@ export default function App() {
       accent: 'var(--accent-warn)',
     },
     {
+      id: 'lab',
+      label: locale === 'es' ? 'Memoria e historial' : 'Memory & history',
+      icon: null,
+      accent: 'var(--accent-primary)',
+    },
+    {
       id: 'console',
       label: locale === 'es' ? 'Consola' : 'Console',
       icon: <TerminalIcon className="w-3.5 h-3.5" />,
@@ -430,6 +438,7 @@ export default function App() {
                       }
                     />
                   )}
+                  {leftTab === 'lab' && <Suspense fallback={null}><TraceLab /></Suspense>}
                   {leftTab === 'variables' && <VariableInspector embedded />}
                   {leftTab === 'console' && (
                     <Suspense

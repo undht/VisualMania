@@ -343,6 +343,7 @@
   },
   "versus": {
     "title": "Modo Versus",
+    "presetSort": "Burbuja vs inserción",
     "presetFib": "Fib Ingenuo vs DP",
     "presetWindow": "O(N^2) vs Sliding Window",
     "runBoth": "Ejecutar ambos",

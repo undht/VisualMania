@@ -1,3 +1,4 @@
+import Experiments from './Experiments';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { buildOpsProfile, getOpsAtStep } from '../analysis/opsProfiler';
 import { t } from '../i18n';
@@ -31,7 +32,19 @@ interface VersusPreset {
   pyB: string;
 }
 
-const VERSUS_PRESETS: VersusPreset[] = [
+const sortInput = `#include <bits/stdc++.h>
+using namespace std;
+int main() {
+    int n;
+    cin >> n;
+    vector<int> a(n);
+    for (int i = 0; i < n; i++) cin >> a[i];
+`;
+const sortOutput = `    for (int x : a) cout << x << " ";
+    return 0;
+}`;
+
+export const VERSUS_PRESETS: VersusPreset[] = [
   {
     id: 'fib_naive_vs_memo',
     titleKey: 'versus.presetFib',
@@ -149,6 +162,40 @@ for r in range(n):
     if r - l + 1 > best:
         best = r - l + 1
 print(best)`,
+  },
+  {
+    id: 'sorting',
+    titleKey: 'versus.presetSort',
+    stdin: '7\n6 3 2 7 1 4 2',
+    cppA: sortInput + `    for (int i = 0; i < n; i++) {
+        for (int j = 1; j < n-i; j++) {
+            if (a[j-1] > a[j]) swap(a[j-1], a[j]);
+        }
+    }
+` + sortOutput,
+    cppB: sortInput + `    for (int i = 1; i < n; i++) {
+        int j = i;
+        while (j > 0 && a[j-1] > a[j]) {
+            swap(a[j-1], a[j]);
+            j--;
+        }
+    }
+` + sortOutput,
+    pyA: `n = int(input())
+a = list(map(int, input().split()))
+for i in range(n):
+    for j in range(1, n-i):
+        if a[j-1] > a[j]:
+            a[j-1], a[j] = a[j], a[j-1]
+print(*a)`,
+    pyB: `n = int(input())
+a = list(map(int, input().split()))
+for i in range(1, n):
+    j = i
+    while j > 0 and a[j-1] > a[j]:
+        a[j-1], a[j] = a[j], a[j-1]
+        j -= 1
+print(*a)`,
   },
 ];
 
@@ -285,13 +332,34 @@ const MiniTraceVisual = React.memo(function MiniTraceVisual({
         const [name, vid] = arrEntry;
         const arrVal = trace.valuePool[vid];
         if (!arrVal || arrVal.kind !== 'array') return null;
-        const elems = readArrayElements(arrVal).slice(0, 24);
+        const elems = readArrayElements(arrVal).slice(0, 64);
+        const numbers = elems.map(id => parseTraceNumber(trace.valuePool[id]));
+        const current = parseTraceNumber(trace.valuePool[resolved.activeVarVids.j]);
+        const magnitude = Math.max(1, ...numbers.map(v => Math.abs(v ?? 0)));
         return (
           <div className="flex flex-col gap-1.5">
             <span className="text-[11px] font-mono text-secondary">{name}</span>
+            {numbers.length > 0 && numbers.every(v => v !== null) && (
+              <div className="relative flex h-24 gap-0.5 border-b border-subtle">
+                {numbers.map((value,i) => {
+                  const changed = resolved.step.mutations.some(m => m.indices[0] === i);
+                  const comparing = current !== null && (i === current || i === current-1);
+                  return <div key={i} className="flex-1 relative" title={name + '[' + i + '] = ' + value}>
+                    <div className="absolute w-full rounded-sm" style={{
+                      bottom: value! >= 0 ? '50%' : undefined,
+                      top: value! < 0 ? '50%' : undefined,
+                      height: Math.max(1, Math.abs(value!) / magnitude * 48) + '%',
+                      background: changed ? 'var(--accent-warn)' : comparing ? 'var(--accent-primary)' : 'var(--text-muted)',
+                    }} />
+                  </div>;
+                })}
+                <div className="absolute top-1/2 w-full border-t border-subtle" />
+              </div>
+            )}
             <div className="flex flex-wrap gap-1.5">
               {elems.map((eVid, idx) => {
-                const inWin = lPtr !== null && rPtr !== null && idx >= lPtr && idx <= rPtr;
+                const moving = resolved.step.mutations.some(m => m.indices[0] === idx);
+                const inWin = moving || lPtr !== null && rPtr !== null && idx >= lPtr && idx <= rPtr;
                 const isL = lPtr === idx;
                 const isR = rPtr === idx;
                 return (
@@ -738,6 +806,13 @@ export default React.memo(function VersusWorkbench() {
         </div>
       )}
 
+      <Experiments key={presetId} preset={presetId} codeA={codeA} codeB={codeB}
+        a={traceA} b={traceB} running={running} jump={setStepIndex}
+        replay={input => {
+          setSharedStdin(input);
+          setStdinOpen(true);
+          void runBoth(codeA, codeB, input);
+        }} />
       {/* Side-by-side Solutions */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row divide-y lg:divide-y-0 lg:divide-x divide-subtle overflow-hidden">
         <MiniSidePane

@@ -1,3 +1,4 @@
+import { saveRun } from '../utils/runHistory';
 import { create } from 'zustand';
 import { type StateStorage, createJSONStorage, persist } from 'zustand/middleware';
 import { evaluateWatchExpression } from '../analysis/watchEval';
@@ -166,13 +167,14 @@ const DEFAULT_TEST_CASES: TestCaseItem[] = [
 
 type Cases = { testCases: TestCaseItem[]; activeTestCaseId: string };
 type Workspace = LanguageDraft & Cases & {
+  exerciseId?: string;
   language: Language;
   drafts: Record<Language, LanguageDraft>;
   savedCases: Partial<Record<Language, Cases>>;
 };
 function workspace(s: WorkbenchState): Workspace {
-  const { language, code, stdin, selectedPresetId, drafts, testCases, activeTestCaseId, savedCases } = s;
-  return { language, code, stdin, selectedPresetId, drafts, testCases, activeTestCaseId, savedCases };
+  const { exerciseId, language, code, stdin, selectedPresetId, drafts, testCases, activeTestCaseId, savedCases } = s;
+  return { exerciseId, language, code, stdin, selectedPresetId, drafts, testCases, activeTestCaseId, savedCases };
 }
 
 export interface WorkbenchState {
@@ -236,6 +238,8 @@ export interface WorkbenchState {
   runTrace: (targetStepIndex?: number) => Promise<void>;
   stopTrace: () => void;
   selectPreset: (presetId: string) => void;
+  exerciseId?: string;
+  loadOieLesson: (lesson: { exerciseId?: string; id: string; code: string; stdin: string; expectedOutput?: string; interactive?: boolean; cases?: Array<{ name: string; stdin: string; expectedOutput?: string }> }) => void;
   setCode: (code: string) => void;
   setStdin: (stdin: string) => void;
   setLanguage: (lang: Language) => void;
@@ -275,7 +279,7 @@ export interface WorkbenchState {
   selectTestCase: (id: string) => void;
   deleteTestCase: (id: string) => void;
   setTestCaseExpected: (id: string, expectedOutput: string) => void;
-  runAllTestCases: () => Promise<void>;
+  runAllTestCases: (examples?: TestCaseItem[]) => Promise<void>;
   applyGeneratedTestCase: (kind: TestCaseKind) => void;
   togglePredictMode: () => void;
   clearPendingPrediction: () => void;
@@ -405,6 +409,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           interactiveEofClosed,
         } = get();
         const effectiveStdin = interactiveStdinMode ? interactiveBuffer : stdin;
+        if (!get().sharedBackup) saveRun(language, code, effectiveStdin, get().exerciseId);
         const id = ++generation;
         targetStepIndex ??= sharedStep;
         set({
@@ -477,6 +482,24 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           isPlaying: false,
           pyodideStatus: s.language === 'python' ? 'idle' : s.pyodideStatus,
         }));
+      },
+
+      loadOieLesson: ({ exerciseId, id, code, stdin, expectedOutput, interactive = false, cases }) => {
+        const { trace, drafts } = get();
+        const builtCases: TestCaseItem[] = cases && cases.length > 0
+          ? cases.map((c, i) => ({ id: 'tc_' + (i + 1), name: c.name, stdin: c.stdin, ...(c.expectedOutput ? { expectedOutput: c.expectedOutput } : {}) }))
+          : [{ id: 'tc_1', name: 'Ejemplo OIE', stdin, ...(expectedOutput ? { expectedOutput } : {}) }];
+        set({
+          ...invalidate(trace),
+          exerciseId, language: 'cpp', locale: 'es', selectedPresetId: id, code,
+          stdin: builtCases[0].stdin, testCases: builtCases, activeTestCaseId: builtCases[0].id,
+          interactiveStdinMode: interactive, interactiveBuffer: '', interactiveEofClosed: false,
+          batchResults: {},
+          drafts: { ...drafts, cpp: { selectedPresetId: id, code, stdin: builtCases[0].stdin } },
+          breakpoints: [], pinnedVars: [], hiddenVars: [], viewOverrides: {},
+          maximizedPanel: null, isPlaying: false, pendingPredictionStep: null,
+        });
+        void get().runTrace();
       },
 
       selectPreset: (presetId) => {
@@ -1013,8 +1036,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           ),
         })),
 
-      runAllTestCases: async () => {
-        const { language, code, testCases, limits, strictIntOverflow } = get();
+      runAllTestCases: async (examples) => {
+        const { language, code, limits, strictIntOverflow, exerciseId, sharedBackup } = get();
+        const testCases = examples ?? get().testCases;
+        if (get().isRunningBatch) return;
+        if (!sharedBackup) saveRun(language, code, get().stdin, exerciseId);
         if (testCases.length === 0) return;
         set({ isRunningBatch: true, batchResults: {} });
         const results: Record<string, BatchTestResult> = {};
@@ -1035,6 +1061,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             undefined,
             { strictIntOverflow }
           );
+          if (get().code !== code || get().language !== language || get().exerciseId !== exerciseId ||
+              get().sharedBackup !== sharedBackup || (!examples && get().testCases !== testCases)) {
+            payload.zram?.dispose();
+            set({ batchResults: {} });
+            break;
+          }
           const actual = payload.fullStdout;
           const hasExpected = Boolean(tc.expectedOutput && tc.expectedOutput.trim().length > 0);
           let status: BatchTestResult['status'];
@@ -1115,6 +1147,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         };
         set({
           ...invalidate(trace),
+          exerciseId: undefined,
           sharedBackup: backup,
           sharedStep: shared.s,
           codeViewMode: 'full',

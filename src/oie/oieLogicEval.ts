@@ -1,0 +1,180 @@
+import type { TracePayload, TraceValue } from '../types/trace';
+import { getArrayLength, getStepLine, readArrayElements } from '../types/traceHelpers';
+
+export interface CondClause {
+  raw: string;
+  substituted: string;
+  value: boolean;
+  skipped: boolean;
+  decisive: boolean;
+}
+
+export interface CondVisual {
+  kind: 'if' | 'else if' | 'while' | 'for';
+  op: '&&' | '||' | null;
+  overall: boolean;
+  clauses: CondClause[];
+  reason: string;
+}
+
+export interface ForVisual {
+  init: string;
+  cond: string;
+  inc: string;
+  phase: 'init' | 'cond' | 'body' | 'inc';
+  iteration: number;
+}
+
+function readAtom(raw: string, vars: Record<string, number>, pool: readonly TraceValue[]): number | string | boolean | null {
+  const t = raw.trim();
+  if (/^-?\d+(\.\d+)?$/.test(t)) return Number(t);
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  if (/^'(?:\\.|[^'])'$/.test(t)) return t.slice(1, -1);
+  if (/^"[^"]*"$/.test(t)) return t.slice(1, -1);
+  const sz = t.match(/^(?:\(int\)\s*)?([a-zA-Z_]\w*)\.size\(\)$/);
+  if (sz) {
+    const v = pool[vars[sz[1]]];
+    if (v?.kind === 'array') return getArrayLength(v);
+    if (v?.kind === 'primitive' && typeof v.value === 'string') return v.value.length;
+  }
+  const idx = t.match(/^([a-zA-Z_]\w*)\[([^\]]+)\]$/);
+  if (idx) {
+    const arr = pool[vars[idx[1]]];
+    const iVal = evalSimpleMath(idx[2], vars, pool);
+    if (typeof iVal === 'number' && Number.isInteger(iVal)) {
+      if (arr?.kind === 'array') {
+        const el = pool[readArrayElements(arr)[iVal]];
+        if (el?.kind === 'primitive') return el.value;
+      } else if (arr?.kind === 'primitive' && typeof arr.value === 'string' && iVal >= 0 && iVal < arr.value.length) {
+        return arr.value[iVal];
+      }
+    }
+  }
+  const v = pool[vars[t]];
+  return v?.kind === 'primitive' ? v.value : null;
+}
+
+function evalSimpleMath(expr: string, vars: Record<string, number>, pool: readonly TraceValue[]): number | string | boolean | null {
+  const s = expr.trim().replace(/^\((.*)\)$/, '$1').trim();
+  const direct = readAtom(s, vars, pool);
+  if (direct !== null) return direct;
+  const m = s.match(/^(.+?)\s*([+\-*/%])\s*(.+)$/);
+  if (!m) return null;
+  const a = readAtom(m[1], vars, pool);
+  const b = readAtom(m[3], vars, pool);
+  if (typeof a !== 'number' || typeof b !== 'number') return null;
+  if (m[2] === '+') return a + b;
+  if (m[2] === '-') return a - b;
+  if (m[2] === '*') return a * b;
+  if (m[2] === '/' && b !== 0) return Math.trunc(a / b);
+  if (m[2] === '%' && b !== 0) return a % b;
+  return null;
+}
+
+const fmt = (v: number | string | boolean) => (typeof v === 'string' ? (v.length === 1 ? `'${v}'` : `"${v}"`) : String(v));
+
+function evalClause(raw: string, vars: Record<string, number>, pool: readonly TraceValue[]): { sub: string; val: boolean } | null {
+  let s = raw.trim();
+  let neg = false;
+  if (s.startsWith('!')) { neg = true; s = s.slice(1).trim(); }
+  while (s.startsWith('(') && s.endsWith(')')) s = s.slice(1, -1).trim();
+  const m = s.match(/^(.+?)\s*(==|!=|<=|>=|<|>)\s*(.+)$/);
+  if (!m) {
+    const a = evalSimpleMath(s, vars, pool);
+    if (a === null) return null;
+    const val = neg ? !Boolean(a) : Boolean(a);
+    return { sub: `${neg ? '!' : ''}${fmt(a)}`, val };
+  }
+  const L = evalSimpleMath(m[1], vars, pool);
+  const R = evalSimpleMath(m[3], vars, pool);
+  if (L === null || R === null) return null;
+  const op = m[2];
+  let ok = false;
+  if (op === '==') ok = L === R;
+  else if (op === '!=') ok = L !== R;
+  else if (op === '<') ok = L < R;
+  else if (op === '<=') ok = L <= R;
+  else if (op === '>') ok = L > R;
+  else if (op === '>=') ok = L >= R;
+  const val = neg ? !ok : ok;
+  return { sub: `${neg ? '!(' : ''}${fmt(L)} ${op} ${fmt(R)}${neg ? ')' : ''}`, val };
+}
+
+function splitTopLevel(expr: string, sep: '&&' | '||'): string[] {
+  const re = sep === '&&' ? /&&|\band\b/y : /\|\||\bor\b/y;
+  const out: string[] = [];
+  let depth = 0, last = 0;
+  for (let i = 0; i < expr.length; i++) {
+    if (expr[i] === '(') depth++;
+    else if (expr[i] === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0) {
+      re.lastIndex = i;
+      const m = re.exec(expr);
+      if (m) {
+        out.push(expr.slice(last, i).trim());
+        i += m[0].length - 1;
+        last = i + 1;
+      }
+    }
+  }
+  out.push(expr.slice(last).trim());
+  return out.filter(Boolean);
+}
+
+export function analyzeConditionLine(line: string, vars: Record<string, number>, pool: readonly TraceValue[]): CondVisual | null {
+  // The optional teaching overlay runs synchronously during playback.
+  if (line.length > 4096) return null;
+  const m = line.match(/^\s*(else\s+if|if|while|for)\s*\((.*)\)/);
+  if (!m) return null;
+  const kind = (m[1].replace(/\s+/g, ' ') as CondVisual['kind']);
+  let expr = m[2].trim();
+  if (kind === 'for') {
+    const parts = expr.split(';');
+    if (parts.length < 2) return null;
+    expr = parts[1].trim();
+  }
+  if (!expr || expr.includes('cin >>')) return null;
+  const orParts = splitTopLevel(expr, '||');
+  const andParts = orParts.length === 1 ? splitTopLevel(expr, '&&') : [];
+  const op: CondVisual['op'] = orParts.length > 1 ? '||' : andParts.length > 1 ? '&&' : null;
+  const rawList = op === '||' ? orParts : op === '&&' ? andParts : [expr];
+
+  const clauses: CondClause[] = [];
+  let shortCircuited = false;
+  for (const r of rawList) {
+    const res = evalClause(r, vars, pool);
+    if (!res) return null;
+    const skipped = shortCircuited;
+    const decisive = !skipped && ((op === '&&' && !res.val) || (op === '||' && res.val) || op === null);
+    clauses.push({ raw: r, substituted: res.sub, value: res.val, skipped, decisive });
+    if (decisive && op !== null) shortCircuited = true;
+  }
+
+  const overall = op === '&&' ? clauses.every((c) => c.value) : op === '||' ? clauses.some((c) => c.value) : clauses[0].value;
+  const dec = clauses.find((c) => c.decisive);
+  const reason = op === '&&'
+    ? overall ? 'Con && (Y), TODAS las condiciones se cumplen.' : `Con && (Y), basta que falle "${dec?.raw}" para no entrar.`
+    : op === '||'
+    ? overall ? `Con || (O), basta que se cumpla "${dec?.raw}" para entrar.` : 'Con || (O), fallaron todas las opciones.'
+    : overall ? 'La comparación es verdadera → entra en el bloque.' : 'La comparación es falsa → salta el bloque.';
+  return { kind, op, overall, clauses, reason };
+}
+
+export function analyzeForLoop(trace: TracePayload, stepIndex: number): ForVisual | null {
+  const lines = trace.sourceCode.split('\n');
+  const curLn = getStepLine(trace, stepIndex);
+  let forLn = -1;
+  for (let ln = curLn; ln >= Math.max(1, curLn - 8); ln--) {
+    if (/^\s*for\s*\([^;]+;[^;]+;[^)]+\)/.test(lines[ln - 1] ?? '')) { forLn = ln; break; }
+  }
+  if (forLn < 0) return null;
+  const m = (lines[forLn - 1] ?? '').match(/for\s*\(([^;]+);([^;]+);([^)]+)\)/);
+  if (!m) return null;
+  let visits = 0;
+  for (let i = 0; i <= stepIndex; i++) if (getStepLine(trace, i) === forLn) visits++;
+  const prevLn = stepIndex > 0 ? getStepLine(trace, stepIndex - 1) : -1;
+  const phase: ForVisual['phase'] =
+    curLn === forLn ? (visits <= 1 ? 'init' : prevLn > forLn ? 'inc' : 'cond') : 'body';
+  return { init: m[1].trim(), cond: m[2].trim(), inc: m[3].trim(), phase, iteration: Math.max(1, visits) };
+}

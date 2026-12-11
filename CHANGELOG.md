@@ -1,5 +1,25 @@
 # VisualMania — Version History & Evolution
 
+## [Unreleased] — Two editions and local experiments (2026-12-11)
+
+- Both editions share one execution core. Use `npm run build:standard` or `npm run build:oie`. The regular build selects OIE when the branch contains the `.oie-edition` marker.
+- OIE: keep drafts, custom inputs, previous attempts and the latest locally passing solution per exercise. Example checks, local verification and self-reported official acceptance are separate.
+- OIE: check ten additional inputs per standard exercise, search for counterexamples against the reference solution and replay failures. Exercise the interactive judge with twelve secrets.
+- Standard: inspect scopes, explore C++ pointer and reference behavior in a simulation, chart sampled numeric values and recover recent local runs. Choose two detected views for a split layout.
+- Versus: jump to the first differing output character, compare bubble and insertion sort, run bounded differential tests and measure observed operation counts across input sizes.
+- Correct C++ string sorting for mixed-case ties in the series ranking exercise.
+
+## [Unreleased] — OIE Inicial core security sync (2026-12-11)
+
+- OIE condition hints now scan for logical operators at the current cursor and skip source lines longer than 4,096 UTF-16 code units. Long conditions still run in the tracer.
+- OIE progress imports reject text over 16,384 UTF-16 code units before parsing. The paste field retains one extra unit so oversized input receives a size error.
+- Backported [`77c90b0`](https://github.com/undht/VisualMania/commit/77c90b021874c625f450b32acec69082dab85d30) from `main`, preserving the OIE Initial curriculum, interface and C++ engine.
+- Security: validate the sandbox initialization sender and transferred virtual asset URLs; fail closed when an expected SHA-256 cannot be verified.
+- Follow-up audit (2026-12-11): reject malformed wheel metadata, mismatched/unavailable SHA-256 and non-opaque sandbox origins without falling back to the less isolated worker. Abort pending fetches and reject bootstrap, asset ACK and trace promises on disposal; ignore stale failure callbacks. Unavailable wheel downloads also fail closed, and releasing Python cancels its active run before teardown. Added focused regression tests and a real-browser smoke test (when Chromium/Chrome is installed) for the opaque iframe, real Python/NumPy/Pandas, and corrupt wheels.
+- Stability: ignore late Python worker events after cancellation, reuse unchanged list chunks, fingerprint bounded displayed tensor data without copying entire arrays, and cap Series previews at 64 rows.
+- Python parity: integer-seeded random sequences, decimal rounding, invalid control-flow diagnostics, stable comparator sorting and improved class/comprehension/multiline tracing.
+- Regression coverage: port the upstream phase audit and data science tests; run the existing CI suite. CPython 3.14 is required for exact step/frame parity checks; browser sandbox checks remain a separate verification step.
+
 ## Executive Overview
 
 **VisualMania** is a 100% client-side, interactive code visualization workbench built for Competitive Programming (CP) in **C++** and **Python 3**. Starting from a recursion-study question in regular Gemini web chats, it evolved through a 4,659-line single-file C++ React prototype into a modular Vite + React + TypeScript + Zustand + CodeMirror 6 workbench with hardened off-main-thread Web Workers, self-hosted on-demand Pyodide (`v0.27.5`) WebAssembly execution, 14 specialized visualizers, deterministic offline learning & debugging tools, PWA offline caching, a LeetCode-style low-RAM UI redesign, and Cloudflare Workers Static Assets deployment ([github.com/undht/VisualMania](https://github.com/undht/VisualMania)).

@@ -151,6 +151,9 @@ export function executeCppTrace(
   const budget = new TraceBudget(memoryMiB);
   let memoryLimit = false;
   let boolAlpha = false;
+  let floatFixed = false;
+  let floatPrecision: number | null = null;
+  let fillChar = ' ';
   const directives = parseVizDirectives(sourceCode);
 
   let ast;
@@ -565,7 +568,9 @@ export function executeCppTrace(
       if (typeof a.value === 'boolean' && typeof b.value === 'boolean') {
         return Number(a.value) - Number(b.value);
       }
-      return String(a.value).localeCompare(String(b.value));
+      const left = String(a.value);
+      const right = String(b.value);
+      return left === right ? 0 : left < right ? -1 : 1;
     }
     if (a.kind === 'pair' && b.kind === 'pair') {
       const firstCmp = compareVids(a.firstVid, b.firstVid, line);
@@ -1473,7 +1478,7 @@ export function executeCppTrace(
       case 'Ident': {
         if (expr.name === '__greater_cmp__') return { kind: 'comparator', mode: 'greater' };
         if (expr.name === 'endl') return { kind: 'vid', vid: pool.allocPrimitive('\n', 'string') };
-        if (expr.name === 'flush') return { kind: 'vid', vid: pool.allocPrimitive('', 'string') };
+        if (expr.name === 'flush' || expr.name === 'fixed' || expr.name === 'defaultfloat' || expr.name === 'boolalpha' || expr.name === 'noboolalpha') return { kind: 'vid', vid: pool.allocPrimitive('', 'string') };
         if (expr.name === 'NULL' || expr.name === 'nullptr') return { kind: 'vid', vid: pool.allocPrimitive(0, 'int') };
         if (expr.name === 'INT_MAX') return { kind: 'vid', vid: pool.allocPrimitive(2147483647, 'int') };
         if (expr.name === 'INT_MIN') return { kind: 'vid', vid: pool.allocPrimitive(-2147483648, 'int') };
@@ -2876,7 +2881,7 @@ export function executeCppTrace(
           cRandState = (Math.imul(cRandState, 1103515245) + 12345) & 0x7fffffff;
           return { kind: 'vid', vid: pool.allocPrimitive(cRandState, 'int') };
         }
-        if (name === 'setw' && evalVids.length === 1) {
+        if ((name === 'setw' || name === 'setprecision' || name === 'setfill') && evalVids.length === 1) {
           return { kind: 'vid', vid: pool.allocPrimitive('', 'string') };
         }
         if ((name === 'tolower' || name === 'toupper') && evalVids.length === 1) {
@@ -3097,6 +3102,29 @@ export function executeCppTrace(
           if (item.kind === 'Ident' && (item.name === 'endl' || item.name === 'flush')) {
             hasFlush = true;
           }
+          if (item.kind === 'Ident' && item.name === 'fixed') {
+            floatFixed = true;
+            continue;
+          }
+          if (item.kind === 'Ident' && item.name === 'defaultfloat') {
+            floatFixed = false;
+            floatPrecision = null;
+            continue;
+          }
+          if (item.kind === 'CallExpr' && item.callee === 'setprecision' && item.args.length >= 1) {
+            const pVid = expectVid(evalExpr(item.args[0], muts), stmt.line);
+            const pVal = pool.get(pVid);
+            const pNum = pVal.kind === 'primitive' ? Math.trunc(toNumericVal(pVal)) : 6;
+            floatPrecision = Math.max(0, Math.min(20, pNum));
+            continue;
+          }
+          if (item.kind === 'CallExpr' && item.callee === 'setfill' && item.args.length >= 1) {
+            const fVid = expectVid(evalExpr(item.args[0], muts), stmt.line);
+            const fVal = pool.get(fVid);
+            const ch = fVal.kind === 'primitive' ? String(fVal.value ?? ' ') : ' ';
+            fillChar = ch.length > 0 ? ch[0] : ' ';
+            continue;
+          }
           if (item.kind === 'CallExpr' && item.callee === 'setw' && item.args.length >= 1) {
             const wVid = expectVid(evalExpr(item.args[0], muts), stmt.line);
             const wVal = pool.get(wVid);
@@ -3106,12 +3134,25 @@ export function executeCppTrace(
           const vid = expectVid(evalExpr(item, muts), stmt.line);
           const v = pool.get(vid);
           let piece = '';
-          if (v.kind === 'primitive') piece = v.typeName === 'bool' && !boolAlpha ? String(Number(v.value)) : String(v.value);
-          else if (v.kind === 'bitset') piece = v.bits;
+          if (v.kind === 'primitive') {
+            if (v.typeName === 'bool' && !boolAlpha) {
+              piece = String(Number(v.value));
+            } else if ((v.typeName === 'double' || v.typeName === 'float') && typeof v.value === 'number' && Number.isFinite(v.value)) {
+              if (floatFixed) {
+                piece = v.value.toFixed(floatPrecision ?? 6);
+              } else if (floatPrecision !== null) {
+                piece = Number(v.value.toPrecision(Math.max(1, floatPrecision))).toString();
+              } else {
+                piece = String(v.value);
+              }
+            } else {
+              piece = String(v.value);
+            }
+          } else if (v.kind === 'bitset') piece = v.bits;
           else piece = formatTraceValueShort(pool.toPool(), vid);
           if (pendingWidth > 0) {
             budget.check(pendingWidth * 2);
-            piece = piece.padStart(pendingWidth, ' ');
+            piece = piece.padStart(pendingWidth, fillChar);
             pendingWidth = 0;
           }
           delta += piece;

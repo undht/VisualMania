@@ -232,7 +232,8 @@ export const VisualizerStage = React.memo(function VisualizerStage({
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const hiddenSet = useMemo(() => new Set(hiddenVars), [hiddenVars]);
 
-  const { primaryViews, secondaryViews } = useMemo(() => {
+  const [picked, setPicked] = React.useState<string[]>([]);
+  const automatic = useMemo(() => {
     if (!trace || !resolved) return { primaryViews: [], secondaryViews: [] };
     const visible = trace.detectedViews.filter((view) => {
       const targetVar = view.primaryVars[0];
@@ -265,6 +266,11 @@ export const VisualizerStage = React.memo(function VisualizerStage({
   }, [trace, resolved, hiddenSet]);
 
   const loadingLabel = t(locale, 'viz.loading');
+  const available = [...automatic.primaryViews, ...automatic.secondaryViews];
+  const chosen = picked.map(id => available.find(v => v.id === id));
+  const split = chosen[0] && chosen[1] && chosen[0] !== chosen[1];
+  const primaryViews = split ? [chosen[0]!] : automatic.primaryViews;
+  const secondaryViews = split ? [chosen[1]!] : automatic.secondaryViews;
   const hasSecondary = secondaryViews.length > 0;
 
   return (
@@ -281,6 +287,21 @@ export const VisualizerStage = React.memo(function VisualizerStage({
         } flex flex-col rounded-lg border border-subtle bg-panel overflow-hidden`}
       >
         {topBarSlot}
+        {available.length > 1 && <div className="lab flex gap-2 px-2 py-1 items-center">
+          <button onClick={() => setPicked(split ? [] : available.slice(0,2).map(v => v.id))}>
+            {split ? 'Auto' : locale === 'es' ? 'Dividir vista' : 'Split view'}
+          </button>
+          {split && picked.map((id,i) => <select className="min-w-0 flex-1" key={i} value={id}
+            aria-label={(locale === 'es' ? 'Vista ' : 'View ') + (i+1)}
+            onChange={event => {
+              const next = [...picked];
+              if (next[1-i] === event.target.value) next[1-i] = id;
+              next[i] = event.target.value;
+              setPicked(next);
+            }}>
+            {available.map(v => <option key={v.id} value={v.id}>{v.primaryVars.join(', ')} · {v.title}</option>)}
+          </select>)}
+        </div>}
         <div className="flex-1 min-h-0 flex flex-col divide-y divide-subtle overflow-y-auto">
           {resolved && primaryViews.length > 0 ? (
             primaryViews.map((view) => (

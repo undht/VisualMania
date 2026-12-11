@@ -343,6 +343,7 @@
   },
   "versus": {
     "title": "Versus Mode",
+    "presetSort": "Bubble vs insertion sort",
     "presetFib": "Naive Fib vs DP",
     "presetWindow": "O(N^2) vs Sliding Window",
     "runBoth": "Run Both",

@@ -1,7 +1,16 @@
 import { defineConfig } from 'vite';
+import { existsSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  resolve: {
+    alias: mode === 'oie' || (mode !== 'standard' && existsSync('.oie-edition'))
+      ? [
+          { find: /^\.\/App$/, replacement: './OieApp' },
+          { find: /^\.\/StateConsoleVisualizer$/, replacement: './OieStateConsoleVisualizer' },
+        ]
+      : [],
+  },
   base: './',
   plugins: [react()],
   worker: {
@@ -35,4 +44,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));
