@@ -87,6 +87,21 @@ _MockDataFrame.__name__ = "DataFrame"
 
 
 class DataScienceTracerTests(unittest.TestCase):
+    def test_visible_middle_mutation_without_full_buffer_copy(self):
+        import tracer
+        arr = _MockNdArray([[0.0] * 64 for _ in range(64)])
+        arr.nbytes = 1000000
+        copies = []
+        arr.tobytes = lambda: copies.append(True) or bytes(65536)
+        pool = tracer._PyValuePool(set(), set(), set(), tracer._Budget(64))
+        first = pool.serialize(arr)
+        self.assertEqual(first, pool.serialize(arr))
+        arr._data[32][32] = 7.0
+        second = pool.serialize(arr)
+        self.assertNotEqual(first, second)
+        self.assertEqual(pool.pool[second]["values"][32 * 64 + 32], 7.0)
+        self.assertFalse(copies)
+
     def test_strict_json_no_nan_or_inf_and_bounded_snapshots(self):
         import sys
         sys.path.insert(0, "src/engines/python")

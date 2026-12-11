@@ -554,6 +554,7 @@ export function executeFastPythonTrace(
   const heapqObjIds = new Set<number>();
   const poolBuilder = new ValuePoolBuilder(budget);
   const poolArr = poolBuilder.toPool();
+  const previousLists = new WeakMap<object, number>();
 
   const serializePyVal = (
     val: PyVal,
@@ -602,7 +603,24 @@ export function executeFastPythonTrace(
         .slice(0, MAX_CONTAINER_ITEMS)
         .map((x) => serializePyVal(x, '', depth + 1, nextSeen));
       const is2D = val.items.length > 0 && val.items[0].kind === 'list';
-      return poolBuilder.allocArray('list', elemVids, val.items.length, is2D);
+      // Compare serialized children so nested mutations are visible even when the
+      // Python list keeps its identity. Share untouched chunks on single-cell edits.
+      const previous = previousLists.get(val);
+      const old = previous === undefined ? undefined : poolArr[previous];
+      if (previous !== undefined && old?.kind === 'array' && old.is2D === is2D &&
+          old.capacity === val.items.length && getArrayLength(old) === elemVids.length) {
+        const before = readArrayElements(old);
+        const first = elemVids.findIndex((id, i) => id !== before[i]);
+        if (first < 0) return previous;
+        if (!elemVids.some((id, i) => i !== first && id !== before[i])) {
+          const next = poolBuilder.cloneWithArraySet(previous, first, elemVids[first]);
+          previousLists.set(val, next);
+          return next;
+        }
+      }
+      const next = poolBuilder.allocArray('list', elemVids, val.items.length, is2D);
+      previousLists.set(val, next);
+      return next;
     }
 
     if (val.kind === 'deque') {

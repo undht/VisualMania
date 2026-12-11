@@ -306,6 +306,26 @@ class Parser {
       body.push(...this.parseStmt());
       this.skipNewlines();
     }
+    // Syntax restrictions apply even to unreachable suites.
+    function validate(stmts: Stmt[], inFunction: boolean, inLoop: boolean) {
+      for (const stmt of stmts) {
+        if (stmt.kind === 'ReturnStmt' && !inFunction)
+          throw new PySyntaxError("'return' outside function", stmt.line, 1);
+        if (!inLoop && (stmt.kind === 'BreakStmt' || stmt.kind === 'ContinueStmt'))
+          throw new PySyntaxError(stmt.kind === 'BreakStmt' ? "'break' outside loop" : "'continue' not properly in loop", stmt.line, 1);
+        if (stmt.kind === 'FunctionDefStmt' || stmt.kind === 'ClassDefStmt') {
+          validate(stmt.body, stmt.kind === 'FunctionDefStmt', false);
+          continue;
+        }
+        if ('body' in stmt) validate(stmt.body, inFunction, inLoop || stmt.kind === 'ForStmt' || stmt.kind === 'WhileStmt');
+        if ('orelse' in stmt) validate(stmt.orelse, inFunction, inLoop);
+        if (stmt.kind === 'TryStmt') {
+          for (const handler of stmt.handlers) validate(handler.body, inFunction, inLoop);
+          validate(stmt.finalbody, inFunction, inLoop);
+        }
+      }
+    }
+    validate(body, false, false);
     return { kind: 'Module', body };
   }
 

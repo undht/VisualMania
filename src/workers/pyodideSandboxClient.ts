@@ -42,7 +42,7 @@ export function detectRequiredDsPackages(sourceCode: string): string[] {
 }
 
 async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
-  if (typeof crypto === 'undefined' || !crypto.subtle) return '';
+  if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('SHA-256 requires a secure context');
   const digest = await crypto.subtle.digest('SHA-256', buffer);
   const bytes = new Uint8Array(digest);
   let hex = '';
@@ -260,7 +260,7 @@ export class PyodideSandboxClient {
         const buffer = await resp.arrayBuffer();
         if (f.expectedSha256) {
           const actual = await sha256Hex(buffer);
-          if (actual && actual !== f.expectedSha256) {
+          if (actual !== f.expectedSha256) {
             throw new Error(`SHA-256 verification failed for ${f.name}`);
           }
         }

@@ -363,16 +363,16 @@ export function createTraceRunner() {
           });
         }
         arm(15000);
-        warmPyFastWorker.onerror = () => {
+        const retryAfterWorkerError = () => {
+          // A queued error from a cancelled run must not terminate its successor.
+          if (settled || activePyTier !== 'fast_ts') return;
           destroyPyFastWorker();
           startPyodideRun();
         };
-        warmPyFastWorker.onmessageerror = () => {
-          destroyPyFastWorker();
-          startPyodideRun();
-        };
+        warmPyFastWorker.onerror = retryAfterWorkerError;
+        warmPyFastWorker.onmessageerror = retryAfterWorkerError;
         warmPyFastWorker.onmessage = ({ data }: MessageEvent<PyFastWorkerResponse>) => {
-          if (settled) return;
+          if (settled || activePyTier !== 'fast_ts') return;
           try {
             if (data.requestId !== requestId) return;
             if (data.type === 'FALLBACK_PYODIDE') {
