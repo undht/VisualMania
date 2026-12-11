@@ -21,7 +21,7 @@ Al alcanzar un límite se conservan los pasos completos. El presupuesto estima e
 - Python usa Pyodide incluido en la aplicación en un Worker. Las vistas de contenedores se limitan a 128 elementos y cuatro niveles de profundidad.
 - El perfil cuenta eventos observados. Una sola ejecución no determina la complejidad asintótica.
 - Los enlaces contienen código y entrada comprimidos. Quien tenga el enlace puede leerlos. Se abren en una vista temporal. Revisa el código antes de ejecutarlo y copia las ediciones que quieras conservar.
-- Ejecuta solo código de confianza. Un Worker no garantiza aislamiento de seguridad. Las restricciones de red de producción requieren que el alojamiento aplique las cabeceras de `public/_headers`.
+- Ejecuta solo código de confianza. Un Worker no garantiza aislamiento de seguridad. Las restricciones de red de producción requieren que el alojamiento aplique las cabeceras de `public/_headers`. El sandbox de Python rechaza errores de integridad SHA-256 y metadatos de paquetes inválidos sin recurrir al Worker alternativo.
 
 En grafos, `directed=False` indica aristas no dirigidas. Para listas de aristas con nodos numerados desde 1 usa `base=1, n=n`. En matrices, `absent=0` es el valor por defecto. Puedes elegir otro centinela, por ejemplo `absent=-999`, para admitir pesos cero.
 
@@ -29,7 +29,7 @@ En grafos, `directed=False` indica aristas no dirigidas. Para listas de aristas 
 
 Open **Limits** to set the step count (1–100,000, default 5,000) and estimated trace memory (1–256 MiB, default 64 MiB). Settings persist in this browser and apply separately to each side of a comparison. Completed steps remain available after a limit is reached. Actual browser and program memory can exceed the estimate.
 
-C++ supports a subset of the language. Python loads Pyodide from the application itself in a worker and previews up to 128 container entries. Run only trusted programs. Shared links contain readable code and input and open as temporary drafts. Copy edits before leaving. Production hosts must apply the worker headers in `public/_headers` for network restrictions to take effect.
+C++ supports a subset of the language. Python loads Pyodide from the application itself in a worker and previews up to 128 container entries. Run only trusted programs. Shared links contain readable code and input and open as temporary drafts. Copy edits before leaving. Production hosts must apply the worker headers in `public/_headers` for network restrictions to take effect. Python sandbox integrity failures and invalid package metadata stop execution rather than triggering the fallback worker.
 
 ## Development and verification
 
