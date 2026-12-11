@@ -49,4 +49,8 @@ GitHub Actions runs the checks on pushes and pull requests. The native compariso
 
 ## Deployment
 
+Both editions use the same engines and workers. Run `npm run build:standard` for the general workbench or `npm run build:oie` for the OIE Inicial course. Each command replaces `dist/`. Use `npm run preview` to check the selected edition.
+
+The default `npm run build` uses the course interface when the checkout contains `.oie-edition`. Keep that marker on `oie-inicial` when syncing shared changes from `main`. Verify the lesson panel on the course site and the Memory & history tab on the general site after deployment.
+
 Serve the generated `dist/` directory as static assets. The included `wrangler.jsonc` targets Cloudflare Workers Static Assets. Other hosts need equivalent response headers. The checks workflow does not publish the site.
