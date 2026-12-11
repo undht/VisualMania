@@ -10,7 +10,7 @@ import sys
 import time
 import traceback
 import math
-import zlib
+import hashlib
 
 KEYFRAME_INTERVAL = 32
 MAX_CONTAINER_ITEMS = 128
@@ -361,18 +361,10 @@ def _serialize_ndarray_node(val):
     else:
         sample_rows, sample_cols, raw_vals, truncated = _flatten_2d_sample(val, MAX_NDARRAY_DIM, MAX_NDARRAY_DIM)
 
-    # Fast digest for zero-copy vid reuse across non-mutating steps
-    try:
-        nbytes = int(getattr(val, "nbytes", 0))
-        if nbytes <= 65536 and hasattr(val, "tobytes"):
-            digest = zlib.crc32(val.tobytes())
-        elif hasattr(val, "tobytes"):
-            raw_b = val.tobytes()
-            digest = zlib.crc32(raw_b[:16384] + raw_b[-16384:])
-        else:
-            digest = hash(tuple(raw_vals[:64]))
-    except Exception:
-        digest = hash(tuple(raw_vals[:64]))
+    # Fingerprint exactly the bounded display state. Sampling the ends of the
+    # full buffer misses visible edits and tobytes() copies the entire tensor.
+    encoded = json.dumps(slices_data or raw_vals, allow_nan=False, separators=(",", ":")).encode()
+    digest = hashlib.blake2b(encoded, digest_size=16).digest()
 
     finite_nums = []
     nan_count = 0
@@ -461,9 +453,9 @@ def _serialize_dataframe_node(val, is_series=False):
     if is_series:
         total_rows = int(len(val))
         total_cols = 1
-        truncated_rows = total_rows > MAX_DF_ROWS
+        truncated_rows = total_rows > 64
         truncated_cols = False
-        sub = val.iloc[:MAX_DF_ROWS]
+        sub = val.iloc[:64]
         col_name = str(val.name) if getattr(val, "name", None) is not None else "value"
         columns = [col_name]
         dtypes = [str(getattr(val, "dtype", "object"))]
@@ -473,7 +465,7 @@ def _serialize_dataframe_node(val, is_series=False):
         rows = [[_sanitize_ds_scalar(x)] for x in raw_col]
         null_count = sum(1 for r in rows if r[0] is None)
         col_stats = [_compute_col_stats(rows, 0)]
-        tail_sig = _sanitize_ds_scalar(val.iloc[-1]) if total_rows > MAX_DF_ROWS else None
+        tail_sig = _sanitize_ds_scalar(val.iloc[-1]) if truncated_rows else None
         key = (
             "dataframe",
             "Series",

@@ -297,6 +297,19 @@ export class PythonFastVm {
       }
 
       const cmd = step.value;
+      if (cmd.kind === 'class_body') {
+        const frame: VmFrame = {
+          frameId: this.nextFrameId(), functionName: cmd.name,
+          parentFrameId: this.currentVisibleParentId(stack), callSiteLine: cmd.line,
+          env: cmd.env, argNames: [], isModule: false, visible: true, currentLine: cmd.line,
+        };
+        stack.push({ frame, gen: cmd.gen });
+        this.activeFrames.push(frame);
+        this.hooks.onCall?.(frame);
+        pendingVal = PY_NONE;
+        continue;
+      }
+
       if (cmd.kind === 'line') {
         top.frame.currentLine = cmd.line;
         this.currentLine = cmd.line;
@@ -728,7 +741,13 @@ export class PythonFastVm {
   }
 
   private *execStmt(stmt: Stmt, env: ScopeEnv, inLoop: boolean): VmGen<FlowResult> {
-    yield { kind: 'line', line: stmt.line };
+    // A multiline list starting with a call first executes on the element's line.
+    // The list evaluator emits the assignment line once all elements are ready.
+    const first = stmt.kind === 'AssignStmt' && stmt.value.kind === 'ListExpr'
+      ? stmt.value.elts[0] : undefined;
+    if (first?.kind !== 'CallExpr' || first.line === stmt.line) {
+      yield { kind: 'line', line: stmt.line };
+    }
 
     switch (stmt.kind) {
       case 'PassStmt':
@@ -1041,10 +1060,17 @@ export class PythonFastVm {
           bases.push(bv);
         }
         const classEnv: ScopeEnv = { vars: new Map(), parent: env };
-        const res = yield* this.execStmts(stmt.body, classEnv, false);
-        if (res.flow !== 'normal') {
-          throw new PyRuntimeError('SyntaxError', 'invalid control flow in class body', stmt.line);
+        // CPython executes a class suite in its own frame, keeping the enclosing
+        // assignment pending until the class has been constructed.
+        const vm = this;
+        function* classBody(): VmGen {
+          yield { kind: 'line', line: definition.line };
+          const result = yield* vm.execStmts(definition.body, classEnv, false);
+          if (result.flow !== 'normal') throw new PyRuntimeError('SyntaxError', 'invalid control flow in class body', definition.line);
+          return PY_NONE;
         }
+        const definition = stmt;
+        yield { kind: 'class_body', name: stmt.name, env: classEnv, line: stmt.line, gen: classBody() };
         // Methods defined inside a class bind closure to the enclosing non-class scope
         for (const [k, v] of classEnv.vars) {
           if (v.kind === 'function' && v.closure === classEnv) {
@@ -1457,7 +1483,12 @@ export class PythonFastVm {
 
       case 'ListExpr': {
         const items: PyVal[] = [];
+        let lastLine = expr.line;
         for (const e of expr.elts) {
+          if (e.kind === 'CallExpr' && e.line !== lastLine) {
+            yield { kind: 'line', line: e.line };
+            lastLine = e.line;
+          }
           if (e.kind === 'StarredExpr') {
             const sub = yield* this.evalExpr(e.value, env);
             items.push(...(yield* collectIterable(sub)));
@@ -1465,6 +1496,7 @@ export class PythonFastVm {
             items.push(yield* this.evalExpr(e, env));
           }
         }
+        if (lastLine !== expr.line) yield { kind: 'line', line: expr.line };
         this.budget.charge(32 + items.length * 8);
         return pyList(items);
       }
@@ -1520,6 +1552,8 @@ export class PythonFastVm {
         const items: PyVal[] = [];
         const compEnv: ScopeEnv = { vars: new Map(), parent: env };
         yield* this.execCompClauses(expr.clauses, 0, compEnv, expr.line, function* (vm, cEnv) {
+          // Keep the destination unassigned until the comprehension finishes.
+          yield { kind: 'line', line: expr.line };
           items.push(yield* vm.evalExpr(expr.elt, cEnv));
         });
         this.budget.charge(32 + items.length * 8);

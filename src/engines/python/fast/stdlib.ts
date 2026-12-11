@@ -1,3 +1,4 @@
+import { PythonRandom } from './random';
 import { FastPythonFallbackError } from './errors';
 import {
   PY_FALSE,
@@ -9,6 +10,8 @@ import {
   asBigInt,
   asFloatNum,
   collectIterable,
+  fixedDecimal,
+  sortWithComparator,
   gcdBig,
   isPyIntLike,
   isVmGen,
@@ -266,9 +269,10 @@ export function createBuiltinsMap(ctx: VmRuntimeCtx): Map<string, PyVal> {
         return pyInt(Math.round(n));
       }
       const ndigits = Number(asBigInt(args[1]));
-      const factor = Math.pow(10, ndigits);
-      const val = Math.round(asFloatNum(x) * factor) / factor;
-      return isPyIntLike(x) ? pyInt(val) : pyFloat(val);
+      if (ndigits < 0) throw new FastPythonFallbackError('negative round precision');
+      if (isPyIntLike(x)) return pyInt(asBigInt(x));
+      const n = asFloatNum(x);
+      return pyFloat(!Number.isFinite(n) || ndigits > 324 ? n : Number(fixedDecimal(n, ndigits)));
     })
   );
 
@@ -386,6 +390,9 @@ export function createBuiltinsMap(ctx: VmRuntimeCtx): Map<string, PyVal> {
       const items = yield* collectIterable(args[0]);
       const keyFn = kwargs.key && kwargs.key.kind !== 'none' ? kwargs.key : null;
       const reverse = kwargs.reverse ? pyTruthy(kwargs.reverse) : false;
+      if (keyFn?.kind === 'builtin' && keyFn.comparator) {
+        return pyList(yield* sortWithComparator(items, keyFn.comparator, reverse, rctx.getCurrentLine()));
+      }
       const decorated: Array<{ item: PyVal; key: PyVal; idx: number }> = [];
       for (let i = 0; i < items.length; i++) {
         const key = keyFn
@@ -1404,8 +1411,12 @@ function buildFunctoolsModule(ctx: VmRuntimeCtx): PyModule {
     });
   });
 
-  const cmpToKey = pyBuiltin('functools.cmp_to_key', () => {
-    throw new FastPythonFallbackError('functools.cmp_to_key');
+  const cmpToKey = pyBuiltin('functools.cmp_to_key', (args) => {
+    if (args.length !== 1) throw new PyRuntimeError('TypeError', 'cmp_to_key expects one argument');
+    const wrapper = pyBuiltin('KeyWrapper', () => {
+      throw new FastPythonFallbackError('standalone cmp_to_key wrapper');
+    });
+    return { ...wrapper, comparator: args[0] };
   });
 
   void ctx;
@@ -1419,27 +1430,14 @@ function buildFunctoolsModule(ctx: VmRuntimeCtx): PyModule {
 }
 
 function buildRandomModule(): PyModule {
-  let state = 0x9e3779b9;
-  const nextU32 = (): number => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return (t ^ (t >>> 14)) >>> 0;
-  };
-  const nextFloat = (): number => nextU32() / 4294967296;
-
+  let rng = new PythonRandom();
+  const nextFloat = () => rng.random();
   return makeModule('random', {
-    seed: pyBuiltin('random.seed', (args) => {
-      if (args.length === 0 || args[0].kind === 'none') {
-        state = Date.now() & 0xffffffff;
-      } else if (isPyIntLike(args[0])) {
-        state = Number(asBigInt(args[0]) & 0xffffffffn) >>> 0;
-      } else {
-        const s = pyStrValue(args[0]);
-        let h = 2166136261;
-        for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-        state = h >>> 0;
-      }
+    seed: pyBuiltin('random.seed', (args, kwargs) => {
+      if (args.length > 1 || Object.keys(kwargs).length) throw new FastPythonFallbackError('random.seed arguments');
+      if (!args.length || args[0].kind === 'none') rng = new PythonRandom();
+      else if (isPyIntLike(args[0])) rng.seed(asBigInt(args[0]));
+      else throw new FastPythonFallbackError('non-integer random seed');
       return PY_NONE;
     }),
     random: pyBuiltin('random.random', () => pyFloat(nextFloat())),
@@ -1449,28 +1447,29 @@ function buildRandomModule(): PyModule {
       return pyFloat(a + (b - a) * nextFloat());
     }),
     randint: pyBuiltin('random.randint', (args) => {
-      const a = Number(asBigInt(args[0]));
-      const b = Number(asBigInt(args[1]));
+      const a = asBigInt(args[0]), b = asBigInt(args[1]);
       if (b < a) throw new PyRuntimeError('ValueError', 'empty range for randint()');
-      return pyInt(a + Math.floor(nextFloat() * (b - a + 1)));
+      return pyInt(a + rng.below(b - a + 1n));
     }),
     randrange: pyBuiltin('random.randrange', (args) => {
-      const start = args.length >= 2 ? Number(asBigInt(args[0])) : 0;
-      const stop = args.length >= 2 ? Number(asBigInt(args[1])) : Number(asBigInt(args[0]));
-      const step = args.length === 3 ? Number(asBigInt(args[2])) : 1;
-      const count = step > 0 ? Math.ceil((stop - start) / step) : Math.ceil((start - stop) / -step);
-      if (count <= 0) throw new PyRuntimeError('ValueError', 'empty range for randrange()');
-      return pyInt(start + Math.floor(nextFloat() * count) * step);
+      const start = args.length >= 2 ? asBigInt(args[0]) : 0n;
+      const stop = asBigInt(args.length >= 2 ? args[1] : args[0]);
+      const step = args.length === 3 ? asBigInt(args[2]) : 1n;
+      if (!step) throw new PyRuntimeError('ValueError', 'zero step for randrange()');
+      const count = (stop - start + step - (step > 0n ? 1n : -1n)) / step;
+      if (count <= 0n) throw new PyRuntimeError('ValueError', 'empty range for randrange()');
+      return pyInt(start + rng.below(count) * step);
     }),
     choice: pyBuiltin('random.choice', (args) => {
       const seq = args[0];
       if (seq.kind === 'list' || seq.kind === 'tuple' || seq.kind === 'deque') {
         if (seq.items.length === 0) throw new PyRuntimeError('IndexError', 'Cannot choose from an empty sequence');
-        return seq.items[Math.floor(nextFloat() * seq.items.length)];
+        return seq.items[Number(rng.below(BigInt(seq.items.length)))];
       }
       if (seq.kind === 'str') {
         if (seq.value.length === 0) throw new PyRuntimeError('IndexError', 'Cannot choose from an empty sequence');
-        return pyStr(seq.value[Math.floor(nextFloat() * seq.value.length)]);
+        const chars = [...seq.value];
+        return pyStr(chars[Number(rng.below(BigInt(chars.length)))]);
       }
       throw new PyRuntimeError('TypeError', 'choice() argument must be a sequence');
     }),
@@ -1478,7 +1477,7 @@ function buildRandomModule(): PyModule {
       const seq = args[0];
       if (seq.kind !== 'list') throw new PyRuntimeError('TypeError', 'shuffle() argument must be list');
       for (let i = seq.items.length - 1; i > 0; i--) {
-        const j = Math.floor(nextFloat() * (i + 1));
+        const j = Number(rng.below(BigInt(i + 1)));
         [seq.items[i], seq.items[j]] = [seq.items[j], seq.items[i]];
       }
       return PY_NONE;
