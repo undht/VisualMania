@@ -3,9 +3,9 @@
 VisualMania lets you step through competitive programming and data science programs in C++ and Python 100% locally in the browser. It includes a CodeMirror 6 editor, breakpoints, watch expressions, conditional breakpoints, predictions, interactive stdin, side-by-side Versus benchmarking, HD export, an opt-in step assistant, and 15 algorithm/data-structure visualizers.
 
 # Credits
-
-I want to express my gratitude to everyone who has tried, shared or contributed to this project. It means a lot for me. Special thanks to: David Fuertes Blanco (DavidFB-13), who made a lot of important security patches.
-
+Founder and Lead Developer: Cristian Opait (undht).
+Co-Founder: David Fuertes Blanco (DavidFB-13), who made a lot of important security patches.
+Everyone who has tried, shared or contributed to this project.
 ## Español
 
 ### Límites de ejecución
