@@ -14,7 +14,7 @@ import { OIE_BLOCKS, OIE_LESSONS, type OieLesson } from './oieCurriculum';
 import { getExercisesForLesson } from './oieExercises';
 import { setActiveOieExercise } from './oieActiveExercise';
 import { OiePracticePanel } from './OiePracticePanel';
-import { getTheoryForLesson, type OieTheoryBlock } from './theory';
+import { getCachedTheoryForLesson, loadTheoryForLesson, type OieChapterTheory, type OieTheoryBlock } from './theory';
 import { getQuickChecksForLesson } from './theory/quickChecks';
 import { OIE_VERDICT_EVENT, type OieVerdictDetail } from './OieCatCompanion';
 
@@ -65,8 +65,21 @@ export const OieLessonPanel = React.memo(function OieLessonPanel({
   }, [lesson.id]);
 
   const exercises = useMemo(() => getExercisesForLesson(lesson.id), [lesson.id]);
-  const theory = useMemo(() => getTheoryForLesson(lesson.id), [lesson.id]);
+  const [theory, setTheory] = useState<OieChapterTheory | null>(() => getCachedTheoryForLesson(lesson.id));
   const quickChecks = useMemo(() => getQuickChecksForLesson(lesson.id), [lesson.id]);
+
+  useEffect(() => {
+    const cached = getCachedTheoryForLesson(lesson.id);
+    setTheory(cached);
+    if (cached) return;
+    let cancelled = false;
+    void loadTheoryForLesson(lesson.id).then((loaded) => {
+      if (!cancelled) setTheory(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lesson.id]);
 
   const idx = OIE_LESSONS.findIndex((l) => l.id === lesson.id);
   const prev = idx > 0 ? OIE_LESSONS[idx - 1] : null;

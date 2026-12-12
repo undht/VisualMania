@@ -4,6 +4,7 @@ import { CodeEditorPanel } from './components/CodeEditorPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { ActivityIcon, CodeIcon, VariablesIcon, XIcon } from './components/Icons';
 import { setActiveOieExercise } from './oie/oieActiveExercise';
+import { STANDARD_EDITION_HOST, STANDARD_EDITION_URL } from './oie/oieConfig';
 import { OIE_LESSONS, getOieLessonById } from './oie/oieCurriculum';
 import { OieLessonPanel } from './oie/OieLessonPanel';
 import { OieConceptVisuals } from './oie/OieConceptVisuals';
@@ -175,6 +176,15 @@ export default function App() {
         const decoded = await decodeShareHash(window.location.hash);
         if (!active || current !== revision) return;
         if (decoded) {
+          if (decoded.l === 'python') {
+            useWorkbenchStore
+              .getState()
+              .showToast(
+                'Este enlace contiene código Python. Ábrelo en VisualMania completo para ejecutarlo.',
+                'warn'
+              );
+            return;
+          }
           await restoreSharedState(decoded);
           setLeftTab('visualizer');
           return;
@@ -493,7 +503,9 @@ export default function App() {
           <TimelineBar />
           <div className="h-6 shrink-0 bg-canvas border-t border-subtle px-3 flex items-center justify-between gap-2 text-[11px] text-muted select-none">
             <span className="truncate">© 2026 <strong className="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · PolyForm Noncommercial 1.0.0</span>
-            <a href="https://visualmania.visualmania.workers.dev" target="_blank" rel="noopener noreferrer" className="text-secondary hover:text-primary no-underline shrink-0">visualmania.visualmania.workers.dev ↗</a>
+            {STANDARD_EDITION_URL && (
+              <a href={STANDARD_EDITION_URL} target="_blank" rel="noopener noreferrer" className="text-secondary hover:text-primary no-underline shrink-0">{STANDARD_EDITION_HOST} ↗</a>
+            )}
           </div>
       </>
 

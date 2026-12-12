@@ -1167,7 +1167,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       };
     },
     {
-      name: 'visualmania_workbench_v1',
+      name: typeof __VM_EDITION__ !== 'undefined' && __VM_EDITION__ === 'oie' ? 'visualmania_oie_v1' : 'visualmania_workbench_v1',
       storage: debouncedStorage,
       partialize: (state) => ({
         ...(state.sharedBackup ?? workspace(state)),

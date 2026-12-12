@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { STANDARD_EDITION_URL } from '../oie/oieConfig';
 import {
   OIE_BLOCKS,
   OIE_LESSONS,
@@ -298,16 +299,18 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
             {copiedShare ? <CheckIcon className="w-3.5 h-3.5" /> : <ShareIcon className="w-3.5 h-3.5" />}
             <span className="hidden xl:inline">{copiedShare ? 'Copiado' : 'Compartir'}</span>
           </button>
-          <a
-            href="https://visualmania.visualmania.workers.dev"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="h-7 px-2.5 rounded border border-subtle bg-elevated hover:border-active text-[11.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1 no-underline"
-          >
-            <span className="hidden md:inline">VisualMania completo</span>
-            <span className="md:hidden">Original</span>
-            <span>↗</span>
-          </a>
+          {STANDARD_EDITION_URL && (
+            <a
+              href={STANDARD_EDITION_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-7 px-2.5 rounded border border-subtle bg-elevated hover:border-active text-[11.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1 no-underline"
+            >
+              <span className="hidden md:inline">VisualMania completo</span>
+              <span className="md:hidden">Original</span>
+              <span>↗</span>
+            </a>
+          )}
           <button
             type="button"
             onClick={toggleTheme}

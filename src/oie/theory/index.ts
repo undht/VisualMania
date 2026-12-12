@@ -1,36 +1,35 @@
 import type { OieChapterTheory } from './types';
-import { TEMA_01_THEORY } from './tema01';
-import { TEMA_02_THEORY } from './tema02';
-import { TEMA_03_THEORY } from './tema03';
-import { TEMA_04_THEORY } from './tema04';
-import { TEMA_05_THEORY } from './tema05';
-import { TEMA_06_THEORY } from './tema06';
-import { TEMA_07_THEORY } from './tema07';
-import { TEMA_08_THEORY } from './tema08';
-import { TEMA_09_THEORY } from './tema09';
-import { TEMA_10_THEORY } from './tema10';
-import { TEMA_11_THEORY } from './tema11';
-import { TEMA_12_THEORY } from './tema12';
-import { TEMA_13_THEORY } from './tema13';
 
-const CHAPTER_THEORY: Record<string, OieChapterTheory> = {
-  [TEMA_01_THEORY.lessonId]: TEMA_01_THEORY,
-  [TEMA_02_THEORY.lessonId]: TEMA_02_THEORY,
-  [TEMA_03_THEORY.lessonId]: TEMA_03_THEORY,
-  [TEMA_04_THEORY.lessonId]: TEMA_04_THEORY,
-  [TEMA_05_THEORY.lessonId]: TEMA_05_THEORY,
-  [TEMA_06_THEORY.lessonId]: TEMA_06_THEORY,
-  [TEMA_07_THEORY.lessonId]: TEMA_07_THEORY,
-  [TEMA_08_THEORY.lessonId]: TEMA_08_THEORY,
-  [TEMA_09_THEORY.lessonId]: TEMA_09_THEORY,
-  [TEMA_10_THEORY.lessonId]: TEMA_10_THEORY,
-  [TEMA_11_THEORY.lessonId]: TEMA_11_THEORY,
-  [TEMA_12_THEORY.lessonId]: TEMA_12_THEORY,
-  [TEMA_13_THEORY.lessonId]: TEMA_13_THEORY,
+const THEORY_LOADERS: Record<string, () => Promise<OieChapterTheory>> = {
+  'oie_01_expresiones': () => import('./tema01').then((m) => m.TEMA_01_THEORY),
+  'oie_02_condicionales': () => import('./tema02').then((m) => m.TEMA_02_THEORY),
+  'oie_03_bucles': () => import('./tema03').then((m) => m.TEMA_03_THEORY),
+  'oie_04_anidados': () => import('./tema04').then((m) => m.TEMA_04_THEORY),
+  'oie_05_char_string': () => import('./tema05').then((m) => m.TEMA_05_THEORY),
+  'oie_06_vectores': () => import('./tema06').then((m) => m.TEMA_06_THEORY),
+  'oie_07_matrices': () => import('./tema07').then((m) => m.TEMA_07_THEORY),
+  'oie_08_funciones': () => import('./tema08').then((m) => m.TEMA_08_THEORY),
+  'oie_09_ordenacion': () => import('./tema09').then((m) => m.TEMA_09_THEORY),
+  'oie_10_recursividad': () => import('./tema10').then((m) => m.TEMA_10_THEORY),
+  'oie_11_busqueda_binaria': () => import('./tema11').then((m) => m.TEMA_11_THEORY),
+  'oie_12_set_pair': () => import('./tema12').then((m) => m.TEMA_12_THEORY),
+  'oie_13_map': () => import('./tema13').then((m) => m.TEMA_13_THEORY),
 };
 
-export function getTheoryForLesson(lessonId: string): OieChapterTheory | null {
-  return CHAPTER_THEORY[lessonId] ?? null;
+const theoryCache = new Map<string, OieChapterTheory>();
+
+export function getCachedTheoryForLesson(lessonId: string): OieChapterTheory | null {
+  return theoryCache.get(lessonId) ?? null;
+}
+
+export async function loadTheoryForLesson(lessonId: string): Promise<OieChapterTheory | null> {
+  const hit = theoryCache.get(lessonId);
+  if (hit) return hit;
+  const loader = THEORY_LOADERS[lessonId];
+  if (!loader) return null;
+  const loaded = await loader();
+  theoryCache.set(lessonId, loaded);
+  return loaded;
 }
 
 export type { OieChapterTheory, OieTheoryBlock, OieTheorySection } from './types';

@@ -10,12 +10,14 @@
     "test": "tsx --test tests/*.test.ts",
     "test:native": "tsx tests/native.ts",
     "test:python": "node -e \"const {spawnSync}=require('node:child_process');const py=[process.env.PYTHON,'python3','python'].filter(Boolean).find(c=>spawnSync(c,['--version'],{stdio:'ignore'}).status===0);if(!py){console.error('Python 3 executable not found');process.exit(1);}const r=spawnSync(py,['-B','-m','unittest','discover','-s','tests'],{stdio:'inherit'});process.exit(r.status??1);\"",
-    "build:oie": "npm run build -- --mode oie",
-    "build:standard": "npm run build -- --mode standard",
-    "prebuild": "node prepare-python.mjs",
-    "build": "tsc --noEmit && vite build",
+    "build:oie": "tsc --noEmit && vite build --mode oie",
+    "build:standard": "node prepare-python.mjs && tsc --noEmit && vite build --mode standard",
+    "build": "npm run build:standard",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "deploy:standard": "npm run build:standard && npx wrangler deploy",
+    "deploy:oie": "npm run build:oie && npx wrangler deploy -c wrangler.oie.jsonc",
+    "deploy:all": "npm run deploy:standard && npm run deploy:oie"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.0",

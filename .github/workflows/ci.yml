@@ -15,7 +15,11 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm run test:python
       - run: npm run test:native
-      - run: npm run build
+      - run: npm run build:standard
+      - run: node tests/verifyBuildDist.mjs --edition standard
+      - run: npm run build:oie
+      - run: node tests/verifyBuildDist.mjs --edition oie
