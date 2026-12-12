@@ -18,7 +18,7 @@ interface Props {
   onOpenVisualizer: () => void;
 }
 
-function getJudgeUrl(source: string): { label: string; url: string } | null {
+export function getJudgeUrl(source: string): { label: string; url: string } | null {
   const aer = source.match(/AceptaElReto\s*#(\d+)/i);
   if (aer) {
     return {
@@ -26,7 +26,7 @@ function getJudgeUrl(source: string): { label: string; url: string } | null {
       url: `https://aceptaelreto.com/problem/statement.php?id=${aer[1]}`,
     };
   }
-  const euler = source.match(/Project\s+Euler\s*#(\d+)/i);
+  const euler = source.match(/Project\s*Euler\s*#(\d+)/i);
   if (euler) {
     return {
       label: `Abrir #${euler[1]} en Project Euler`,

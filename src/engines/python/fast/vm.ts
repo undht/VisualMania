@@ -243,6 +243,7 @@ export class PythonFastVm {
     while (stack.length > 0) {
       const top = stack[stack.length - 1];
       this.currentLine = top.frame.currentLine;
+      this.stdin.currentLine = top.frame.currentLine;
 
       let step: IteratorResult<VmCommand, PyVal>;
       try {
@@ -313,6 +314,7 @@ export class PythonFastVm {
       if (cmd.kind === 'line') {
         top.frame.currentLine = cmd.line;
         this.currentLine = cmd.line;
+        this.stdin.currentLine = cmd.line;
         if (top.frame.visible || top.frame.isModule) {
           this.hooks.onLine?.(cmd.line, top.frame);
         }
@@ -328,6 +330,7 @@ export class PythonFastVm {
       if (cmd.kind === 'call') {
         top.frame.currentLine = cmd.line;
         this.currentLine = cmd.line;
+        this.stdin.currentLine = cmd.line;
         try {
           const outcome = this.prepareCall(cmd.callee, cmd.args, cmd.kwargs, cmd.line, stack);
           if (outcome.kind === 'value') {

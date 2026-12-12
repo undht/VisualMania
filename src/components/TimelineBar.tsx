@@ -171,9 +171,9 @@ export const TimelineBar = React.memo(function TimelineBar() {
     window.addEventListener('mouseup', onUp);
   };
 
-  const handleRunCondition = (e: React.FormEvent) => {
+  const handleRunCondition = async (e: React.FormEvent) => {
     e.preventDefault();
-    const hit = jumpToCondition(conditionalBreakpoint);
+    const hit = await jumpToCondition(conditionalBreakpoint);
     if (hit !== null) {
       showToast(t(locale, 'timeline.condBpHit', { step: hit + 1 }), 'info');
       setCondOpen(false);
@@ -275,7 +275,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
 
           {condOpen && (
             <form
-              onSubmit={handleRunCondition}
+              onSubmit={(e) => void handleRunCondition(e)}
               className="absolute left-0 bottom-8 z-40 w-72 bg-elevated border border-active rounded-md p-2 flex items-center gap-1.5"
             >
               <input

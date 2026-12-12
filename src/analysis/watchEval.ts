@@ -3,18 +3,23 @@ import {
   formatTraceValueShort,
   getArrayElementAt,
   getArrayLength,
+  parseTraceBigInt,
   parseTraceNumber,
 } from '../types/traceHelpers';
 
 // Safe, CSP-compliant recursive-descent evaluator for Watch Expressions & Conditional Breakpoints.
 // Supports: identifiers, a[i], dp[i][j], a.size(), len(a), pair.first/second, struct.field,
-// numbers/strings/booleans, arithmetic (+ - * / %), comparisons (== != < <= > >=), logical (&& || ! and or not).
+// numbers/BigInts/strings/booleans, arithmetic (+ - * / // %), bitwise (& ^ |),
+// comparisons (== != < <= > >=), logical (&& || ! and or not).
 
 type TokKind = 'NUM' | 'STR' | 'ID' | 'OP' | 'PUNC' | 'EOF';
 interface Tok {
   kind: TokKind;
   val: string;
 }
+
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
 
 function tokenize(src: string): Tok[] {
   const out: Tok[] = [];
@@ -37,7 +42,8 @@ function tokenize(src: string): Tok[] {
           s += src[i++];
         }
       }
-      if (src[i] === q) i++;
+      if (src[i] !== q) throw new Error('Unterminated string literal');
+      i++;
       out.push({ kind: 'STR', val: s });
       continue;
     }
@@ -75,17 +81,23 @@ function tokenize(src: string): Tok[] {
   return out;
 }
 
-type EvalVal = number | string | boolean | null | { __vid: number };
+type PrimVal = number | bigint | string | boolean | null;
+type EvalVal = PrimVal | { __vid: number };
 
 function isVidWrap(v: EvalVal): v is { __vid: number } {
   return typeof v === 'object' && v !== null && '__vid' in v;
 }
 
-function unwrapPrimitive(pool: readonly TraceValue[], v: EvalVal): number | string | boolean | null {
+function unwrapPrimitive(pool: readonly TraceValue[], v: EvalVal): PrimVal {
   if (!isVidWrap(v)) return v;
   const tv = pool[v.__vid];
   if (!tv) return null;
   if (tv.kind === 'primitive') {
+    const asBig = parseTraceBigInt(tv);
+    if (asBig !== null) {
+      if (asBig > MAX_SAFE_BIG || asBig < MIN_SAFE_BIG) return asBig;
+      return Number(asBig);
+    }
     const asNum = parseTraceNumber(tv);
     return asNum !== null ? asNum : tv.value;
   }
@@ -93,9 +105,24 @@ function unwrapPrimitive(pool: readonly TraceValue[], v: EvalVal): number | stri
   return formatTraceValueShort(pool, v.__vid);
 }
 
+function toBigIntExact(u: PrimVal): bigint | null {
+  if (typeof u === 'bigint') return u;
+  if (typeof u === 'number' && Number.isInteger(u)) return BigInt(u);
+  if (typeof u === 'boolean') return u ? 1n : 0n;
+  if (typeof u === 'string' && /^[+-]?\d+$/.test(u.trim())) {
+    try {
+      return BigInt(u.trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 function toNum(pool: readonly TraceValue[], v: EvalVal): number {
   const u = unwrapPrimitive(pool, v);
   if (typeof u === 'number') return u;
+  if (typeof u === 'bigint') return Number(u);
   if (typeof u === 'boolean') return u ? 1 : 0;
   const n = Number(u);
   return Number.isFinite(n) ? n : 0;
@@ -103,8 +130,15 @@ function toNum(pool: readonly TraceValue[], v: EvalVal): number {
 
 function toBool(pool: readonly TraceValue[], v: EvalVal): boolean {
   const u = unwrapPrimitive(pool, v);
-  if (u === null || u === false || u === 0 || u === '' || u === '0') return false;
+  if (u === null || u === false || u === 0 || u === 0n || u === '' || u === '0') return false;
   return true;
+}
+
+function bigIntFloorDiv(a: bigint, b: bigint): bigint {
+  if (b === 0n) throw new Error('Division by zero');
+  const q = a / b;
+  const r = a % b;
+  return r !== 0n && (a < 0n) !== (b < 0n) ? q - 1n : q;
 }
 
 export interface WatchResult {
@@ -131,6 +165,12 @@ export function evaluateWatchExpression(
 
     const peek = () => tokens[pos] ?? { kind: 'EOF' as const, val: '' };
     const next = () => tokens[pos++] ?? { kind: 'EOF' as const, val: '' };
+    const expectPunc = (ch: string) => {
+      if (peek().kind !== 'PUNC' || peek().val !== ch) {
+        throw new Error(`Expected '${ch}'`);
+      }
+      next();
+    };
 
     const parseOr = (): EvalVal => {
       let left = parseAnd();
@@ -165,20 +205,39 @@ export function evaluateWatchExpression(
         const right = parseRel();
         const lv = unwrapPrimitive(pool, left);
         const rv = unwrapPrimitive(pool, right);
-        const eq =
-          typeof lv === 'number' && typeof rv === 'number'
-            ? lv === rv
-            : String(lv) === String(rv);
+        let eq: boolean;
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const lb = toBigIntExact(lv);
+          const rb = toBigIntExact(rv);
+          eq = lb !== null && rb !== null ? lb === rb : String(lv) === String(rv);
+        } else if (typeof lv === 'number' && typeof rv === 'number') {
+          eq = lv === rv;
+        } else {
+          eq = String(lv) === String(rv);
+        }
         left = op === '==' ? eq : !eq;
       }
       return left;
     };
 
     const parseRel = (): EvalVal => {
-      let left = parseAdd();
+      let left = parseBitOr();
       while (peek().kind === 'OP' && ['<', '<=', '>', '>='].includes(peek().val)) {
         const op = next().val;
-        const right = parseAdd();
+        const right = parseBitOr();
+        const lv = unwrapPrimitive(pool, left);
+        const rv = unwrapPrimitive(pool, right);
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const a = toBigIntExact(lv);
+          const b = toBigIntExact(rv);
+          if (a !== null && b !== null) {
+            if (op === '<') left = a < b;
+            else if (op === '<=') left = a <= b;
+            else if (op === '>') left = a > b;
+            else left = a >= b;
+            continue;
+          }
+        }
         const a = toNum(pool, left);
         const b = toNum(pool, right);
         if (op === '<') left = a < b;
@@ -189,11 +248,75 @@ export function evaluateWatchExpression(
       return left;
     };
 
+    const parseBitOr = (): EvalVal => {
+      let left = parseBitXor();
+      while (peek().kind === 'OP' && peek().val === '|') {
+        next();
+        const right = parseBitXor();
+        const lv = unwrapPrimitive(pool, left);
+        const rv = unwrapPrimitive(pool, right);
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const a = toBigIntExact(lv) ?? BigInt(Math.trunc(toNum(pool, left)));
+          const b = toBigIntExact(rv) ?? BigInt(Math.trunc(toNum(pool, right)));
+          left = a | b;
+        } else {
+          left = Math.trunc(toNum(pool, left)) | Math.trunc(toNum(pool, right));
+        }
+      }
+      return left;
+    };
+
+    const parseBitXor = (): EvalVal => {
+      let left = parseBitAnd();
+      while (peek().kind === 'OP' && peek().val === '^') {
+        next();
+        const right = parseBitAnd();
+        const lv = unwrapPrimitive(pool, left);
+        const rv = unwrapPrimitive(pool, right);
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const a = toBigIntExact(lv) ?? BigInt(Math.trunc(toNum(pool, left)));
+          const b = toBigIntExact(rv) ?? BigInt(Math.trunc(toNum(pool, right)));
+          left = a ^ b;
+        } else {
+          left = Math.trunc(toNum(pool, left)) ^ Math.trunc(toNum(pool, right));
+        }
+      }
+      return left;
+    };
+
+    const parseBitAnd = (): EvalVal => {
+      let left = parseAdd();
+      while (peek().kind === 'OP' && peek().val === '&') {
+        next();
+        const right = parseAdd();
+        const lv = unwrapPrimitive(pool, left);
+        const rv = unwrapPrimitive(pool, right);
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const a = toBigIntExact(lv) ?? BigInt(Math.trunc(toNum(pool, left)));
+          const b = toBigIntExact(rv) ?? BigInt(Math.trunc(toNum(pool, right)));
+          left = a & b;
+        } else {
+          left = Math.trunc(toNum(pool, left)) & Math.trunc(toNum(pool, right));
+        }
+      }
+      return left;
+    };
+
     const parseAdd = (): EvalVal => {
       let left = parseMul();
       while (peek().kind === 'OP' && (peek().val === '+' || peek().val === '-')) {
         const op = next().val;
         const right = parseMul();
+        const lv = unwrapPrimitive(pool, left);
+        const rv = unwrapPrimitive(pool, right);
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const a = toBigIntExact(lv);
+          const b = toBigIntExact(rv);
+          if (a !== null && b !== null) {
+            left = op === '+' ? a + b : a - b;
+            continue;
+          }
+        }
         left = op === '+' ? toNum(pool, left) + toNum(pool, right) : toNum(pool, left) - toNum(pool, right);
       }
       return left;
@@ -201,18 +324,45 @@ export function evaluateWatchExpression(
 
     const parseMul = (): EvalVal => {
       let left = parseUnary();
-      while (peek().kind === 'OP' && ['*', '/', '//', '%', '&', '|', '^'].includes(peek().val)) {
+      while (peek().kind === 'OP' && ['*', '/', '//', '%'].includes(peek().val)) {
         const op = next().val;
         const right = parseUnary();
+        const lv = unwrapPrimitive(pool, left);
+        const rv = unwrapPrimitive(pool, right);
+        if (typeof lv === 'bigint' || typeof rv === 'bigint') {
+          const a = toBigIntExact(lv);
+          const b = toBigIntExact(rv);
+          if (a !== null && b !== null) {
+            if (op === '*') {
+              left = a * b;
+              continue;
+            }
+            if (b === 0n) throw new Error('Division by zero');
+            if (op === '//') {
+              left = bigIntFloorDiv(a, b);
+              continue;
+            }
+            if (op === '%') {
+              left = a % b;
+              continue;
+            }
+            left = a % b === 0n ? a / b : Number(a) / Number(b);
+            continue;
+          }
+        }
         const a = toNum(pool, left);
         const b = toNum(pool, right);
         if (op === '*') left = a * b;
-        else if (op === '/') left = b === 0 ? 0 : a / b;
-        else if (op === '//') left = b === 0 ? 0 : Math.trunc(a / b);
-        else if (op === '%') left = b === 0 ? 0 : a % b;
-        else if (op === '&') left = Math.trunc(a) & Math.trunc(b);
-        else if (op === '|') left = Math.trunc(a) | Math.trunc(b);
-        else left = Math.trunc(a) ^ Math.trunc(b);
+        else if (op === '/') {
+          if (b === 0) throw new Error('Division by zero');
+          left = a / b;
+        } else if (op === '//') {
+          if (b === 0) throw new Error('Division by zero');
+          left = Math.floor(a / b);
+        } else {
+          if (b === 0) throw new Error('Modulo by zero');
+          left = a % b;
+        }
       }
       return left;
     };
@@ -220,7 +370,10 @@ export function evaluateWatchExpression(
     const parseUnary = (): EvalVal => {
       if (peek().kind === 'OP' && peek().val === '-') {
         next();
-        return -toNum(pool, parseUnary());
+        const inner = parseUnary();
+        const u = unwrapPrimitive(pool, inner);
+        if (typeof u === 'bigint') return -u;
+        return -toNum(pool, inner);
       }
       if (
         (peek().kind === 'OP' && peek().val === '!') ||
@@ -238,7 +391,7 @@ export function evaluateWatchExpression(
         if (peek().kind === 'PUNC' && peek().val === '[') {
           next();
           const idxVal = parseOr();
-          if (peek().val === ']') next();
+          expectPunc(']');
           if (!isVidWrap(cur)) return null;
           const tv = pool[cur.__vid];
           if (!tv) return null;
@@ -271,7 +424,7 @@ export function evaluateWatchExpression(
           const prop = next().val;
           if (peek().val === '(') {
             next();
-            if (peek().val === ')') next();
+            expectPunc(')');
           }
           if (!isVidWrap(cur)) return null;
           const tv = pool[cur.__vid];
@@ -303,7 +456,17 @@ export function evaluateWatchExpression(
       const tk = peek();
       if (tk.kind === 'NUM') {
         next();
-        return Number(tk.val);
+        if (!tk.val.includes('.')) {
+          try {
+            const b = BigInt(tk.val);
+            if (b > MAX_SAFE_BIG || b < MIN_SAFE_BIG) return b;
+          } catch {
+            // fall through to Number
+          }
+        }
+        const n = Number(tk.val);
+        if (!Number.isFinite(n)) throw new Error(`Invalid number '${tk.val}'`);
+        return n;
       }
       if (tk.kind === 'STR') {
         next();
@@ -312,7 +475,7 @@ export function evaluateWatchExpression(
       if (tk.kind === 'PUNC' && tk.val === '(') {
         next();
         const inner = parseOr();
-        if (peek().val === ')') next();
+        expectPunc(')');
         return inner;
       }
       if (tk.kind === 'ID') {
@@ -323,7 +486,7 @@ export function evaluateWatchExpression(
         if (tk.val === 'len' && peek().val === '(') {
           next();
           const arg = parseOr();
-          if (peek().val === ')') next();
+          expectPunc(')');
           if (isVidWrap(arg)) {
             const tv = pool[arg.__vid];
             if (tv?.kind === 'array') return getArrayLength(tv);
@@ -337,7 +500,9 @@ export function evaluateWatchExpression(
         if (tk.val === 'abs' && peek().val === '(') {
           next();
           const arg = parseOr();
-          if (peek().val === ')') next();
+          expectPunc(')');
+          const u = unwrapPrimitive(pool, arg);
+          if (typeof u === 'bigint') return u < 0n ? -u : u;
           return Math.abs(toNum(pool, arg));
         }
         if (tk.val in vars) {

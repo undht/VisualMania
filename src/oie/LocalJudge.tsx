@@ -110,7 +110,7 @@ export function LocalJudge({ ex, visualize }: { ex: OieExercise; visualize: () =
   function replay(f: Failure) {
     const state = useWorkbenchStore.getState();
     if (f.secret) {
-      state.loadOieLesson({ id: ex.lessonId, code: withSecret(code, f.secret), stdin: '' });
+      state.loadOieLesson({ id: ex.lessonId, code: withSecret(code, f.secret), stdin: '', exerciseId: ex.id });
     } else {
       state.addTestCase();
       state.setStdin(f.input);

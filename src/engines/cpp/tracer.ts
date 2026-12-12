@@ -1153,7 +1153,15 @@ export function executeCppTrace(
       const typeName = currVal.kind === 'primitive' ? currVal.typeName : 'int';
       const role = currVal.kind === 'primitive' ? currVal.role : inferPrimitiveRole(ref.varName);
 
-      const readRes = readFromStdinForType(typeName);
+      const targetLabel = ref.indices.length > 0 ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
+      if (typeof targetExpr.line === 'number') activeLine = targetExpr.line;
+      activeReadTarget = targetLabel;
+      let readRes: { ok: boolean; value: number | string | boolean | null };
+      try {
+        readRes = readFromStdinForType(typeName);
+      } finally {
+        activeReadTarget = undefined;
+      }
       if (!readRes.ok || readRes.value === null) {
         return { ok: false, readLogs };
       }
@@ -2452,17 +2460,21 @@ export function executeCppTrace(
           const role = oldVal.kind === 'primitive' ? oldVal.role : inferPrimitiveRole(targetRef.varName);
 
           if (streamExpr.kind === 'Ident' && streamExpr.name === 'cin') {
+            const delimIdx = stdinPos < dynamicStdin.length ? dynamicStdin.indexOf(delim, stdinPos) : -1;
+            if (interactiveStdin && (stdinPos >= dynamicStdin.length || delimIdx < 0)) {
+              activeLine = expr.line;
+              activeReadTarget = targetRef.varName;
+              try {
+                pauseForInput('line');
+              } finally {
+                activeReadTarget = undefined;
+              }
+            }
             if (stdinPos >= dynamicStdin.length) {
               stdinEof = true;
               const nextVid = pool.allocPrimitive('', 'string', role);
               targetRef.set(nextVid);
               return { kind: 'vid', vid: pool.allocPrimitive(false, 'bool') };
-            }
-            const delimIdx = dynamicStdin.indexOf(delim, stdinPos);
-            if (interactiveStdin && delimIdx < 0) {
-              activeLine = expr.line;
-              activeReadTarget = targetRef.varName;
-              pauseForInput('line');
             }
             let extracted: string;
             if (delimIdx >= 0) {
@@ -2583,7 +2595,9 @@ export function executeCppTrace(
               suppressSnapshots++;
               try {
                 const resVid = callUserFunction(fn, [aVid, bVid], expr.line);
-                return isTruthyVid(resVid) ? -1 : 1;
+                if (isTruthyVid(resVid)) return -1;
+                const revVid = callUserFunction(fn, [bVid, aVid], expr.line);
+                return isTruthyVid(revVid) ? 1 : 0;
               } finally {
                 suppressSnapshots--;
               }
@@ -2592,7 +2606,9 @@ export function executeCppTrace(
               suppressSnapshots++;
               try {
                 const resVid = callLambda(cmpArg.lambda, [aVid, bVid], expr.line);
-                return isTruthyVid(resVid) ? -1 : 1;
+                if (isTruthyVid(resVid)) return -1;
+                const revVid = callLambda(cmpArg.lambda, [bVid, aVid], expr.line);
+                return isTruthyVid(revVid) ? 1 : 0;
               } finally {
                 suppressSnapshots--;
               }
@@ -2612,7 +2628,16 @@ export function executeCppTrace(
                       [aVid, bVid],
                       expr.line
                     );
-                    return isTruthyVid(resVid) ? -1 : 1;
+                    if (isTruthyVid(resVid)) return -1;
+                    const revVid = callStructMethod(
+                      cmpObj.typeName,
+                      opCall,
+                      null,
+                      cmpArg.vid,
+                      [bVid, aVid],
+                      expr.line
+                    );
+                    return isTruthyVid(revVid) ? 1 : 0;
                   } finally {
                     suppressSnapshots--;
                   }

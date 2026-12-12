@@ -1058,7 +1058,7 @@ export function executeFastPythonTrace(
     }
     if (err instanceof StdinWaitError) {
       pendingInput = {
-        line: currentExecLine || 1,
+        line: vm.stdin.currentLine || currentExecLine || 1,
         targetName: 'stdin',
       };
     } else if (err instanceof MemoryLimit || err instanceof RangeError) {
@@ -1241,7 +1241,7 @@ export function executeFastPythonTrace(
     schemaVersion: '2.0.0',
     language: 'python',
     status,
-    ...(pendingInput ? { pendingInput } : {}),
+    ...(pendingInput ? { stdinRequest: pendingInput } : {}),
     sourceCode,
     stdin: stdinText,
     fullStdout: vm.stdout.full,

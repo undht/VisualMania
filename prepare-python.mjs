@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -58,7 +59,8 @@ for (const pkg of wheelPackages) {
   if (existsSync(destPath)) {
     const actualHash = sha256File(destPath);
     if (actualHash === pkg.sha256) continue;
-    console.warn(`[prepare-python] Hash mismatch on cached ${pkg.file_name}, re-fetching...`);
+    console.warn(`[prepare-python] Hash mismatch on cached ${pkg.file_name}, removing and re-fetching...`);
+    unlinkSync(destPath);
   }
   if (skipDownload) {
     console.warn(`[prepare-python] Skipping download of ${pkg.file_name} (VM_SKIP_WHEEL_DOWNLOAD=1)`);
@@ -80,7 +82,8 @@ for (const pkg of wheelPackages) {
       `[prepare-python] Cached verified wheel: ${pkg.file_name} (${(bytes.byteLength / 1048576).toFixed(2)} MiB)`
     );
   } catch (err) {
-    console.warn(`[prepare-python] Could not fetch ${pkg.file_name}: ${err.message}`);
+    console.error(`[prepare-python] Failed to fetch/verify ${pkg.file_name}: ${err.message}`);
+    process.exit(1);
   }
 }
 

@@ -6,6 +6,7 @@ import {
   ZapIcon,
 } from '../components/Icons';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import { getStepLine } from '../types/traceHelpers';
 import { OieCatMascot, type CatPose } from './OieCatMascot';
 import {
   OIE_ACTIVE_EXERCISE_EVENT,
@@ -193,7 +194,7 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
       return translateCppError(
         'step_limit',
         `Límite de pasos alcanzado (${trace.metadata.totalSteps})`,
-        trace.steps[trace.steps.length - 1]?.line ?? 1
+        trace.steps.length > 0 ? getStepLine(trace, trace.steps.length - 1) : 1
       );
     }
     if (trace.status === 'memory_limit_exceeded') {

@@ -257,7 +257,7 @@ export interface WorkbenchState {
   stepOver: () => void;
   jumpToNextBreakpoint: () => void;
   jumpToNextWrite: (varName: string, direction?: 'next' | 'prev') => boolean;
-  jumpToCondition: (expr?: string) => number | null;
+  jumpToCondition: (expr?: string) => Promise<number | null>;
   toggleBreakpoint: (lineNum: number) => void;
   togglePin: (varName: string) => void;
   toggleHide: (varName: string) => void;
@@ -839,30 +839,21 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         return false;
       },
 
-      jumpToCondition: (exprArg) => {
+      jumpToCondition: async (exprArg) => {
         const { trace, stepIndex, conditionalBreakpoint } = get();
         const expr = (exprArg ?? conditionalBreakpoint).trim();
         if (!trace || !expr) return null;
+        const seq = ++stepJumpSeq;
+        let stoppedPlayback = false;
         for (let i = stepIndex + 1; i < trace.steps.length; i++) {
+          if (seq !== stepJumpSeq || get().trace !== trace) return null;
           if (trace.zram && !trace.zram.isStepHot(i)) {
-            const seq = ++stepJumpSeq;
-            set({ isPlaying: false, pendingPredictionStep: null });
-            void (async () => {
-              for (let j = i; j < trace.steps.length; j++) {
-                if (seq !== stepJumpSeq || get().trace !== trace) return;
-                if (!trace.zram!.isStepHot(j)) {
-                  await trace.zram!.ensureStepHot(j);
-                  if (seq !== stepJumpSeq || get().trace !== trace) return;
-                }
-                const resolved = resolveStepState(trace, j);
-                const ev = evaluateWatchExpression(expr, trace, resolved);
-                if (ev.ok && ev.truthy) {
-                  navigateToStep(j);
-                  return;
-                }
-              }
-            })();
-            return null;
+            if (!stoppedPlayback) {
+              stoppedPlayback = true;
+              set({ isPlaying: false, pendingPredictionStep: null });
+            }
+            await trace.zram.ensureStepHot(i);
+            if (seq !== stepJumpSeq || get().trace !== trace) return null;
           }
           const resolved = resolveStepState(trace, i);
           const ev = evaluateWatchExpression(expr, trace, resolved);

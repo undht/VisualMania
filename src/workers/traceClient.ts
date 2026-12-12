@@ -95,7 +95,6 @@ export function createTraceRunner() {
 
   let warmPyWorker: Worker | null = null;
   let warmPySandbox: PyodideSandboxClient | null = null;
-  let sandboxDisabled = false;
   let pyIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
   const clearCppIdle = () => {
@@ -318,7 +317,7 @@ export function createTraceRunner() {
         activePyTier = 'pyodide';
         clearPyIdle();
 
-        if (supportsOpaqueSandbox() && !sandboxDisabled) {
+        if (supportsOpaqueSandbox()) {
           const wasWarm = warmPySandbox !== null;
           if (!warmPySandbox) {
             warmPySandbox = new PyodideSandboxClient();
@@ -346,20 +345,14 @@ export function createTraceRunner() {
             })
             .catch((err) => {
               if (settled) return;
-              // An integrity failure is not a compatibility failure. Never retry
-              // the same assets through a less isolated execution path.
+              // Fail closed whenever the opaque-origin sandbox is supported:
+              // never downgrade to the less-isolated same-origin worker.
+              destroyPyTier2();
               if (err instanceof PyodideIntegrityError) {
                 fail(err.message, 'PYODIDE_INTEGRITY_ERR');
                 return;
               }
-              console.warn('[VisualMania] Pyodide sandbox fallback to worker:', err);
-              sandboxDisabled = true;
-              destroyPyTier2();
-              try {
-                startPyodideWorkerRun();
-              } catch (error) {
-                fail(String(error), 'PYODIDE_ERR');
-              }
+              fail(err instanceof Error ? err.message : String(err), 'PYODIDE_SANDBOX_ERR');
             });
           return;
         }

@@ -59,12 +59,12 @@ test('language changes preserve separate test cases', () => {
   store.getState().stopTrace();
 });
 
-test('data watchpoints, conditional breakpoints, and watches work on active trace', () => {
+test('data watchpoints, conditional breakpoints, and watches work on active trace', async () => {
   const payload = executeCppTrace('int main(){ int s = 0; for (int i = 1; i <= 4; i++) s += i; return 0; }');
   store.setState({ trace: payload, stepIndex: 0, watchExprs: [] });
   store.getState().addWatchExpr('s + i');
   assert.deepEqual(store.getState().watchExprs, ['s + i']);
-  const hit = store.getState().jumpToCondition('s == 6');
+  const hit = await store.getState().jumpToCondition('s == 6');
   assert.ok(hit !== null && hit > 0);
   const movedNext = store.getState().jumpToNextWrite('s', 'next');
   assert.equal(movedNext, true);

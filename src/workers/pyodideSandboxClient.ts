@@ -152,7 +152,7 @@ export class PyodideSandboxClient {
         settled = true;
         cleanupBoot();
         reject(new Error('Python sandbox iframe timed out during bootstrap'));
-      }, 5_000);
+      }, 15_000);
 
       this.cancelBoot = () => {
         if (settled) return;

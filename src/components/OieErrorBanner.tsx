@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { OIE_OPEN_COMPANION_EVENT } from '../oie/OieCatCompanion';
 import { translateCppError } from '../oie/oieErrorTranslator';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import { getStepLine } from '../types/traceHelpers';
 import { AlertTriangleIcon } from './Icons';
 
 export const ErrorBanner = React.memo(function ErrorBanner() {
@@ -86,7 +87,7 @@ export const ErrorBanner = React.memo(function ErrorBanner() {
       ? translateCppError(
           'step_limit',
           `Límite de pasos alcanzado (${trace.metadata.totalSteps})`,
-          trace.steps[trace.steps.length - 1]?.line ?? 1
+          trace.steps.length > 0 ? getStepLine(trace, trace.steps.length - 1) : 1
         )
       : trace.status === 'memory_limit_exceeded'
       ? translateCppError('memory_limit', 'Memory limit exceeded', 1)
