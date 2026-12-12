@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { buildCodeFilename } from '../src/utils/downloadCode';
 import { executeCppTrace } from '../src/engines/cpp/tracer';
 import { analyzeConditionLine } from '../src/oie/oieLogicEval';
 import { getStepLine, resolveStepState } from '../src/types/traceHelpers';
@@ -83,4 +84,17 @@ test('same-line if (cond) stmt; emits a single step and evaluates pre-mutation c
 
   const parenCond = analyzeConditionLine('  if (x > 0) foo(x);', prev.activeVarVids, trace.valuePool);
   assert.ok(parenCond && parenCond.overall === true);
+});
+
+test('buildCodeFilename formats .cpp and .py exports and OIE exposes visible Asistente toggle', () => {
+  assert.equal(buildCodeFilename('cpp', 'aer_116'), 'aer_116.cpp');
+  assert.equal(buildCodeFilename('python', 'fib_memo'), 'fib_memo.py');
+  assert.equal(buildCodeFilename('cpp', ''), 'solution.cpp');
+  assert.equal(buildCodeFilename('python', '  '), 'solution.py');
+
+  const editor = readFileSync('src/components/CodeEditorPanel.tsx', 'utf8');
+  assert.ok(editor.includes('downloadSourceCode'), 'CodeEditorPanel should allow downloading .cpp/.py');
+
+  const oieTopBar = readFileSync('src/components/OieTopBar.tsx', 'utf8');
+  assert.ok(oieTopBar.includes('>Asistente</span>'), 'OieTopBar should display visible Asistente button');
 });

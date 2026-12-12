@@ -461,25 +461,37 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={requestNextHintOrTip}
-                    title={
-                      activeExercise
-                        ? `Pedir pista para ${activeExercise.source} · ${activeExercise.title}`
-                        : 'Ver un consejo del tema actual'
-                    }
-                    className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[10.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1"
-                  >
-                    <ZapIcon className="w-3 h-3" />
-                    <span>
-                      {activeExercise
-                        ? tipCursor !== null
-                          ? 'Otra pista'
-                          : 'Pista del problema'
-                        : 'Consejo'}
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={requestNextHintOrTip}
+                      title={
+                        activeExercise
+                          ? `Pedir pista para ${activeExercise.source} · ${activeExercise.title}`
+                          : 'Ver un consejo del tema actual'
+                      }
+                      className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[10.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1"
+                    >
+                      <ZapIcon className="w-3 h-3" />
+                      <span>
+                        {activeExercise
+                          ? tipCursor !== null
+                            ? 'Otra pista'
+                            : 'Pista del problema'
+                          : 'Consejo'}
+                      </span>
+                    </button>
+                    {onRemove && (
+                      <button
+                        type="button"
+                        onClick={onRemove}
+                        title="Ocultar el gatito (puedes volver a activarlo en Asistente arriba)"
+                        className="h-6 px-2 rounded text-[10px] text-muted hover:text-primary"
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
 

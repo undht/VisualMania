@@ -42,7 +42,8 @@ import {
   resolveStepState,
 } from '../types/traceHelpers';
 import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
-import { CodeIcon, ZoomInIcon } from './Icons';
+import { CodeIcon, DownloadIcon, ZoomInIcon } from './Icons';
+import { downloadSourceCode } from '../utils/downloadCode';
 const LazyCodeZoom = lazy(() => import('../oie/OieCodeZoom').then((m) => ({ default: m.OieCodeZoom })));
 import { PanelHeader } from './PanelHeader';
 
@@ -415,6 +416,8 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const codeViewMode = useWorkbenchStore((s) => s.codeViewMode);
   const [conceptZoom, setConceptZoom] = useState(false);
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
+  const selectedPresetId = useWorkbenchStore((s) => s.selectedPresetId);
+  const exerciseId = useWorkbenchStore((s) => s.exerciseId);
 
   const setCode = useWorkbenchStore((s) => s.setCode);
   const setStdin = useWorkbenchStore((s) => s.setStdin);
@@ -738,6 +741,24 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         onToggleMaximize={() => toggleMaximize('code')}
         rightSlot={
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => downloadSourceCode(code, language, exerciseId || selectedPresetId)}
+              title={
+                locale === 'es'
+                  ? `Descargar código (.${language === 'python' ? 'py' : 'cpp'})`
+                  : `Download code (.${language === 'python' ? 'py' : 'cpp'})`
+              }
+              aria-label={
+                locale === 'es'
+                  ? `Descargar código (.${language === 'python' ? 'py' : 'cpp'})`
+                  : `Download code (.${language === 'python' ? 'py' : 'cpp'})`
+              }
+              className="px-2 py-0.5 text-[11px] font-medium rounded border bg-elevated border-subtle text-secondary hover:text-primary hover:border-active inline-flex items-center gap-1"
+            >
+              <DownloadIcon className="w-3 h-3 shrink-0" />
+              <span>{language === 'python' ? '.py' : '.cpp'}</span>
+            </button>
             {enableTemplateButton && (
               <button
                 type="button"

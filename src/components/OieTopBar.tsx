@@ -299,6 +299,7 @@ export const TopBar = React.memo(function TopBar({ onAfterRun, mascotEnabled = t
                 <path d="M2 1h1v1h-1zM16 1h1v1h-1zM2 2h2v1h-2zM15 2h2v1h-2zM2 3h3v1h-3zM14 3h3v1h-3zM2 4h15v8h-15zM3 12h13v1h-13z" fill="currentColor" opacity="0.85" />
                 <path d="M4 7h2v2h-2zM13 7h2v2h-2z" fill="var(--bg-canvas)" />
               </svg>
+              <span className="hidden sm:inline">Asistente</span>
             </button>
           )}
           <LimitSettings />

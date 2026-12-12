@@ -30,6 +30,7 @@ export const ExportStudioModal = React.memo(function ExportStudioModal({
   const [typewriter, setTypewriter] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState(0);
+  const activeLang = useWorkbenchStore((s) => s.language);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -339,6 +340,23 @@ export const ExportStudioModal = React.memo(function ExportStudioModal({
         )}
 
         <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => {
+              const st = useWorkbenchStore.getState();
+              void import('../utils/downloadCode').then(({ downloadSourceCode }) => {
+                downloadSourceCode(st.code, st.language, st.exerciseId || st.selectedPresetId);
+              });
+            }}
+            className="mr-auto h-7 px-2.5 rounded-md border border-subtle bg-panel hover:border-active text-primary font-medium inline-flex items-center gap-1.5 disabled:opacity-40"
+          >
+            <span>
+              {locale === 'es'
+                ? `Descargar .${activeLang === 'python' ? 'py' : 'cpp'}`
+                : `Download .${activeLang === 'python' ? 'py' : 'cpp'}`}
+            </span>
+          </button>
           <button
             type="button"
             disabled={exporting}

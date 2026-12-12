@@ -70,8 +70,8 @@ export default React.memo(function StandardCatCompanion({
     toggleMascot();
     showToast(
       en
-        ? 'Cat hidden. Click the cat icon in the top bar anytime to bring it back.'
-        : 'Gatito ocultado. Pulsa el icono del gatito en la barra superior para volver a mostrarlo.',
+        ? 'Cat hidden. Click Assistant in the top bar anytime to bring it back.'
+        : 'Gatito ocultado. Pulsa Asistente en la barra superior para volver a mostrarlo.',
       'info'
     );
   };
@@ -272,13 +272,11 @@ export default React.memo(function StandardCatCompanion({
           ref={cardRef}
           className="pointer-events-auto relative rounded-lg border bg-elevated text-primary shadow-xl overflow-hidden flex flex-col"
           style={{
-            width: `min(calc(100cqw - 24px), ${dock.bubbleSize.w}px)`,
-            maxWidth: 'calc(100vw - 40px)',
+            width: `min(calc(100vw - 40px), ${dock.bubbleSize.w}px)`,
             height: dock.bubbleSize.h ? `${dock.bubbleSize.h}px` : undefined,
             borderColor: friendlyError ? accent : 'var(--border-active)',
           }}
         >
-          {/* Resize grip handle */}
           <div
             onPointerDown={(e) => dock.onBubbleResizePointerDown(e, cardRef.current)}
             onDoubleClick={dock.resetBubbleSize}
@@ -361,14 +359,23 @@ export default React.memo(function StandardCatCompanion({
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={requestNextTip}
-                    className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[10.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1"
-                  >
-                    <ZapIcon className="w-3 h-3" />
-                    <span>{en ? 'Tip' : 'Consejo'}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={requestNextTip}
+                      className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[10.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1"
+                    >
+                      <ZapIcon className="w-3 h-3" />
+                      <span>{en ? 'Tip' : 'Consejo'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRemoveCat}
+                      className="h-6 px-2 rounded text-[10px] text-muted hover:text-primary"
+                    >
+                      {en ? 'Hide' : 'Quitar'}
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -399,7 +406,6 @@ export default React.memo(function StandardCatCompanion({
         </div>
       )}
 
-      {/* Right-click context menu */}
       {dock.menuOpen && (
         <div
           role="menu"
