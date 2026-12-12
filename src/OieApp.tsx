@@ -205,7 +205,7 @@ export default function App() {
             useWorkbenchStore
               .getState()
               .showToast(
-                'Este enlace contiene código Python. Ábrelo en VisualMania completo para ejecutarlo.',
+                'Este enlace contiene código Python. Ábrelo en la versión de VisualMania general para ejecutarlo.',
                 'warn'
               );
             return;
