@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   defaultKeymap,
   history,
@@ -42,7 +42,8 @@ import {
   resolveStepState,
 } from '../types/traceHelpers';
 import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
-import { CodeIcon } from './Icons';
+import { CodeIcon, ZoomInIcon } from './Icons';
+const LazyCodeZoom = lazy(() => import('../oie/OieCodeZoom').then((m) => ({ default: m.OieCodeZoom })));
 import { PanelHeader } from './PanelHeader';
 
 // Effects for execution line & breakpoint gutter sync
@@ -384,10 +385,25 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
 
 interface CodeEditorPanelProps {
   isMaximized?: boolean;
+  enableTemplateButton?: boolean;
+  enableConceptZoom?: boolean;
+  onResetTemplate?: () => void;
 }
+
+const CLEAN_CPP_TEMPLATE = `#include <iostream>
+using namespace std;
+
+int main() {
+
+    return 0;
+}
+`;
 
 export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   isMaximized = false,
+  enableTemplateButton = false,
+  enableConceptZoom = false,
+  onResetTemplate,
 }: CodeEditorPanelProps) {
   const code = useWorkbenchStore((s) => s.code);
   const language = useWorkbenchStore((s) => s.language);
@@ -395,9 +411,11 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const theme = useWorkbenchStore((s) => s.theme);
   const trace = useWorkbenchStore((s) => s.trace);
   const codeViewMode = useWorkbenchStore((s) => s.codeViewMode);
+  const [conceptZoom, setConceptZoom] = useState(false);
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
 
   const setCode = useWorkbenchStore((s) => s.setCode);
+  const setStdin = useWorkbenchStore((s) => s.setStdin);
   const setCodeViewMode = useWorkbenchStore((s) => s.setCodeViewMode);
   const toggleBreakpoint = useWorkbenchStore((s) => s.toggleBreakpoint);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
@@ -698,6 +716,12 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
     };
   }, [trace]);
 
+  useEffect(() => {
+    if (language !== 'cpp' && conceptZoom) setConceptZoom(false);
+  }, [language, conceptZoom]);
+
+  const showZoomBtn = enableConceptZoom && language === 'cpp';
+  const zoomActive = showZoomBtn && conceptZoom;
   const fileLabel = language === 'python' ? 'Solution.py' : 'Solution.cpp';
 
   return (
@@ -711,36 +735,74 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize('code')}
         rightSlot={
-          <div className="flex items-center bg-stage rounded-md p-0.5">
-            {(
-              [
-                { id: 'full', label: t(locale, 'panel.modeAll'), tip: t(locale, 'panel.modeAllTip') },
-                {
-                  id: 'active_fn',
-                  label: t(locale, 'panel.modeFunction'),
-                  tip: t(locale, 'panel.modeFunctionTip'),
-                },
-                {
-                  id: 'progressive',
-                  label: t(locale, 'panel.modeStep'),
-                  tip: t(locale, 'panel.modeStepTip'),
-                },
-              ] as const
-            ).map((opt) => (
+          <div className="flex items-center gap-1.5">
+            {enableTemplateButton && (
               <button
-                key={opt.id}
                 type="button"
-                title={opt.tip}
-                onClick={() => setCodeViewMode(opt.id)}
-                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
-                  codeViewMode === opt.id
-                    ? 'bg-control text-primary'
-                    : 'text-secondary hover:text-primary'
-                }`}
+                onClick={() => {
+                  onResetTemplate?.();
+                  setConceptZoom(false);
+                  setCode(CLEAN_CPP_TEMPLATE);
+                  setStdin('');
+                }}
+                title="Cargar plantilla limpia de C++ para experimentar desde cero"
+                className="px-2 py-0.5 text-[11px] font-medium rounded border bg-elevated border-subtle text-secondary hover:text-primary hover:border-active"
               >
-                {opt.label}
+                Plantilla
               </button>
-            ))}
+            )}
+            {showZoomBtn && (
+              <button
+                type="button"
+                onClick={() => setConceptZoom((z) => !z)}
+                title={t(locale, 'panel.codeZoomTip')}
+                className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
+                  zoomActive
+                    ? 'bg-control border-active text-primary'
+                    : 'bg-elevated border-subtle text-secondary hover:text-primary'
+                }`}
+                style={zoomActive ? { color: 'var(--accent-primary)' } : undefined}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <ZoomInIcon className="w-3 h-3 shrink-0" />
+                  <span>{t(locale, zoomActive ? 'panel.codeZoomOn' : 'panel.codeZoom')}</span>
+                </span>
+              </button>
+            )}
+            <div className="flex items-center bg-stage rounded-md p-0.5">
+              {(
+                [
+                  { id: 'full', label: t(locale, 'panel.modeAll'), tip: t(locale, 'panel.modeAllTip') },
+                  {
+                    id: 'active_fn',
+                    label: t(locale, 'panel.modeFunction'),
+                    tip: t(locale, 'panel.modeFunctionTip'),
+                  },
+                  {
+                    id: 'progressive',
+                    label: t(locale, 'panel.modeStep'),
+                    tip: t(locale, 'panel.modeStepTip'),
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  title={opt.tip}
+                  onClick={() => {
+                    setConceptZoom(false);
+                    setCodeViewMode(opt.id);
+                  }}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors duration-100 ${
+                    !zoomActive && codeViewMode === opt.id
+                      ? 'bg-control text-primary'
+                      : 'text-secondary hover:text-primary'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         }
       />
@@ -749,12 +811,17 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
       <div
         ref={hostRef}
         className={`cm-workbench-host flex-1 min-h-0 overflow-hidden ${
-          codeViewMode === 'full' ? 'block' : 'hidden'
+          !zoomActive && codeViewMode === 'full' ? 'block' : 'hidden'
         }`}
       />
 
-      {/* Focused Function / Step-by-step read-only slice */}
-      {codeViewMode !== 'full' && (
+      {/* Focused Function / Step-by-step / Concept Zoom read-only slice */}
+      {zoomActive && (
+        <Suspense fallback={null}>
+          <LazyCodeZoom onEditFull={() => setConceptZoom(false)} />
+        </Suspense>
+      )}
+      {!zoomActive && codeViewMode !== 'full' && (
         <FocusedCodeSlice
           code={code}
           codeViewMode={codeViewMode}

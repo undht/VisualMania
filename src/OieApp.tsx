@@ -1,9 +1,9 @@
 import { trackExercise } from './oie/exerciseDrafts';
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CodeEditorPanel } from './components/OieCodeEditorPanel';
-import { ErrorBanner } from './components/OieErrorBanner';
-import { ErrorBoundary } from './components/ErrorBoundary';
+import { CodeEditorPanel } from './components/CodeEditorPanel';
+import { ErrorBanner } from './components/ErrorBanner';
 import { ActivityIcon, CodeIcon, VariablesIcon, XIcon } from './components/Icons';
+import { setActiveOieExercise } from './oie/oieActiveExercise';
 import { OIE_LESSONS, getOieLessonById } from './oie/oieCurriculum';
 import { OieLessonPanel } from './oie/OieLessonPanel';
 import { OieConceptVisuals } from './oie/OieConceptVisuals';
@@ -21,11 +21,11 @@ import { t } from './i18n';
 import { useWorkbenchStore } from './store/useWorkbenchStore';
 import { VisualizerStage, renderViewByDescriptor } from './visualizers/VisualizerStage';
 
-const VersusWorkbench = lazy(() => import('./components/VersusWorkbench'));
+const TraceLab = lazy(() => import('./components/TraceLab'));
 const StateConsoleVisualizer = lazy(() => import('./visualizers/OieStateConsoleVisualizer'));
 const GuideModal = lazy(() => import('./components/OieGuideModal'));
 
-type LeftTab = 'lesson' | 'visualizer' | 'variables';
+type LeftTab = 'lesson' | 'visualizer' | 'variables' | 'lab';
 
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
@@ -93,7 +93,6 @@ export default function App() {
   const playSpeed = useWorkbenchStore((s) => s.playSpeed);
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
   const maximizedPanel = useWorkbenchStore((s) => s.maximizedPanel);
-  const versusMode = useWorkbenchStore((s) => s.versusMode);
   const leftPanePct = useWorkbenchStore((s) => s.layout.leftPanePct);
   const codePanePct = useWorkbenchStore((s) => s.layout.codePanePct);
   const drawerCollapsed = useWorkbenchStore((s) => s.drawerCollapsed);
@@ -177,6 +176,7 @@ export default function App() {
         if (!active || current !== revision) return;
         if (decoded) {
           await restoreSharedState(decoded);
+          setLeftTab('visualizer');
           return;
         }
         if (active) setNotice('invalid');
@@ -213,19 +213,19 @@ export default function App() {
 
   // Playback timer — updates store without re-rendering <App />
   useEffect(() => {
-    if (!isPlaying || !trace || versusMode) return;
+    if (!isPlaying || !trace) return;
     const delay = Math.max(110, Math.round(680 / playSpeed));
     const intervalId = setInterval(() => {
       if (document.querySelector('dialog[open]')) return;
       useWorkbenchStore.getState().advancePlaybackStep(bpSet);
     }, delay);
     return () => clearInterval(intervalId);
-  }, [isPlaying, playSpeed, trace, bpSet, versusMode]);
+  }, [isPlaying, playSpeed, trace, bpSet]);
 
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('dialog[open]') || versusMode) return;
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
       if (e.key === 'Escape' && maximizedPanel) {
         e.preventDefault();
         toggleMaximize(null);
@@ -260,7 +260,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     maximizedPanel,
-    versusMode,
     toggleMaximize,
     runTrace,
     stepForward,
@@ -269,7 +268,7 @@ export default function App() {
   ]);
 
   const renderMaximizedContent = () => {
-    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized />;
+    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableTemplateButton enableConceptZoom onResetTemplate={() => setActiveOieExercise(null)} />;
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
@@ -302,6 +301,7 @@ export default function App() {
     { id: 'lesson', label: 'Lección y Sintaxis', icon: <CodeIcon className="w-3.5 h-3.5" />, accent: 'var(--accent-primary)' },
     { id: 'visualizer', label: 'Visualizador', icon: <ActivityIcon className="w-3.5 h-3.5" />, accent: 'var(--accent-run)' },
     { id: 'variables', label: 'Variables', icon: <VariablesIcon className="w-3.5 h-3.5" />, accent: 'var(--accent-warn)' },
+    { id: 'lab', label: 'Memoria e historial', icon: null, accent: 'var(--accent-primary)' },
   ];
 
   return (
@@ -345,22 +345,9 @@ export default function App() {
         </div>
       )}
 
-      <ErrorBanner />
+      <ErrorBanner friendlyMode />
 
-      {versusMode ? (
-        <ErrorBoundary compact resetKey="versus">
-          <Suspense
-            fallback={
-              <div className="flex-1 flex items-center justify-center text-xs text-muted">
-                {t(locale, 'viz.loading')}
-              </div>
-            }
-          >
-            <VersusWorkbench />
-          </Suspense>
-        </ErrorBoundary>
-      ) : (
-        <>
+      <>
           {maximizedPanel ? (
             <main
               className="flex-1 min-h-0 flex flex-col px-2.5 pb-1.5 overflow-hidden"
@@ -430,6 +417,7 @@ export default function App() {
                     />
                   )}
                   {leftTab === 'variables' && <VariableInspector embedded />}
+                  {leftTab === 'lab' && <Suspense fallback={null}><TraceLab /></Suspense>}
                   {leftTab === 'lesson' && (
                     <OieLessonPanel
                       lesson={currentLesson}
@@ -471,7 +459,7 @@ export default function App() {
                       : 'lc-card min-h-[280px] lg:min-h-0 shrink-0'
                   }
                 >
-                  <CodeEditorPanel isMaximized={false} />
+                  <CodeEditorPanel isMaximized={false} enableTemplateButton enableConceptZoom onResetTemplate={() => setActiveOieExercise(null)} />
                 </div>
 
                 {isDesktop && !drawerCollapsed && (
@@ -507,8 +495,7 @@ export default function App() {
             <span className="truncate">© 2026 <strong className="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · PolyForm Noncommercial 1.0.0</span>
             <a href="https://visualmania.visualmania.workers.dev" target="_blank" rel="noopener noreferrer" className="text-secondary hover:text-primary no-underline shrink-0">visualmania.visualmania.workers.dev ↗</a>
           </div>
-        </>
-      )}
+      </>
 
       {/* Always-present OIE corner companion (Clippy/Clawd style, non-distracting) */}
       <OieCatCompanion hidden={guideOpen} onOpenTour={() => setGuideOpen(true)} />
@@ -522,7 +509,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-12 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
+          className="fixed top-14 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
           style={{
             borderColor:
               toast.kind === 'error'

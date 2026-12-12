@@ -12,8 +12,10 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
   onEditFull: () => void;
 }) {
   const code = useWorkbenchStore((s) => s.code);
+  const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const en = locale === 'en';
   const [zoomScope, setZoomScope] = useState<'block' | 'body'>('block');
   const activeRef = useRef<HTMLDivElement | null>(null);
 
@@ -25,11 +27,13 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
     [code, zoomScope, activeLine]
   );
 
+  const codeLines = useMemo(() => code.split('\n'), [code]);
+
   const activeChips = useMemo(() => {
     if (!trace) return [] as Array<{ name: string; val: string }>;
     const resolved = resolveStepState(trace, stepIndex);
     if (!resolved) return [];
-    const lineText = code.split('\n')[activeLine - 1] ?? '';
+    const lineText = codeLines[activeLine - 1] ?? '';
     const tokens = lineText.match(/\b[a-zA-Z_]\w*\b/g) ?? [];
     const seen = new Set<string>();
     const out: Array<{ name: string; val: string }> = [];
@@ -40,7 +44,7 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
       if (out.length >= 5) break;
     }
     return out;
-  }, [trace, stepIndex, code, activeLine]);
+  }, [trace, stepIndex, codeLines, activeLine]);
 
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -57,7 +61,7 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
           </span>
           {activeOutside && trace && (
             <span className="px-1.5 py-0.5 rounded bg-panel border border-subtle font-mono text-[10px] text-secondary">
-              Ejecutando L{activeLine}
+              {en ? `Running L${activeLine}` : `Ejecutando L${activeLine}`}
             </span>
           )}
         </div>
@@ -65,15 +69,15 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
         <div className="flex items-center gap-1">
           <button type="button" onClick={() => setZoomScope('block')}
             className={`px-2 py-0.5 rounded text-[11px] font-medium ${zoomScope === 'block' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'}`}>
-            Bloque clave
+            {en ? 'Key block' : 'Bloque clave'}
           </button>
           <button type="button" onClick={() => setZoomScope('body')}
             className={`px-2 py-0.5 rounded text-[11px] font-medium ${zoomScope === 'body' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'}`}>
-            Sin relleno
+            {en ? 'No boilerplate' : 'Sin relleno'}
           </button>
           <button type="button" onClick={onEditFull}
             className="ml-1 px-2 py-0.5 rounded border border-subtle bg-elevated hover:border-active text-[11px] font-medium text-primary">
-            Editar todo
+            {en ? 'Edit all' : 'Editar todo'}
           </button>
         </div>
       </div>
@@ -82,7 +86,7 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
         {slice.hiddenTop > 0 && (
           <button type="button" onClick={onEditFull}
             className="self-start mb-1 px-2 py-0.5 rounded bg-elevated border border-subtle text-[11px] font-sans text-muted hover:text-primary">
-            <span className="inline-flex items-center gap-1.5"><SlidersIcon className="w-3 h-3 shrink-0" /><span>{slice.hiddenTop} líneas de preparación C++ ocultas (clic para ver)</span></span>
+            <span className="inline-flex items-center gap-1.5"><SlidersIcon className="w-3 h-3 shrink-0" /><span>{en ? `${slice.hiddenTop} boilerplate lines hidden (click to show)` : `${slice.hiddenTop} líneas de preparación C++ ocultas (clic para ver)`}</span></span>
           </button>
         )}
 
@@ -137,7 +141,7 @@ export const OieCodeZoom = React.memo(function OieCodeZoom({
         {slice.hiddenBottom > 0 && (
           <button type="button" onClick={onEditFull}
             className="self-start mt-1 px-2 py-0.5 rounded bg-elevated border border-subtle text-[11px] font-sans text-muted hover:text-primary">
-            <span className="inline-flex items-center gap-1.5"><SlidersIcon className="w-3 h-3 shrink-0" /><span>{slice.hiddenBottom} líneas finales ocultas</span></span>
+            <span className="inline-flex items-center gap-1.5"><SlidersIcon className="w-3 h-3 shrink-0" /><span>{en ? `${slice.hiddenBottom} trailing lines hidden` : `${slice.hiddenBottom} líneas finales ocultas`}</span></span>
           </button>
         )}
       </div>

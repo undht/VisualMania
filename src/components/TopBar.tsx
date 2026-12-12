@@ -28,6 +28,7 @@ export const TopBar = React.memo(function TopBar() {
   const selectedPresetId = useWorkbenchStore((s) => s.selectedPresetId);
   const versusMode = useWorkbenchStore((s) => s.versusMode);
   const predictMode = useWorkbenchStore((s) => s.predictMode);
+  const mascotEnabled = useWorkbenchStore((s) => s.mascotEnabled);
   const isRunning = useWorkbenchStore((s) => s.isRunning);
   const isStale = useWorkbenchStore((s) => s.isStale);
   const trace = useWorkbenchStore((s) => s.trace);
@@ -37,6 +38,7 @@ export const TopBar = React.memo(function TopBar() {
   const selectPreset = useWorkbenchStore((s) => s.selectPreset);
   const toggleVersusMode = useWorkbenchStore((s) => s.toggleVersusMode);
   const togglePredictMode = useWorkbenchStore((s) => s.togglePredictMode);
+  const toggleMascot = useWorkbenchStore((s) => s.toggleMascot);
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const stopTrace = useWorkbenchStore((s) => s.stopTrace);
@@ -290,6 +292,25 @@ export const TopBar = React.memo(function TopBar() {
 
         {/* Right: Compact LeetCode utility icons */}
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-pressed={mascotEnabled}
+            onClick={toggleMascot}
+            title={t(locale, 'topbar.assistantTip')}
+            aria-label={t(locale, 'topbar.assistantTip')}
+            className={`h-7 px-2 text-[12px] font-medium rounded inline-flex items-center gap-1 ${
+              mascotEnabled
+                ? 'bg-control text-primary'
+                : 'text-secondary hover:text-primary hover:bg-hover'
+            }`}
+          >
+            <svg viewBox="0 0 19 14" width="14" height="10" shapeRendering="crispEdges" aria-hidden="true">
+              <path d="M2 1h1v1h-1zM16 1h1v1h-1zM2 2h2v1h-2zM15 2h2v1h-2zM2 3h3v1h-3zM14 3h3v1h-3zM2 4h15v8h-15zM3 12h13v1h-13z" fill="currentColor" opacity="0.85" />
+              <path d="M4 7h2v2h-2zM13 7h2v2h-2z" fill="var(--bg-canvas)" />
+            </svg>
+            <span className="hidden 2xl:inline">{t(locale, 'topbar.assistant')}</span>
+          </button>
+
           <LimitSettings />
 
           <button

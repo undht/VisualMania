@@ -300,3 +300,42 @@ button.bg-control {
 .lab button:disabled { opacity: .5; }
 .lab td, .lab th { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--border-subtle); }
 .lab pre { font-family: inherit; overflow-wrap: anywhere; }
+
+/* Shared Pixel Cat Mascot animations (zero inline <style> injection) */
+@keyframes oieCatTailWag {
+  0%, 100% { transform: rotate(-5deg); }
+  50% { transform: rotate(8deg); }
+}
+@keyframes oieCatTailFast {
+  0%, 100% { transform: rotate(-10deg); }
+  50% { transform: rotate(14deg); }
+}
+@keyframes oieCatCelebrateHop {
+  0%, 100% { transform: translateY(0px); }
+  28% { transform: translateY(-6px); }
+  55% { transform: translateY(0px); }
+  76% { transform: translateY(-3px); }
+}
+@keyframes oieCatAlertNudge {
+  0%, 100% { transform: translateX(0px); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+.oie-cat-tail {
+  transform-origin: 16.5px 17px;
+  animation: oieCatTailWag 2.4s ease-in-out infinite;
+}
+.oie-cat-tail-fast {
+  transform-origin: 16.5px 17px;
+  animation: oieCatTailFast 0.65s ease-in-out infinite;
+}
+.oie-cat-tail-jump {
+  transform-origin: 16.5px 17px;
+  transform: rotate(22deg);
+}
+.oie-cat-celebrate-hop {
+  animation: oieCatCelebrateHop 0.72s ease-out 1;
+}
+.oie-cat-alert-nudge {
+  animation: oieCatAlertNudge 0.28s ease-in-out 1;
+}

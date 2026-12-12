@@ -233,6 +233,7 @@ export interface WorkbenchState {
   pendingPredictionStep: number | null;
   predictStats: { correct: number; total: number };
   versusMode: boolean;
+  mascotEnabled: boolean;
 
   // Actions
   runTrace: (targetStepIndex?: number) => Promise<void>;
@@ -285,6 +286,7 @@ export interface WorkbenchState {
   clearPendingPrediction: () => void;
   recordPredictionResult: (wasCorrect: boolean) => void;
   toggleVersusMode: () => void;
+  toggleMascot: () => void;
   restoreSharedState: (shared: {
     l: Language;
     c: string;
@@ -395,6 +397,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       pendingPredictionStep: null,
       predictStats: { correct: 0, total: 0 },
       versusMode: false,
+      mascotEnabled: false,
 
       runTrace: async (targetStepIndex) => {
         const {
@@ -1124,6 +1127,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           maximizedPanel: null,
         })),
 
+      toggleMascot: () =>
+        set((s) => ({
+          mascotEnabled: !s.mascotEnabled,
+        })),
+
       restoreSharedState: async (shared) => {
         const { drafts, testCases, activeTestCaseId, trace } = get();
         const backup = get().sharedBackup ?? workspace(get());
@@ -1174,6 +1182,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         layout: state.layout,
         activeDrawerTab: state.activeDrawerTab,
         drawerCollapsed: state.drawerCollapsed,
+        mascotEnabled: state.mascotEnabled,
       }),
       merge: (persisted, current) => {
         const p = (persisted as Partial<WorkbenchState>) || {};

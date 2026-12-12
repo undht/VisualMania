@@ -48,7 +48,9 @@
     "exportGif": "Exportar GIF",
     "exportWebm": "Exportar WebM",
     "presetGroupCp": "Programación Competitiva",
-    "presetGroupDs": "Ciencia de Datos (NumPy / Pandas)"
+    "presetGroupDs": "Ciencia de Datos (NumPy / Pandas)",
+    "assistant": "Asistente",
+    "assistantTip": "Activar o desactivar el asistente gatito paso a paso"
   },
   "panel": {
     "maximize": "Maximizar panel",
@@ -104,7 +106,10 @@
     "sendInput": "Enviar",
     "sendEofTip": "Cerrar flujo de entrada (EOF)",
     "eofSent": "Flujo de entrada cerrado (EOF).",
-    "interactiveFinished": "Ejecución finalizada."
+    "interactiveFinished": "Ejecución finalizada.",
+    "codeZoom": "Zoom",
+    "codeZoomOn": "Zoom: ON",
+    "codeZoomTip": "Zoom didáctico: aísla el bloque clave sin relleno"
   },
   "narration": {
     "empty": "Pulsa Ejecutar para iniciar la traza.",
@@ -240,7 +245,9 @@
     "truncated": "Límite de {max} pasos alcanzado (traza recortada para proteger RAM).",
     "pyodideLoading": "Cargando motor Python 3 (Pyodide)...",
     "pyodideError": "No se pudo cargar Pyodide: {message}",
-    "dsLoading": "Cargando NumPy / Pandas..."
+    "dsLoading": "Cargando NumPy / Pandas...",
+    "explain": "Explicar",
+    "hideExplain": "Ocultar"
   },
   "presets": {
     "fib_memo_title": "[Árbol Recursión] Fibonacci + Memoización",

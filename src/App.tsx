@@ -21,6 +21,7 @@ const StateConsoleVisualizer = lazy(() => import('./visualizers/StateConsoleVisu
 const GuideModal = lazy(() => import('./components/GuideModal'));
 
 const TraceLab = lazy(() => import('./components/TraceLab'));
+const StandardCatCompanion = lazy(() => import('./components/StandardCatCompanion'));
 
 type LeftTab = 'lab' | 'visualizer' | 'variables' | 'console';
 
@@ -88,6 +89,7 @@ export default function App() {
   const breakpoints = useWorkbenchStore((s) => s.breakpoints);
   const maximizedPanel = useWorkbenchStore((s) => s.maximizedPanel);
   const versusMode = useWorkbenchStore((s) => s.versusMode);
+  const mascotEnabled = useWorkbenchStore((s) => s.mascotEnabled);
   const leftPanePct = useWorkbenchStore((s) => s.layout.leftPanePct);
   const codePanePct = useWorkbenchStore((s) => s.layout.codePanePct);
   const drawerCollapsed = useWorkbenchStore((s) => s.drawerCollapsed);
@@ -260,7 +262,7 @@ export default function App() {
   ]);
 
   const renderMaximizedContent = () => {
-    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized />;
+    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableConceptZoom />;
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
@@ -490,7 +492,7 @@ export default function App() {
                       : 'lc-card min-h-[280px] lg:min-h-0 shrink-0'
                   }
                 >
-                  <CodeEditorPanel isMaximized={false} />
+                  <CodeEditorPanel isMaximized={false} enableConceptZoom />
                 </div>
 
                 {isDesktop && !drawerCollapsed && (
@@ -525,6 +527,13 @@ export default function App() {
         </>
       )}
 
+      {/* Opt-in pixel cat step assistant (0 RAM until enabled in TopBar) */}
+      {mascotEnabled && !versusMode && (
+        <Suspense fallback={null}>
+          <StandardCatCompanion hidden={guideOpen} onOpenGuide={() => setGuideOpen(true)} />
+        </Suspense>
+      )}
+
       {/* Opt-in corner guide button (0 RAM until opened) */}
       <button
         type="button"
@@ -545,7 +554,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-12 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
+          className="fixed top-14 right-4 z-50 max-w-sm px-3 py-2 rounded-md border bg-elevated text-xs text-primary flex items-center gap-2"
           style={{
             borderColor:
               toast.kind === 'error'

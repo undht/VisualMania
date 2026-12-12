@@ -48,7 +48,9 @@
     "exportGif": "Export GIF",
     "exportWebm": "Export WebM",
     "presetGroupCp": "Competitive Programming",
-    "presetGroupDs": "Data Science (NumPy / Pandas)"
+    "presetGroupDs": "Data Science (NumPy / Pandas)",
+    "assistant": "Assistant",
+    "assistantTip": "Toggle optional step-by-step pixel cat assistant"
   },
   "panel": {
     "maximize": "Maximize panel",
@@ -104,7 +106,10 @@
     "sendInput": "Send",
     "sendEofTip": "Close input stream (EOF)",
     "eofSent": "Input stream closed (EOF).",
-    "interactiveFinished": "Execution finished."
+    "interactiveFinished": "Execution finished.",
+    "codeZoom": "Zoom",
+    "codeZoomOn": "Zoom: ON",
+    "codeZoomTip": "Focus on the key block without boilerplate"
   },
   "narration": {
     "empty": "Press Run & Trace to execute.",
@@ -240,7 +245,9 @@
     "truncated": "Step limit ({max}) reached; trace truncated to protect RAM.",
     "pyodideLoading": "Loading Python 3 (Pyodide) engine...",
     "pyodideError": "Failed to load Pyodide: {message}",
-    "dsLoading": "Loading NumPy / Pandas..."
+    "dsLoading": "Loading NumPy / Pandas...",
+    "explain": "Explain",
+    "hideExplain": "Hide"
   },
   "presets": {
     "fib_memo_title": "[Recursion Tree] Fibonacci + Memoization",

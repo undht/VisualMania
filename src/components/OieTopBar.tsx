@@ -22,11 +22,13 @@ import {
   DownloadIcon,
   MoonIcon,
   PlayIcon,
+  ShareIcon,
   StopIcon,
   SunIcon,
   TargetIcon,
   XIcon,
 } from './Icons';
+import { LimitSettings } from './LimitSettings';
 
 const BLOCKS: OieBlockId[] = ['basics', 'structures', 'techniques'];
 
@@ -41,6 +43,7 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const stopTrace = useWorkbenchStore((s) => s.stopTrace);
+  const showToast = useWorkbenchStore((s) => s.showToast);
 
   const [solvedMap, setSolvedMap] = useState<Record<string, boolean>>(() =>
     typeof window !== 'undefined' ? readSolvedMap() : {}
@@ -49,7 +52,10 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
   const [importDraft, setImportDraft] = useState('');
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [copiedProgress, setCopiedProgress] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
+  const [manualShareUrl, setManualShareUrl] = useState<string | null>(null);
   const progressDialogRef = useRef<HTMLDialogElement | null>(null);
+  const shareDialogRef = useRef<HTMLDialogElement | null>(null);
 
   useEffect(() => {
     const sync = () => setSolvedMap(readSolvedMap());
@@ -60,6 +66,12 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
       window.removeEventListener('storage', sync);
     };
   }, []);
+
+  useEffect(() => {
+    if (manualShareUrl && shareDialogRef.current && !shareDialogRef.current.open) {
+      shareDialogRef.current.showModal();
+    }
+  }, [manualShareUrl]);
 
   useEffect(() => {
     const dlg = progressDialogRef.current;
@@ -98,6 +110,34 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
     a.download = 'visualmania-oie-progreso.json';
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleShare = async () => {
+    try {
+      const st = useWorkbenchStore.getState();
+      const { shareWorkspaceToUrl } = await import('../utils/urlShare');
+      const result = await shareWorkspaceToUrl({
+        l: st.language,
+        c: st.code,
+        i: st.stdin,
+        s: st.stepIndex,
+        p: st.selectedPresetId,
+      });
+      if (!result.copied) {
+        setManualShareUrl(result.url);
+        return;
+      }
+      setCopiedShare(true);
+      setTimeout(() => setCopiedShare(false), 1600);
+    } catch (err) {
+      const isLarge = err instanceof Error && /large/i.test(err.message);
+      showToast(
+        isLarge
+          ? 'El código y la entrada superan el tamaño máximo para compartir.'
+          : 'No se pudo generar el enlace para compartir.',
+        'warn'
+      );
+    }
   };
 
   const handleCopyJson = () => {
@@ -245,7 +285,19 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
+          <LimitSettings />
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            title={copiedShare ? 'Enlace copiado' : 'Compartir enlace (#vm=)'}
+            aria-label="Compartir enlace"
+            className="h-7 px-2 text-[12px] font-medium rounded text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1"
+            style={copiedShare ? { color: 'var(--accent-success)' } : undefined}
+          >
+            {copiedShare ? <CheckIcon className="w-3.5 h-3.5" /> : <ShareIcon className="w-3.5 h-3.5" />}
+            <span className="hidden xl:inline">{copiedShare ? 'Copiado' : 'Compartir'}</span>
+          </button>
           <a
             href="https://visualmania.visualmania.workers.dev"
             target="_blank"
@@ -397,6 +449,53 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
               </button>
             </div>
           </form>
+        </div>
+      </dialog>
+
+      <dialog
+        ref={shareDialogRef}
+        onClose={() => setManualShareUrl(null)}
+        onClick={(e) => {
+          if (e.target === shareDialogRef.current) shareDialogRef.current?.close();
+        }}
+        className="m-auto w-[min(92vw,30rem)] rounded-lg border border-active bg-elevated text-primary p-4 backdrop:bg-black/60"
+      >
+        <div className="flex flex-col gap-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold m-0">Enlace para compartir</h2>
+            <button
+              type="button"
+              onClick={() => shareDialogRef.current?.close()}
+              className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
+              aria-label="Cerrar"
+            >
+              <XIcon className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-secondary m-0">Copia el enlace manualmente:</p>
+          <input
+            type="text"
+            readOnly
+            value={manualShareUrl ?? ''}
+            onFocus={(e) => e.currentTarget.select()}
+            className="h-8 bg-panel border border-subtle rounded px-2.5 font-mono text-[11px] text-primary outline-none"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (manualShareUrl && navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(manualShareUrl);
+                  setCopiedShare(true);
+                  setTimeout(() => setCopiedShare(false), 1600);
+                }
+                shareDialogRef.current?.close();
+              }}
+              className="h-7 px-3 rounded bg-accent-run text-white font-semibold hover:opacity-90"
+            >
+              Copiar
+            </button>
+          </div>
         </div>
       </dialog>
     </>
