@@ -33,3 +33,16 @@ test('wrangler.oie.jsonc and OIE self-hosting guide are configured cleanly', () 
   assert.ok(guide.includes('VITE_STANDARD_URL'));
   assert.ok(guide.includes('npm run build:oie'));
 });
+
+test('Both editions render the VM VisualMania BrandLogo and Standard includes animated mascot tour', () => {
+  const topBar = readFileSync('src/components/TopBar.tsx', 'utf8');
+  const oieTopBar = readFileSync('src/components/OieTopBar.tsx', 'utf8');
+  const guide = readFileSync('src/components/GuideModal.tsx', 'utf8');
+  const tour = readFileSync('src/components/StandardMascotTour.tsx', 'utf8');
+  assert.ok(topBar.includes('<BrandLogo'), 'TopBar should use BrandLogo');
+  assert.ok(oieTopBar.includes('<BrandLogo'), 'OieTopBar should use BrandLogo');
+  assert.equal(topBar.includes('>\n              V\n            </span>'), false);
+  assert.equal(oieTopBar.includes('>\n              V\n            </span>'), false);
+  assert.ok(guide.includes('onStartTour'), 'GuideModal should offer the interactive interface tour');
+  assert.ok(tour.includes('<CatMascot'), 'StandardMascotTour should render animated CatMascot');
+});

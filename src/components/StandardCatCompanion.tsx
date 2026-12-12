@@ -10,12 +10,12 @@ const COLLAPSED_KEY = 'vm_std_cat_collapsed_v1';
 
 interface StandardCatCompanionProps {
   hidden?: boolean;
-  onOpenGuide: () => void;
+  onOpenTour: () => void;
 }
 
 export default React.memo(function StandardCatCompanion({
   hidden = false,
-  onOpenGuide,
+  onOpenTour,
 }: StandardCatCompanionProps) {
   const language = useWorkbenchStore((s) => s.language);
   const locale = useWorkbenchStore((s) => s.locale);
@@ -258,10 +258,11 @@ export default React.memo(function StandardCatCompanion({
               </button>
               <button
                 type="button"
-                onClick={onOpenGuide}
+                onClick={onOpenTour}
+                title={en ? 'Start interactive interface tour' : 'Abrir tour guiado de toda la interfaz'}
                 className="h-5 px-1.5 rounded text-[10px] font-medium bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary"
               >
-                {en ? 'Guide' : 'Guía'}
+                Tour
               </button>
               <button
                 type="button"

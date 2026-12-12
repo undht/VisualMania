@@ -22,6 +22,7 @@ const GuideModal = lazy(() => import('./components/GuideModal'));
 
 const TraceLab = lazy(() => import('./components/TraceLab'));
 const StandardCatCompanion = lazy(() => import('./components/StandardCatCompanion'));
+const StandardMascotTour = lazy(() => import('./components/StandardMascotTour'));
 
 type LeftTab = 'lab' | 'visualizer' | 'variables' | 'console';
 
@@ -110,6 +111,7 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [leftTab, setLeftTab] = useState<LeftTab>('visualizer');
   const [guideOpen, setGuideOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
@@ -209,7 +211,7 @@ export default function App() {
     if (!isPlaying || !trace || versusMode) return;
     const delay = Math.max(110, Math.round(680 / playSpeed));
     const intervalId = setInterval(() => {
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open]') || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       useWorkbenchStore.getState().advancePlaybackStep(bpSet);
     }, delay);
     return () => clearInterval(intervalId);
@@ -530,7 +532,7 @@ export default function App() {
       {/* Opt-in pixel cat step assistant (0 RAM until enabled in TopBar) */}
       {mascotEnabled && !versusMode && (
         <Suspense fallback={null}>
-          <StandardCatCompanion hidden={guideOpen} onOpenGuide={() => setGuideOpen(true)} />
+          <StandardCatCompanion hidden={guideOpen || tourOpen} onOpenTour={() => setTourOpen(true)} />
         </Suspense>
       )}
 
@@ -547,7 +549,20 @@ export default function App() {
 
       {guideOpen && (
         <Suspense fallback={null}>
-          <GuideModal locale={locale} onClose={() => setGuideOpen(false)} />
+          <GuideModal
+            locale={locale}
+            onClose={() => setGuideOpen(false)}
+            onStartTour={() => {
+              setGuideOpen(false);
+              setTourOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {tourOpen && (
+        <Suspense fallback={null}>
+          <StandardMascotTour open={tourOpen} locale={locale} onClose={() => setTourOpen(false)} />
         </Suspense>
       )}
 

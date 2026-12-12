@@ -19,6 +19,7 @@ import {
   XIcon,
 } from './Icons';
 const ExportStudioModal = lazy(() => import('./ExportStudioModal').then((m) => ({ default: m.ExportStudioModal })));
+import { BrandLogo } from './BrandLogo';
 import { LimitSettings } from './LimitSettings';
 
 export const TopBar = React.memo(function TopBar() {
@@ -110,17 +111,8 @@ export const TopBar = React.memo(function TopBar() {
       <header className="min-h-[46px] py-1 shrink-0 bg-canvas px-3 flex flex-wrap items-center justify-between gap-2 select-none">
         {/* Left: LeetCode-style logo mark + Problem/Preset selector + < > shuffle + Language */}
         <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 pr-1 shrink-0">
-            <span
-              className="w-5 h-5 rounded flex items-center justify-center font-mono text-[11px] font-bold"
-              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--accent-warn)' }}
-              aria-hidden="true"
-            >
-              V
-            </span>
-            <span className="text-[13px] font-semibold tracking-tight text-primary hidden sm:inline">
-              VisualMania
-            </span>
+          <div className="flex items-center pr-1 shrink-0">
+            <BrandLogo hideWordmarkOnMobile />
           </div>
 
           <span className="h-3.5 w-px bg-subtle mx-0.5 shrink-0" aria-hidden="true" />

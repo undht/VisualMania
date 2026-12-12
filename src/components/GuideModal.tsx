@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Locale } from '../types/trace';
-import { XIcon } from './Icons';
+import { PlayIcon, XIcon } from './Icons';
 
 interface GuideItem {
   name: string;
@@ -187,9 +187,11 @@ const GUIDE_CONTENT: Record<Locale, GuideSection[]> = {
 export default React.memo(function GuideModal({
   locale,
   onClose,
+  onStartTour,
 }: {
   locale: Locale;
   onClose: () => void;
+  onStartTour?: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const sections = GUIDE_CONTENT[locale];
@@ -229,14 +231,26 @@ export default React.memo(function GuideModal({
                 : 'VisualMania Quick Guide — What each feature does'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={() => dialogRef.current?.close()}
-            aria-label={locale === 'es' ? 'Cerrar' : 'Close'}
-            className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-          >
-            <XIcon className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onStartTour && (
+              <button
+                type="button"
+                onClick={onStartTour}
+                className="h-7 px-2.5 rounded-md bg-accent-primary text-white text-[11.5px] font-semibold hover:opacity-90 inline-flex items-center gap-1.5 shrink-0"
+              >
+                <PlayIcon className="w-3 h-3 fill-current" />
+                <span>{locale === 'es' ? 'Ver tutorial de la interfaz' : 'Interactive interface tour'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => dialogRef.current?.close()}
+              aria-label={locale === 'es' ? 'Cerrar' : 'Close'}
+              className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
+            >
+              <XIcon className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Body: Sidebar tabs + Content */}

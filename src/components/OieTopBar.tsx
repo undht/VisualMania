@@ -29,6 +29,7 @@ import {
   TargetIcon,
   XIcon,
 } from './Icons';
+import { BrandLogo } from './BrandLogo';
 import { LimitSettings } from './LimitSettings';
 
 const BLOCKS: OieBlockId[] = ['basics', 'structures', 'techniques'];
@@ -168,14 +169,8 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
     <>
       <header className="min-h-[46px] py-1 shrink-0 bg-canvas px-3 flex flex-wrap items-center justify-between gap-2 select-none">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span
-              className="w-5 h-5 rounded flex items-center justify-center font-mono text-[11px] font-bold bg-elevated border border-subtle"
-              style={{ color: 'var(--accent-warn)' }}
-            >
-              V
-            </span>
-            <span className="text-[13px] font-semibold text-primary">VisualMania</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <BrandLogo />
             <span
               className="px-1.5 py-0.5 rounded bg-elevated border border-subtle text-[10.5px] font-semibold"
               style={{ color: 'var(--accent-primary)' }}
