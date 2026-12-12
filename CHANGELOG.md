@@ -30,7 +30,7 @@ flowchart LR
     v370 --> v371["v3.7.1 Python trace accuracy, snapshot reuse and license update"]
     v371 --> v372["v3.7.2 Sandbox integrity, cancellation and OIE input limits"]
     v372 --> v380["v3.8.0 Shared editions, local judging and comparison tools"]
-    v380 --> pending["Unreleased · C++ numeric fixes, native OIE answers and Versus stress tests"]
+    v380 --> pending["v3.8.1 · C++ numeric fixes, native OIE answers and Versus stress tests"]
 ```
 
 ---
@@ -60,7 +60,7 @@ flowchart LR
 | **v3.7.1** | 2026-12-09 | Git history | 77c90b0, ebc2934 | Python trace accuracy, snapshot reuse and license update |
 | **v3.7.2** | 2026-12-11 | Git history | 76e90d0, 782823d, e13cd2d, e7b3977 | Pyodide integrity checks, worker cancellation and OIE input limits |
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
-| **Unreleased** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
+| **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
 
 ---
 
@@ -400,7 +400,7 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
-### Unreleased — C++ numeric accuracy, native OIE answers and repeatable stress tests
+### 3.8.1 — C++ numeric accuracy, native OIE answers and repeatable stress tests
 
 - **Date:** 2026-12-12
 - **Commit:** [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65)
