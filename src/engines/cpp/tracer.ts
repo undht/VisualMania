@@ -1,5 +1,6 @@
+import { fixedDecimal, isUnsigned, integerOperation } from './numeric';
 import { detectVisualizationViews } from './views';
-import { exact, integer, calculate, compareBigInt, gcd, wrapIntegerType } from './integers';
+import { exact, integer, compareBigInt, gcd, wrapIntegerType } from './integers';
 import { MemoryLimit, TraceBudget, normalizeLimits } from '../limits';
 import type {
   CallGraphNode,
@@ -41,6 +42,7 @@ import { CppParser } from './parser';
 
 
 const INT_BASE_TYPES = new Set([
+  'unsigned int', 'unsigned long', 'unsigned long long', 'unsigned short',
   'int', 'long', 'long long', 'short', 'size_t', 'int32_t', 'int64_t', 'uint32_t', 'uint64_t', 'ptrdiff_t',
 ]);
 
@@ -138,6 +140,7 @@ export interface CppTraceOptions {
   maxSteps?: number;
   memoryMiB?: number;
   strictIntOverflow?: boolean;
+  outputOnly?: boolean;
   interactiveStdin?: boolean;
 }
 
@@ -480,7 +483,7 @@ export function executeCppTrace(
     if (INT_BASE_TYPES.has(targetBase)) {
       let value: number | string;
       if (INT_BASE_TYPES.has(v.typeName)) {
-        value = options.strictIntOverflow
+        value = options.strictIntOverflow || isUnsigned(targetBase) || isUnsigned(v.typeName)
           ? exact(wrapIntegerType(integer(v.value), targetBase))
           : (v.value as number | string);
       } else {
@@ -489,7 +492,7 @@ export function executeCppTrace(
           value = 0;
         } else {
           const big = BigInt(num);
-          value = exact(options.strictIntOverflow ? wrapIntegerType(big, targetBase) : big);
+          value = exact(options.strictIntOverflow || isUnsigned(targetBase) ? wrapIntegerType(big, targetBase) : big);
         }
       }
       return pool.allocPrimitive(value, targetBase, role);
@@ -689,6 +692,8 @@ export function executeCppTrace(
     return null;
   };
 
+  let outputSteps = 0;
+  let lastEvent: { line: number; eventType: StepEventType } | undefined;
   const snapshotStep = (
     line: number,
     eventType: StepEventType,
@@ -699,9 +704,15 @@ export function executeCppTrace(
   ) => {
     if (suppressSnapshots > 0) return;
 
-    if (steps.length >= maxSteps) {
+    if ((options.outputOnly ? outputSteps : steps.length) >= maxSteps) {
       truncated = true;
       throw { isStepLimit: true };
+    }
+    if (options.outputOnly) {
+      budget.charge(2 * stdoutDelta.length);
+      outputSteps++;
+      lastEvent = { line, eventType };
+      return;
     }
     const stepIndex = steps.length;
 
@@ -765,7 +776,7 @@ export function executeCppTrace(
     if (typeName === 'bool') {
       return { ok: true, value: token !== '0' && token !== 'false', nextPos: p, hitEof: false };
     }
-    if (/^[+-]?\d+$/.test(token)) return { ok: true, value: exact(BigInt(token)), nextPos: p, hitEof: false };
+    if (/^[+-]?\d+$/.test(token)) return { ok: true, value: exact(isUnsigned(typeName) ? wrapIntegerType(BigInt(token), typeName) : BigInt(token)), nextPos: p, hitEof: false };
     const num = parseInt(token, 10);
     if (Number.isNaN(num)) return { ok: false, value: null, nextPos: start, hitEof: false };
     return { ok: true, value: num, nextPos: p, hitEof: false };
@@ -1557,7 +1568,7 @@ export function executeCppTrace(
               : pool.allocPrimitive(
                   INT_BASE_TYPES.has(curr.typeName)
                     ? exact(
-                        options.strictIntOverflow
+                        options.strictIntOverflow || isUnsigned(curr.typeName)
                           ? wrapIntegerType(integer(curr.value, expr.line) + (expr.op === '++' ? 1n : -1n), curr.typeName)
                           : integer(curr.value, expr.line) + (expr.op === '++' ? 1n : -1n)
                       )
@@ -1591,7 +1602,7 @@ export function executeCppTrace(
           if (INT_BASE_TYPES.has(v.typeName) && ['-', '+', '~'].includes(expr.op)) {
             const n = integer(v.value, expr.line);
             const raw = expr.op === '-' ? -n : expr.op === '~' ? ~n : n;
-            const res = options.strictIntOverflow ? wrapIntegerType(raw, v.typeName) : raw;
+            const res = options.strictIntOverflow || isUnsigned(v.typeName) ? wrapIntegerType(raw, v.typeName) : raw;
             return { kind: 'vid', vid: pool.allocPrimitive(exact(res), v.typeName) };
           }
           const n = toNumericVal(v);
@@ -1781,9 +1792,8 @@ export function executeCppTrace(
         const rNum = r.kind === 'primitive' ? toNumericVal(r) : 0;
         const isStrCmp = lType === 'string' || rType === 'string';
         if (l.kind === 'primitive' && r.kind === 'primitive' && INT_BASE_TYPES.has(lType) && INT_BASE_TYPES.has(rType)) {
-          const result = calculate(expr.op, integer(l.value, expr.line), integer(r.value, expr.line), expr.line);
-          const wide = [lType, rType].some(t => ['long long', 'long', 'int64_t', 'uint64_t', 'size_t'].includes(t));
-          const resType = wide ? 'long long' : 'int';
+          const { value: result, type: resType } = integerOperation(expr.op,
+            integer(l.value, expr.line), lType, integer(r.value, expr.line), rType, expr.line);
           return {
             kind: 'vid',
             vid: typeof result === 'boolean'
@@ -1879,10 +1889,11 @@ export function executeCppTrace(
           nextVid = pool.allocPrimitive(String(oldObj.value) + rStr, 'string', oldObj.role);
         } else if (oldObj.kind === 'primitive' && rhsObj.kind === 'primitive' &&
                    INT_BASE_TYPES.has(oldObj.typeName) && INT_BASE_TYPES.has(rhsObj.typeName)) {
-          const result = calculate(expr.op.slice(0, -1), integer(oldObj.value, expr.line), integer(rhsObj.value, expr.line), expr.line);
+          const { value: result, type } = integerOperation(expr.op.slice(0, -1),
+            integer(oldObj.value, expr.line), oldObj.typeName, integer(rhsObj.value, expr.line), rhsObj.typeName, expr.line);
           const big = BigInt(result);
           nextVid = pool.allocPrimitive(
-            exact(options.strictIntOverflow ? wrapIntegerType(big, oldObj.typeName) : big),
+            exact(options.strictIntOverflow || isUnsigned(type) || isUnsigned(oldObj.typeName) ? wrapIntegerType(big, oldObj.typeName) : big),
             oldObj.typeName,
             oldObj.role
           );
@@ -2050,7 +2061,7 @@ export function executeCppTrace(
 
         if (obj.kind === 'primitive' && obj.typeName === 'string') {
           const s = String(obj.value);
-          if (m === 'size' || m === 'length') return { kind: 'vid', vid: pool.allocPrimitive(s.length, 'int') };
+          if (m === 'size' || m === 'length') return { kind: 'vid', vid: pool.allocPrimitive(s.length, 'size_t') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(s.length === 0, 'bool') };
           if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
           if (m === 'end') return { kind: 'iterator', ref, index: s.length };
@@ -2131,7 +2142,7 @@ export function executeCppTrace(
 
         if (obj.kind === 'array') {
           const objLen = getArrayLength(obj);
-          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(objLen, 'int') };
+          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(objLen, 'size_t') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(objLen === 0, 'bool') };
           if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
           if (m === 'end') return { kind: 'iterator', ref, index: objLen };
@@ -2209,7 +2220,7 @@ export function executeCppTrace(
         }
 
         if (obj.kind === 'stl_linear') {
-          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.elementVids.length, 'int') };
+          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.elementVids.length, 'size_t') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(obj.elementVids.length === 0, 'bool') };
           if (m === 'top' || m === 'back') {
             if (obj.elementVids.length === 0) {
@@ -2270,7 +2281,7 @@ export function executeCppTrace(
         }
 
         if (obj.kind === 'stl_heap') {
-          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.heapNodeVids.length, 'int') };
+          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.heapNodeVids.length, 'size_t') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(obj.heapNodeVids.length === 0, 'bool') };
           if (m === 'top') {
             if (obj.heapNodeVids.length === 0) {
@@ -2321,7 +2332,7 @@ export function executeCppTrace(
         }
 
         if (obj.kind === 'stl_associative') {
-          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.entries.length, 'int') };
+          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.entries.length, 'size_t') };
           if (m === 'empty') return { kind: 'vid', vid: pool.allocPrimitive(obj.entries.length === 0, 'bool') };
           if (m === 'begin') return { kind: 'iterator', ref, index: 0 };
           if (m === 'end') return { kind: 'iterator', ref, index: obj.entries.length };
@@ -2378,7 +2389,7 @@ export function executeCppTrace(
         }
 
         if (obj.kind === 'bitset') {
-          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.width, 'int') };
+          if (m === 'size') return { kind: 'vid', vid: pool.allocPrimitive(obj.width, 'size_t') };
           if (m === 'count') {
             const ones = obj.bits.split('').filter((b) => b === '1').length;
             return { kind: 'vid', vid: pool.allocPrimitive(ones, 'int') };
@@ -2949,7 +2960,7 @@ export function executeCppTrace(
         const fnDecl = funcMap[name];
         if (fnDecl) {
           if (suppressSnapshots === 0 && callStack.length > 0) {
-            const prevStep = steps[steps.length - 1];
+            const prevStep = lastEvent ?? steps[steps.length - 1];
             if (!prevStep || prevStep.line !== expr.line || prevStep.eventType === 'return') {
               snapshotStep(expr.line, 'line', { key: 'narr.exprPlain' });
             }
@@ -3164,7 +3175,7 @@ export function executeCppTrace(
               piece = String(Number(v.value));
             } else if ((v.typeName === 'double' || v.typeName === 'float') && typeof v.value === 'number' && Number.isFinite(v.value)) {
               if (floatFixed) {
-                piece = v.value.toFixed(floatPrecision ?? 6);
+                piece = fixedDecimal(v.value, floatPrecision ?? 6);
               } else if (floatPrecision !== null) {
                 piece = Number(v.value.toPrecision(Math.max(1, floatPrecision))).toString();
               } else {
@@ -3489,7 +3500,7 @@ export function executeCppTrace(
       case 'ReturnStmt': {
         const activeFrame = callStack[callStack.length - 1];
         if (suppressSnapshots === 0) {
-          const prevStep = steps[steps.length - 1];
+          const prevStep = lastEvent ?? steps[steps.length - 1];
           if (!prevStep || prevStep.line !== stmt.line) {
             snapshotStep(stmt.line, 'line', { key: 'narr.exprPlain' });
           }
@@ -3906,7 +3917,7 @@ export function executeCppTrace(
     }
   }
 
-  const detectedViews = detectVisualizationViews(
+  const detectedViews = options.outputOnly ? [] : detectVisualizationViews(
     directives,
     callGraphNodes,
     seenVarVids,
@@ -3925,7 +3936,7 @@ export function executeCppTrace(
     runtimeError,
     ...(stdinRequest ? { stdinRequest } : {}),
     metadata: {
-      totalSteps: steps.length,
+      totalSteps: outputSteps || steps.length,
       truncated,
       executionTimeMs: Math.round(performance.now() - startMs),
       interactiveMode,
@@ -3935,7 +3946,7 @@ export function executeCppTrace(
     callGraphNodes,
     functionRanges,
     keyframeInterval: KEYFRAME_INTERVAL,
-    valuePool: pool.toPool(),
+    valuePool: options.outputOnly ? [] : pool.toPool(),
     keyframes,
     steps,
     interactiveLog: interactiveMode ? interactiveLog : undefined,

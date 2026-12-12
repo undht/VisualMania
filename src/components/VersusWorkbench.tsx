@@ -66,7 +66,7 @@ int main() {
     cppB: `#include <bits/stdc++.h>
 using namespace std;
 
-vector<int> memo(12, -1);
+vector<int> memo;
 int fib(int n) {
     if (n <= 1) return n;
     if (memo[n] != -1) return memo[n];
@@ -77,6 +77,7 @@ int fib(int n) {
 int main() {
     int n;
     cin >> n;
+    memo.assign(n + 1, -1);
     cout << fib(n) << endl;
     return 0;
 }`,
@@ -87,8 +88,7 @@ int main() {
 
 n = int(input())
 print(fib(n))`,
-    pyB: `memo = [-1] * 12
-def fib(n):
+    pyB: `def fib(n):
     if n <= 1:
         return n
     if memo[n] != -1:
@@ -97,6 +97,7 @@ def fib(n):
     return memo[n]
 
 n = int(input())
+memo = [-1] * (n + 1)
 print(fib(n))`,
   },
   {

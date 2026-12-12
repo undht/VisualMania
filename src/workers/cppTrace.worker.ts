@@ -8,6 +8,7 @@ export interface WorkerTraceRequest extends TraceLimits {
   sourceCode: string;
   stdin: string;
   strictIntOverflow?: boolean;
+  outputOnly?: boolean;
   interactiveStdin?: boolean;
   interactiveStdinMode?: boolean;
   eofClosed?: boolean;

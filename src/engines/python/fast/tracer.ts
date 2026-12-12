@@ -501,7 +501,7 @@ export function executeFastPythonTrace(
   sourceCode: string,
   stdinText: string,
   limits?: Partial<TraceLimits>,
-  options?: { interactiveStdinMode?: boolean; eofClosed?: boolean }
+  options?: { outputOnly?: boolean; interactiveStdinMode?: boolean; eofClosed?: boolean }
 ): TracePayload {
   const startMs = performance.now();
   const normalized = normalizeLimits(limits);
@@ -774,6 +774,7 @@ export function executeFastPythonTrace(
     return { gVids, cStack, activeVars };
   };
 
+  let outputSteps = 0;
   const emitStep = (
     lineNo: number,
     eventType: StepEventType,
@@ -781,11 +782,16 @@ export function executeFastPythonTrace(
     milestone?: 'call' | 'return' | 'output',
     stdoutDelta = ''
   ): void => {
-    if (steps.length >= normalized.maxSteps) {
+    if ((options?.outputOnly ? outputSteps : steps.length) >= normalized.maxSteps) {
       truncated = true;
       throw new StepLimitExceeded();
     }
 
+    if (options?.outputOnly) {
+      budget.charge(2 * stdoutDelta.length);
+      outputSteps++;
+      return;
+    }
     const { gVids, cStack, activeVars } = snapshotVars();
     const muts = computeMutations(poolArr, prevActiveVars, activeVars);
     const diff = computeStepDiff(prevGlobals, prevStack, gVids, cStack);
@@ -917,6 +923,10 @@ export function executeFastPythonTrace(
       return;
     }
 
+    if (options?.outputOnly) {
+      emitStep(lineNo, stdinDelta > 0 ? 'io_read' : 'line', { key: 'narr.pyExec' });
+      return;
+    }
     if (stdinDelta > 0) {
       const { activeVars } = snapshotVars();
       const muts = computeMutations(poolArr, prevActiveVars, activeVars);
@@ -1247,7 +1257,7 @@ export function executeFastPythonTrace(
     fullStdout: vm.stdout.full,
     runtimeError,
     metadata: {
-      totalSteps: steps.length,
+      totalSteps: outputSteps || steps.length,
       truncated,
       executionTimeMs: Math.round(performance.now() - startMs),
       interactiveMode,

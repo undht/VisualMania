@@ -9,6 +9,7 @@ export interface PyFastWorkerRequest extends TraceLimits {
   sourceCode: string;
   stdin: string;
   interactiveStdinMode?: boolean;
+  outputOnly?: boolean;
   eofClosed?: boolean;
 }
 
@@ -32,7 +33,7 @@ self.onmessage = ({ data }: MessageEvent<PyFastWorkerRequest>) => {
       sourceCode,
       stdin,
       { maxSteps, memoryMiB },
-      { interactiveStdinMode, eofClosed }
+      { interactiveStdinMode, eofClosed, outputOnly: data.outputOnly }
     );
     const opsBuf = packOpsProfileBuffer(buildOpsProfile(payload));
     self.postMessage(

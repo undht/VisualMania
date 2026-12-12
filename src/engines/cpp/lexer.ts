@@ -14,6 +14,7 @@ export interface CppToken {
   value: string | number;
   isFloat?: boolean;
   wide?: boolean;
+  unsigned?: boolean;
   line: number;
   col: number;
 }
@@ -173,12 +174,13 @@ export function tokenizeCpp(code: string, _macroDepth = 0): CppToken[] {
           const c = advance();
           if (c !== "'") hexDigits += c;
         }
-        const wide = /[lL]/.test(code[i] ?? '');
+        const suffix = code.slice(i, i + 3).match(/^[uUlL]+/)?.[0] ?? '';
         while (i < code.length && /[lLuU]/.test(code[i])) advance();
         tokens.push({
           type: 'NUMBER',
           value: exact(BigInt('0x' + (hexDigits || '0'))),
-          wide,
+          wide: /l/i.test(suffix),
+          unsigned: /u/i.test(suffix),
           line: startLine,
           col: startCol,
         });
@@ -192,12 +194,13 @@ export function tokenizeCpp(code: string, _macroDepth = 0): CppToken[] {
           const c = advance();
           if (c !== "'") bin += c;
         }
-        const wide = /[lL]/.test(code[i] ?? '');
+        const suffix = code.slice(i, i + 3).match(/^[uUlL]+/)?.[0] ?? '';
         while (i < code.length && /[lLuU]/.test(code[i])) advance();
         tokens.push({
           type: 'NUMBER',
           value: exact(BigInt('0b' + (bin || '0'))),
-          wide,
+          wide: /l/i.test(suffix),
+          unsigned: /u/i.test(suffix),
           line: startLine,
           col: startCol,
         });
@@ -230,12 +233,13 @@ export function tokenizeCpp(code: string, _macroDepth = 0): CppToken[] {
           if (c !== "'") numStr += c;
         }
       }
-      const wide = /[lL]/.test(code[i] ?? '');
+      const suffix = code.slice(i, i + 3).match(/^[uUlL]+/)?.[0] ?? '';
       while (i < code.length && /[lLuUfF]/.test(code[i])) advance();
       tokens.push({
         type: 'NUMBER',
         value: isFloat ? Number(numStr) : exact(BigInt(numStr || '0')),
-        wide,
+        wide: /l/i.test(suffix),
+        unsigned: /u/i.test(suffix),
         isFloat,
         line: startLine,
         col: startCol,

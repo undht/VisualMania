@@ -30,6 +30,9 @@ export function wrapIntegerType(n: bigint, typeName: string): bigint {
     case 'int':
     case 'int32_t':
       return BigInt.asIntN(32, n);
+    case 'unsigned short':
+      return BigInt.asUintN(16, n);
+    case 'unsigned int':
     case 'uint32_t':
       return BigInt.asUintN(32, n);
     case 'short':
@@ -39,6 +42,8 @@ export function wrapIntegerType(n: bigint, typeName: string): bigint {
     case 'int64_t':
     case 'ptrdiff_t':
       return BigInt.asIntN(64, n);
+    case 'unsigned long':
+    case 'unsigned long long':
     case 'uint64_t':
     case 'size_t':
       return BigInt.asUintN(64, n);

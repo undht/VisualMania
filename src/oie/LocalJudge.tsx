@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { createTraceRunner } from '../workers/traceClient';
 import { saveRun } from '../utils/runHistory';
-import { extraInputs } from './caseInputs';
+import { shuffled } from '../utils/seeded';
 import { readDraft, writeDraft } from './exerciseDrafts';
 import type { OieExercise } from './oieExercises';
 import { markExerciseSolved } from './oieProgress';
@@ -28,6 +28,13 @@ export function LocalJudge({ ex, visualize }: { ex: OieExercise; visualize: () =
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState<Failure>();
   const [busy, setBusy] = useState(false);
+  const [seed, setSeed] = useState(1);
+  const [banks, setBanks] = useState<Record<string, string[][]>>();
+  const bank = banks?.[ex.id] ?? [];
+  const ready = ex.isJudgeInteractive || bank.length >= 10;
+  useEffect(() => {
+    void import('./nativeCases.json').then(data => setBanks(data.default)).catch(() => setBanks({}));
+  }, []);
   const [official, setOfficial] = useState(!!readDraft(ex.id)?.official);
   const active = useRef<ReturnType<typeof createTraceRunner>>();
   const cancel = () => {
@@ -39,7 +46,7 @@ export function LocalJudge({ ex, visualize }: { ex: OieExercise; visualize: () =
     setBusy(false);
     setMessage('');
     return cancel;
-  }, [code, shared, exerciseId]);
+  }, [code, shared, exerciseId, ex.id, seed]);
 
   async function check(search: boolean) {
     cancel();
@@ -50,26 +57,16 @@ export function LocalJudge({ ex, visualize }: { ex: OieExercise; visualize: () =
     const state = useWorkbenchStore.getState();
     const run = (source: string, input: string) =>
       runner.run('cpp', source, input, state.limits, undefined, { strictIntOverflow: state.strictIntOverflow });
-    const examples = ex.cases.map(c => c.stdin);
-    const generated = extraInputs(ex.id, examples, search ? Math.floor(Math.random()*32) : 0, search ? 32 : 10);
-    const inputs = ex.isJudgeInteractive ? secrets.map(() => '') : search ? generated : examples.concat(generated);
+    const selected = search ? shuffled(bank, seed) : bank.slice(0, 10);
+    const cases = selected.map(([stdin, expectedOutput]) => ({ stdin, expectedOutput }));
+    const inputs = ex.isJudgeInteractive ? secrets.map(secret => ({ stdin: '', expectedOutput: '! ' + secret }))
+      : search ? cases : [...ex.cases, ...cases];
     if (!shared && exerciseId === ex.id) saveRun('cpp', code, state.stdin, ex.id);
     try {
-      for (const [i, input] of inputs.entries()) {
+      if (!ex.isJudgeInteractive && bank.length < 10) throw new Error('Missing native cases');
+      for (const [i, { stdin: input, expectedOutput: expected }] of inputs.entries()) {
         setMessage(`Probando ${i+1} de ${inputs.length}…`);
         const secret = ex.isJudgeInteractive ? secrets[i] : undefined;
-        let expected = search ? undefined : ex.cases[i]?.expectedOutput;
-        if (secret) expected = '! ' + secret;
-        if (expected === undefined) {
-          const ref = await run(ex.solutionCode, input);
-          ref.zram?.dispose();
-          if (active.current !== runner) return;
-          if (ref.status !== 'ok') {
-            setMessage('La referencia no terminó. Revisa los límites de ejecución.');
-            return;
-          }
-          expected = ref.fullStdout;
-        }
         const result = await run(secret ? withSecret(code, secret) : code, input);
         result.zram?.dispose();
         if (active.current !== runner) return;
@@ -77,6 +74,11 @@ export function LocalJudge({ ex, visualize }: { ex: OieExercise; visualize: () =
         const correct = secret ? log.at(-1)?.verdict === 'AC' &&
           !log.some(x => x.missingFlush || x.verdict === 'WA' || x.verdict === 'QLE') :
           normalize(result.fullStdout) === normalize(expected);
+        if (result.stdinRequest) {
+          setFailure({ input, expected, actual: 'El programa pidió más datos de los disponibles.' });
+          setMessage('Entrada agotada.');
+          return;
+        }
         if (!correct || result.status !== 'ok') {
           const actual = result.runtimeError?.message || result.compileErrors?.[0]?.message ||
             (result.status === 'ok' ? result.fullStdout : result.status);
@@ -123,8 +125,14 @@ export function LocalJudge({ ex, visualize }: { ex: OieExercise; visualize: () =
     {exerciseId !== ex.id && <span>Para guardar el intento, abre este ejercicio en el editor.</span>}
     <div className="flex flex-wrap gap-2">
       {busy ? <button onClick={() => { cancel(); setBusy(false); setMessage('Cancelado'); }}>Cancelar</button> : <>
-        <button onClick={() => void check(false)}>Comprobar pruebas locales</button>
-        {!ex.isJudgeInteractive && <button onClick={() => void check(true)}>Buscar contraejemplo</button>}
+        <button disabled={!ready} onClick={() => void check(false)}>Comprobar pruebas locales</button>
+        {!ex.isJudgeInteractive && <>
+          <label>Semilla <input className="w-20 bg-panel" type="number" min={0} max={4294967295}
+            value={seed} onChange={e => setSeed(Math.max(0, Math.min(4294967295, Math.trunc(Number(e.target.value)))))} /></label>
+          <button disabled={!ready} onClick={() => void check(true)}>Buscar contraejemplo</button>
+          <span>{ready ? bank.length + ' casos verificados con g++ · La semilla cambia el orden.'
+            : banks ? 'No se pudieron cargar las pruebas. Recarga la página.' : 'Cargando pruebas…'}</span>
+        </>}
       </>}
     </div>
     {message && <strong role="status">{message}</strong>}

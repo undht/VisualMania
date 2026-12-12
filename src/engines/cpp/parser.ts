@@ -89,13 +89,15 @@ export class CppParser {
 
   private parseType(): TypeSpec {
     let isConst = false;
+    let sign = '';
     while (['const', 'unsigned', 'signed'].includes(String(this.peek().value))) {
       if (this.peek().value === 'const') isConst = true;
+      else sign = String(this.peek().value);
       this.pos++;
     }
 
-    const baseTok = this.consume();
-    const baseName = String(baseTok.value);
+    const implicitInt = sign && !['int','long','short','char'].includes(String(this.peek().value));
+    const baseName = implicitInt ? 'int' : String(this.consume().value);
 
     if (this.typeAliases.has(baseName)) {
       const aliased = this.typeAliases.get(baseName)!;
@@ -117,6 +119,8 @@ export class CppParser {
     } else if (base === 'short' && this.peek().value === 'int') {
       this.pos++;
     }
+
+    if (sign === 'unsigned' && base !== 'char') base = 'unsigned ' + base;
 
     const args: TypeSpec[] = [];
     let sizeArg: number | undefined;
@@ -993,7 +997,9 @@ export class CppParser {
       return {
         kind: 'Literal',
         value: tok.value,
-        cppType: tok.isFloat ? 'double' : tok.wide || Number(tok.value) > 2147483647 ? 'long long' : 'int',
+        cppType: tok.isFloat ? 'double' : tok.unsigned
+          ? tok.wide || Number(tok.value) > 4294967295 ? 'unsigned long long' : 'unsigned int'
+          : tok.wide || Number(tok.value) > 2147483647 ? 'long long' : 'int',
         line: tok.line,
       };
     }
