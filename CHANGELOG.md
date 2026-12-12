@@ -61,8 +61,8 @@ flowchart LR
 | **v3.7.1** | 2026-12-09 | Git history | 77c90b0, ebc2934 | Python trace accuracy, snapshot reuse and license update |
 | **v3.7.2** | 2026-12-11 | Git history | 76e90d0, 782823d, e13cd2d, e7b3977 | Pyodide integrity checks, worker cancellation and OIE input limits |
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
-| **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
 | **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
+| **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
 
 ---
 
@@ -402,15 +402,6 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
-### 3.8.1.1 — OIE navigation label
-
-- **Date:** 2026-12-12
-- **Commit:** [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2)
-
-- The upper-right OIE link now reads “VisualMania general” instead of “VisualMania completo”. Its destination and mobile label are unchanged.
-
----
-
 ### 3.8.1 — C++ numeric accuracy, native OIE answers and repeatable stress tests
 
 - **Date:** 2026-12-12
@@ -420,6 +411,15 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - **Versus:** Choose from twelve input formats and configure a seed, size and value bounds, edge cases, duplicates, sorting and a limit of up to 1,000 distinct inputs. The search reports the actual count. For numbers, strings and arrays, it can reduce a failing input before replaying both programs with full traces. Errors and execution limits stop the search separately from output differences.
 - **Performance and examples:** C++ and fast Python skip step snapshots during stress searches. Both Fibonacci examples allocate the memo table from the input size so `n = 12` stays in bounds. Growth measurements keep full event counts and display the correct size for each row.
 - **Verification:** [GitHub Actions](https://github.com/undht/VisualMania/actions/runs/48979319065) passed all 142 Node tests, 15 Python tests, native comparisons and both edition builds. Run `npm run generate:oie` after changing reference programs or input templates. The native suite checks for stale answers.
+
+---
+
+### 3.8.1.1 — OIE navigation label
+
+- **Date:** 2026-12-12
+- **Commit:** [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2)
+
+- The upper-right OIE link now reads “VisualMania general” instead of “VisualMania completo”. Its destination and mobile label are unchanged.
 
 ---
 
