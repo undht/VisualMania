@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { executeCppTrace } from '../src/engines/cpp/tracer';
+import { analyzeConditionLine } from '../src/oie/oieLogicEval';
+import { getStepLine, resolveStepState } from '../src/types/traceHelpers';
 import { OIE_LESSONS } from '../src/oie/oieCurriculum';
 import { getCachedTheoryForLesson, loadTheoryForLesson } from '../src/oie/theory';
 
@@ -45,4 +48,39 @@ test('Both editions render the VM VisualMania BrandLogo and Standard includes an
   assert.equal(oieTopBar.includes('>\n              V\n            </span>'), false);
   assert.ok(guide.includes('onStartTour'), 'GuideModal should offer the interactive interface tour');
   assert.ok(tour.includes('<CatMascot'), 'StandardMascotTour should render animated CatMascot');
+});
+
+test('same-line if (cond) stmt; emits a single step and evaluates pre-mutation condition accurately', () => {
+  const code = [
+    '#include <iostream>',
+    'using namespace std;',
+    'int main() {',
+    '  int lo = 0;',
+    '  int x = 3;',
+    '  if (x > lo) lo = x;',
+    '  if (x > lo) lo = 99;',
+    '  cout << lo;',
+    '  return 0;',
+    '}',
+  ].join('\n');
+  const trace = executeCppTrace(code, '');
+  assert.equal(trace.status, 'ok');
+  assert.equal(trace.fullStdout, '3');
+
+  const line6Steps = trace.steps
+    .map((_, idx) => idx)
+    .filter((idx) => getStepLine(trace, idx) === 6);
+  assert.equal(line6Steps.length, 1, 'Expected single step for true inline if');
+
+  const line7Steps = trace.steps
+    .map((_, idx) => idx)
+    .filter((idx) => getStepLine(trace, idx) === 7);
+  assert.equal(line7Steps.length, 1, 'Expected single step for false inline if');
+
+  const prev = resolveStepState(trace, line6Steps[0] - 1)!;
+  const cond = analyzeConditionLine('  if (x > lo) lo = x;', prev.activeVarVids, trace.valuePool);
+  assert.ok(cond && cond.overall === true);
+
+  const parenCond = analyzeConditionLine('  if (x > 0) foo(x);', prev.activeVarVids, trace.valuePool);
+  assert.ok(parenCond && parenCond.overall === true);
 });

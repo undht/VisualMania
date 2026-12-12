@@ -20,8 +20,29 @@ export const OieConceptVisuals = React.memo(function OieConceptVisuals() {
     const resolved = resolveStepState(trace, stepIndex);
     if (!resolved) return { cond: null, forInfo: null };
     const lineText = getTraceSourceLines(trace)[resolved.step.line - 1] ?? '';
+    const nk = resolved.step.narration.key;
+    const isCondEvalStep =
+      nk === 'narr.ifTrue' ||
+      nk === 'narr.ifFalse' ||
+      nk === 'narr.whileTrue' ||
+      nk === 'narr.whileFalse' ||
+      nk === 'narr.forCheckTrue' ||
+      nk === 'narr.forCheckFalse';
+    let condVars = resolved.activeVarVids;
+    if (!isCondEvalStep && stepIndex > 0 && /^\s*(?:else\s+if|if)\s*\(/.test(lineText)) {
+      const prevResolved = resolveStepState(trace, stepIndex - 1);
+      const curTop = resolved.callStack[resolved.callStack.length - 1];
+      const prevTop = prevResolved?.callStack[prevResolved.callStack.length - 1];
+      if (
+        prevResolved &&
+        prevResolved.callStack.length === resolved.callStack.length &&
+        prevTop?.frameId === curTop?.frameId
+      ) {
+        condVars = prevResolved.activeVarVids;
+      }
+    }
     return {
-      cond: analyzeConditionLine(lineText, resolved.activeVarVids, trace.valuePool),
+      cond: analyzeConditionLine(lineText, condVars, trace.valuePool),
       forInfo: analyzeForLoop(trace, stepIndex),
     };
   }, [trace, stepIndex]);

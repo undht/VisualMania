@@ -73,15 +73,17 @@ export const ResizeDivider = React.memo(function ResizeDivider({
       onTouchStart={startDrag}
       onDoubleClick={onReset}
       title={t(locale, 'panel.dragResize')}
-      className={`group relative shrink-0 select-none flex items-center justify-center ${
-        isVertical ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize'
+      className={`group relative shrink-0 select-none flex items-center justify-center transition-colors ${
+        isVertical ? 'w-2.5 cursor-col-resize' : 'h-2.5 cursor-row-resize'
       }`}
     >
       <div
-        className={`pointer-events-none rounded-full ${
-          isVertical ? 'w-[2px] h-5 group-hover:h-10' : 'h-[2px] w-5 group-hover:w-10'
-        } ${dragging ? '' : 'bg-active group-hover:bg-accent-primary'}`}
-        style={dragging ? { backgroundColor: 'var(--accent-primary)' } : undefined}
+        className={`pointer-events-none rounded-full transition-all duration-150 ${
+          isVertical ? 'w-[3px] h-8 group-hover:h-14' : 'h-[3px] w-8 group-hover:w-14'
+        }`}
+        style={{
+          backgroundColor: dragging ? 'var(--accent-primary)' : 'var(--border-active)',
+        }}
       />
     </div>
   );

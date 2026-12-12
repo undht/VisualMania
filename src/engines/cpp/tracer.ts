@@ -3284,12 +3284,26 @@ export function executeCppTrace(
         const muts: MutationRecord[] = [];
         const condVid = expectVid(evalExpr(stmt.cond, muts), stmt.line);
         const passed = isTruthyVid(condVid);
-        snapshotStep(
-          stmt.line,
-          'line',
-          { key: passed ? 'narr.ifTrue' : 'narr.ifFalse' },
-          muts
-        );
+        const activeBranch = passed ? stmt.thenBranch : stmt.elseBranch;
+        const isInlineSimpleBranch =
+          muts.length === 0 &&
+          activeBranch != null &&
+          activeBranch.line === stmt.line &&
+          (activeBranch.kind === 'ExprStmt' ||
+            activeBranch.kind === 'CoutStmt' ||
+            activeBranch.kind === 'CinStmt' ||
+            activeBranch.kind === 'ReturnStmt' ||
+            activeBranch.kind === 'BreakStmt' ||
+            activeBranch.kind === 'ContinueStmt' ||
+            activeBranch.kind === 'VarDecl');
+        if (!isInlineSimpleBranch) {
+          snapshotStep(
+            stmt.line,
+            'line',
+            { key: passed ? 'narr.ifTrue' : 'narr.ifFalse' },
+            muts
+          );
+        }
         if (passed) return execStmt(stmt.thenBranch);
         if (stmt.elseBranch) return execStmt(stmt.elseBranch);
         return null;

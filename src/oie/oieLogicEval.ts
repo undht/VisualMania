@@ -126,10 +126,23 @@ function splitTopLevel(expr: string, sep: '&&' | '||'): string[] {
 export function analyzeConditionLine(line: string, vars: Record<string, number>, pool: readonly TraceValue[]): CondVisual | null {
   // The optional teaching overlay runs synchronously during playback.
   if (line.length > 4096) return null;
-  const m = line.match(/^\s*(else\s+if|if|while|for)\s*\((.*)\)/);
-  if (!m) return null;
-  const kind = (m[1].replace(/\s+/g, ' ') as CondVisual['kind']);
-  let expr = m[2].trim();
+  const head = line.match(/^\s*(else\s+if|if|while|for)\s*\(/);
+  if (!head) return null;
+  let depth = 1;
+  let endIdx = -1;
+  for (let i = head[0].length; i < line.length; i++) {
+    if (line[i] === '(') depth++;
+    else if (line[i] === ')') {
+      depth--;
+      if (depth === 0) {
+        endIdx = i;
+        break;
+      }
+    }
+  }
+  if (endIdx < 0) return null;
+  const kind = (head[1].replace(/\s+/g, ' ') as CondVisual['kind']);
+  let expr = line.slice(head[0].length, endIdx).trim();
   if (kind === 'for') {
     const parts = expr.split(';');
     if (parts.length < 2) return null;

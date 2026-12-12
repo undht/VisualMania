@@ -34,7 +34,7 @@ import { LimitSettings } from './LimitSettings';
 
 const BLOCKS: OieBlockId[] = ['basics', 'structures', 'techniques'];
 
-export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: () => void }) {
+export const TopBar = React.memo(function TopBar({ onAfterRun, mascotEnabled = true, onToggleMascot }: { onAfterRun?: () => void; mascotEnabled?: boolean; onToggleMascot?: () => void }) {
   const theme = useWorkbenchStore((s) => s.theme);
   const presetId = useWorkbenchStore((s) => s.selectedPresetId);
   const predict = useWorkbenchStore((s) => s.predictMode);
@@ -282,6 +282,25 @@ export const TopBar = React.memo(function TopBar({ onAfterRun }: { onAfterRun?: 
         </div>
 
         <div className="flex items-center gap-1">
+          {onToggleMascot && (
+            <button
+              type="button"
+              aria-pressed={mascotEnabled}
+              onClick={onToggleMascot}
+              title={mascotEnabled ? 'Ocultar gatito asistente' : 'Mostrar gatito asistente'}
+              aria-label={mascotEnabled ? 'Ocultar gatito asistente' : 'Mostrar gatito asistente'}
+              className={`h-7 px-2 text-[12px] font-medium rounded inline-flex items-center gap-1 ${
+                mascotEnabled
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary hover:bg-hover'
+              }`}
+            >
+              <svg viewBox="0 0 19 14" width="14" height="10" shapeRendering="crispEdges" aria-hidden="true">
+                <path d="M2 1h1v1h-1zM16 1h1v1h-1zM2 2h2v1h-2zM15 2h2v1h-2zM2 3h3v1h-3zM14 3h3v1h-3zM2 4h15v8h-15zM3 12h13v1h-13z" fill="currentColor" opacity="0.85" />
+                <path d="M4 7h2v2h-2zM13 7h2v2h-2z" fill="var(--bg-canvas)" />
+              </svg>
+            </button>
+          )}
           <LimitSettings />
           <button
             type="button"

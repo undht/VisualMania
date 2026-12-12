@@ -388,6 +388,7 @@ interface CodeEditorPanelProps {
   enableTemplateButton?: boolean;
   enableConceptZoom?: boolean;
   onResetTemplate?: () => void;
+  overlaySlot?: React.ReactNode;
 }
 
 const CLEAN_CPP_TEMPLATE = `#include <iostream>
@@ -404,6 +405,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   enableTemplateButton = false,
   enableConceptZoom = false,
   onResetTemplate,
+  overlaySlot,
 }: CodeEditorPanelProps) {
   const code = useWorkbenchStore((s) => s.code);
   const language = useWorkbenchStore((s) => s.language);
@@ -725,7 +727,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
   const fileLabel = language === 'python' ? 'Solution.py' : 'Solution.cpp';
 
   return (
-    <div className="h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
+    <div className="relative h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
       <PanelHeader
         icon={<CodeIcon className="w-3.5 h-3.5" />}
         title={fileLabel}
@@ -832,6 +834,7 @@ export const CodeEditorPanel = React.memo(function CodeEditorPanel({
           setCodeViewMode={setCodeViewMode}
         />
       )}
+      {overlaySlot}
     </div>
   );
 });

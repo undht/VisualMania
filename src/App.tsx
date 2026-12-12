@@ -263,8 +263,15 @@ export default function App() {
     togglePlay,
   ]);
 
+  const codeOverlay =
+    mascotEnabled && !versusMode ? (
+      <Suspense fallback={null}>
+        <StandardCatCompanion hidden={guideOpen || tourOpen} onOpenTour={() => setTourOpen(true)} />
+      </Suspense>
+    ) : null;
+
   const renderMaximizedContent = () => {
-    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableConceptZoom />;
+    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableConceptZoom overlaySlot={codeOverlay} />;
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
@@ -473,7 +480,7 @@ export default function App() {
                     if (!rect || rect.width <= 0) return;
                     setLayoutPct(
                       'leftPanePct',
-                      clampPct(((clientX - rect.left) / rect.width) * 100, 26, 74)
+                      clampPct(((clientX - rect.left) / rect.width) * 100, 20, 80)
                     );
                   }}
                 />
@@ -494,7 +501,7 @@ export default function App() {
                       : 'lc-card min-h-[280px] lg:min-h-0 shrink-0'
                   }
                 >
-                  <CodeEditorPanel isMaximized={false} enableConceptZoom />
+                  <CodeEditorPanel isMaximized={false} enableConceptZoom overlaySlot={codeOverlay} />
                 </div>
 
                 {isDesktop && !drawerCollapsed && (
@@ -506,7 +513,7 @@ export default function App() {
                       if (!rect || rect.height <= 0) return;
                       setLayoutPct(
                         'codePanePct',
-                        clampPct(((clientY - rect.top) / rect.height) * 100, 28, 88)
+                        clampPct(((clientY - rect.top) / rect.height) * 100, 20, 88)
                       );
                     }}
                   />
@@ -527,13 +534,6 @@ export default function App() {
 
           <TimelineBar />
         </>
-      )}
-
-      {/* Opt-in pixel cat step assistant (0 RAM until enabled in TopBar) */}
-      {mascotEnabled && !versusMode && (
-        <Suspense fallback={null}>
-          <StandardCatCompanion hidden={guideOpen || tourOpen} onOpenTour={() => setTourOpen(true)} />
-        </Suspense>
       )}
 
       {/* Opt-in corner guide button (0 RAM until opened) */}

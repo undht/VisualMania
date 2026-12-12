@@ -8,7 +8,7 @@ import { STANDARD_EDITION_HOST, STANDARD_EDITION_URL } from './oie/oieConfig';
 import { OIE_LESSONS, getOieLessonById } from './oie/oieCurriculum';
 import { OieLessonPanel } from './oie/OieLessonPanel';
 import { OieConceptVisuals } from './oie/OieConceptVisuals';
-import { OieCatCompanion } from './oie/OieCatCompanion';
+import { OIE_OPEN_COMPANION_EVENT, OieCatCompanion } from './oie/OieCatCompanion';
 import { NarrationBar } from './components/NarrationBar';
 import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
 import { ResizeDivider } from './components/ResizeDivider';
@@ -114,6 +114,22 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [leftTab, setLeftTab] = useState<LeftTab>('lesson');
   const [guideOpen, setGuideOpen] = useState(false);
+  const [oieMascotEnabled, setOieMascotEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      return window.localStorage.getItem('vm_oie_cat_enabled_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const setOieMascotPersist = (next: boolean) => {
+    setOieMascotEnabled(next);
+    try {
+      window.localStorage.setItem('vm_oie_cat_enabled_v1', next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  };
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
@@ -127,8 +143,17 @@ export default function App() {
 
   useEffect(() => {
     const warn = () => setNotice('storage');
+    const openCat = () => {
+      setOieMascotPersist(true);
+      const st = useWorkbenchStore.getState();
+      if (st.maximizedPanel && st.maximizedPanel !== 'code') st.toggleMaximize(null);
+    };
     window.addEventListener('vm-storage-error', warn);
-    return () => window.removeEventListener('vm-storage-error', warn);
+    window.addEventListener(OIE_OPEN_COMPANION_EVENT, openCat);
+    return () => {
+      window.removeEventListener('vm-storage-error', warn);
+      window.removeEventListener(OIE_OPEN_COMPANION_EVENT, openCat);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -277,8 +302,21 @@ export default function App() {
     togglePlay,
   ]);
 
+  const codeOverlay = oieMascotEnabled ? (
+    <OieCatCompanion
+      hidden={guideOpen}
+      onOpenTour={() => setGuideOpen(true)}
+      onRemove={() => {
+        setOieMascotPersist(false);
+        useWorkbenchStore
+          .getState()
+          .showToast('Gatito ocultado. Pulsa el icono del gatito arriba para volver a mostrarlo.', 'info');
+      }}
+    />
+  ) : null;
+
   const renderMaximizedContent = () => {
-    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableTemplateButton enableConceptZoom onResetTemplate={() => setActiveOieExercise(null)} />;
+    if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableTemplateButton enableConceptZoom onResetTemplate={() => setActiveOieExercise(null)} overlaySlot={codeOverlay} />;
     if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
@@ -316,7 +354,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
-      <TopBar onAfterRun={() => setLeftTab('visualizer')} />
+      <TopBar onAfterRun={() => setLeftTab('visualizer')} mascotEnabled={oieMascotEnabled} onToggleMascot={() => setOieMascotPersist(!oieMascotEnabled)} />
 
       {notice && (
         <div
@@ -448,7 +486,7 @@ export default function App() {
                     if (!rect || rect.width <= 0) return;
                     setLayoutPct(
                       'leftPanePct',
-                      clampPct(((clientX - rect.left) / rect.width) * 100, 26, 74)
+                      clampPct(((clientX - rect.left) / rect.width) * 100, 20, 80)
                     );
                   }}
                 />
@@ -469,7 +507,7 @@ export default function App() {
                       : 'lc-card min-h-[280px] lg:min-h-0 shrink-0'
                   }
                 >
-                  <CodeEditorPanel isMaximized={false} enableTemplateButton enableConceptZoom onResetTemplate={() => setActiveOieExercise(null)} />
+                  <CodeEditorPanel isMaximized={false} enableTemplateButton enableConceptZoom onResetTemplate={() => setActiveOieExercise(null)} overlaySlot={codeOverlay} />
                 </div>
 
                 {isDesktop && !drawerCollapsed && (
@@ -481,7 +519,7 @@ export default function App() {
                       if (!rect || rect.height <= 0) return;
                       setLayoutPct(
                         'codePanePct',
-                        clampPct(((clientY - rect.top) / rect.height) * 100, 28, 88)
+                        clampPct(((clientY - rect.top) / rect.height) * 100, 20, 88)
                       );
                     }}
                   />
@@ -508,9 +546,6 @@ export default function App() {
             )}
           </div>
       </>
-
-      {/* Always-present OIE corner companion (Clippy/Clawd style, non-distracting) */}
-      <OieCatCompanion hidden={guideOpen} onOpenTour={() => setGuideOpen(true)} />
 
       {guideOpen && (
         <Suspense fallback={null}>

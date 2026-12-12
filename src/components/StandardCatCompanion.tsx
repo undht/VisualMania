@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useCatDock } from '../hooks/useCatDock';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { getStepLine } from '../types/traceHelpers';
 import { OPEN_COMPANION_EVENT, translateError } from '../utils/errorTranslator';
@@ -7,6 +8,7 @@ import { CatMascot, type CatPose } from './CatMascot';
 import { ChevronLeftIcon, ChevronRightIcon, XIcon, ZapIcon } from './Icons';
 
 const COLLAPSED_KEY = 'vm_std_cat_collapsed_v1';
+const CAT_SIZE = 44;
 
 interface StandardCatCompanionProps {
   hidden?: boolean;
@@ -29,6 +31,7 @@ export default React.memo(function StandardCatCompanion({
   const stepBackward = useWorkbenchStore((s) => s.stepBackward);
   const setCodeViewMode = useWorkbenchStore((s) => s.setCodeViewMode);
   const toggleMascot = useWorkbenchStore((s) => s.toggleMascot);
+  const showToast = useWorkbenchStore((s) => s.showToast);
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -46,9 +49,12 @@ export default React.memo(function StandardCatCompanion({
   const trackStep = !hidden && !collapsed && (followSteps || (predictMode && pendingPredictionStep !== null));
   const stepIndex = useWorkbenchStore((s) => (trackStep ? s.stepIndex : -1));
 
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const lastTraceRef = useRef(trace);
   const lastStepRef = useRef(stepIndex);
   const en = locale === 'en';
+
+  const dock = useCatDock('vm_std_cat', CAT_SIZE);
 
   const setCollapsedPersist = (next: boolean) => {
     setCollapsed(next);
@@ -57,6 +63,17 @@ export default React.memo(function StandardCatCompanion({
     } catch {
       // ignore
     }
+  };
+
+  const handleRemoveCat = () => {
+    dock.setMenuOpen(false);
+    toggleMascot();
+    showToast(
+      en
+        ? 'Cat hidden. Click the cat icon in the top bar anytime to bring it back.'
+        : 'Gatito ocultado. Pulsa el icono del gatito en la barra superior para volver a mostrarlo.',
+      'info'
+    );
   };
 
   useEffect(() => {
@@ -217,24 +234,63 @@ export default React.memo(function StandardCatCompanion({
     if (friendlyError) pose = 'alert';
     else if (isRunning || isRunningBatch) pose = 'thinking';
   }
+  if (dock.dragging) pose = 'jump';
 
   if (hidden) return null;
 
   const totalSteps = trace?.steps.length ?? 0;
 
+  const handleCatClick = () => {
+    if (dock.consumeJustDragged()) return;
+    if (dock.menuOpen) {
+      dock.setMenuOpen(false);
+      return;
+    }
+    if (collapsed) setCollapsedPersist(false);
+    else requestNextTip();
+  };
+
+  const resizeHandlePosClass = dock.placeBelow
+    ? dock.alignLeft
+      ? 'bottom-0 right-0 cursor-nwse-resize'
+      : 'bottom-0 left-0 cursor-nesw-resize'
+    : dock.alignLeft
+    ? 'top-0 right-0 cursor-nesw-resize'
+    : 'top-0 left-0 cursor-nwse-resize';
+
   return (
     <div
-      className="fixed bottom-[52px] right-12 z-40 flex flex-col items-end gap-1.5 pointer-events-none select-none"
+      ref={dock.rootRef}
+      className={`absolute z-30 flex gap-1.5 pointer-events-none select-none ${
+        dock.placeBelow ? 'flex-col-reverse' : 'flex-col'
+      } ${dock.alignLeft ? 'items-start' : 'items-end'}`}
+      style={{ right: dock.pos.right, bottom: dock.pos.bottom }}
       aria-live="polite"
     >
       {!collapsed && (
         <div
-          className="pointer-events-auto w-[min(90vw,312px)] rounded-lg border bg-elevated text-primary shadow-xl overflow-hidden flex flex-col"
-          style={{ borderColor: friendlyError ? accent : 'var(--border-active)' }}
+          ref={cardRef}
+          className="pointer-events-auto relative rounded-lg border bg-elevated text-primary shadow-xl overflow-hidden flex flex-col"
+          style={{
+            width: `min(calc(100cqw - 24px), ${dock.bubbleSize.w}px)`,
+            maxWidth: 'calc(100vw - 40px)',
+            height: dock.bubbleSize.h ? `${dock.bubbleSize.h}px` : undefined,
+            borderColor: friendlyError ? accent : 'var(--border-active)',
+          }}
         >
-          <div className="px-2.5 py-1.5 bg-panel border-b border-subtle flex items-center justify-between gap-2">
+          {/* Resize grip handle */}
+          <div
+            onPointerDown={(e) => dock.onBubbleResizePointerDown(e, cardRef.current)}
+            onDoubleClick={dock.resetBubbleSize}
+            title={en ? 'Drag to resize · Double-click to reset' : 'Arrastra para redimensionar · Doble clic para restablecer'}
+            className={`absolute z-10 w-3.5 h-3.5 flex items-center justify-center opacity-50 hover:opacity-100 ${resizeHandlePosClass}`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
+          </div>
+
+          <div className="px-2.5 py-1.5 bg-panel border-b border-subtle flex items-center justify-between gap-2 shrink-0">
             <span
-              className="text-[10.5px] font-mono font-semibold tracking-tight truncate"
+              className="text-[10.5px] font-mono font-semibold tracking-tight truncate pl-1"
               style={{ color: accent }}
               title={badge}
             >
@@ -275,7 +331,7 @@ export default React.memo(function StandardCatCompanion({
             </div>
           </div>
 
-          <div className="px-3 py-2.5 flex flex-col gap-1.5 text-[12px] leading-snug">
+          <div className="px-3 py-2.5 flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 text-[12px] leading-snug">
             <div className="font-semibold text-primary">{headline}</div>
             <p className="m-0 text-[11.5px] text-secondary leading-relaxed">{body}</p>
 
@@ -285,7 +341,7 @@ export default React.memo(function StandardCatCompanion({
               </code>
             )}
 
-            <div className="pt-1 flex items-center justify-between gap-2 border-t border-subtle/70">
+            <div className="mt-auto pt-1 flex items-center justify-between gap-2 border-t border-subtle/70">
               <div className="flex items-center gap-1">
                 {friendlyError ? (
                   <>
@@ -305,23 +361,14 @@ export default React.memo(function StandardCatCompanion({
                     </button>
                   </>
                 ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={requestNextTip}
-                      className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[10.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1"
-                    >
-                      <ZapIcon className="w-3 h-3" />
-                      <span>{en ? 'Tip' : 'Consejo'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleMascot}
-                      className="h-6 px-2 rounded text-[10px] text-muted hover:text-primary"
-                    >
-                      {en ? 'Disable' : 'Ocultar'}
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={requestNextTip}
+                    className="h-6 px-2 rounded bg-panel border border-subtle hover:border-active text-[10.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1"
+                  >
+                    <ZapIcon className="w-3 h-3" />
+                    <span>{en ? 'Tip' : 'Consejo'}</span>
+                  </button>
                 )}
               </div>
 
@@ -352,13 +399,70 @@ export default React.memo(function StandardCatCompanion({
         </div>
       )}
 
+      {/* Right-click context menu */}
+      {dock.menuOpen && (
+        <div
+          role="menu"
+          className="pointer-events-auto min-w-[168px] rounded-md border border-active bg-elevated text-primary shadow-2xl py-1 text-[11.5px] flex flex-col"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              dock.setMenuOpen(false);
+              setCollapsedPersist(!collapsed);
+            }}
+            className="px-3 py-1.5 text-left hover:bg-hover text-primary"
+          >
+            {collapsed ? (en ? 'Open bubble' : 'Abrir bocadillo') : en ? 'Minimize bubble' : 'Minimizar bocadillo'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              dock.setMenuOpen(false);
+              onOpenTour();
+            }}
+            className="px-3 py-1.5 text-left hover:bg-hover text-primary"
+          >
+            {en ? 'Interactive tour' : 'Abrir Tour guiado'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={dock.resetDock}
+            className="px-3 py-1.5 text-left hover:bg-hover text-secondary hover:text-primary"
+          >
+            {en ? 'Reset position & size' : 'Restablecer posición'}
+          </button>
+          <div className="my-1 border-t border-subtle" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleRemoveCat}
+            className="px-3 py-1.5 text-left hover:bg-hover font-medium"
+            style={{ color: 'var(--accent-danger)' }}
+          >
+            {en ? 'Remove cat' : 'Quitar gatito'}
+          </button>
+        </div>
+      )}
+
       <button
         type="button"
-        onClick={() => (collapsed ? setCollapsedPersist(false) : requestNextTip())}
-        title={collapsed ? (en ? 'Open assistant' : 'Abrir asistente') : en ? 'Next tip' : 'Siguiente consejo'}
+        onPointerDown={dock.onCatPointerDown}
+        onContextMenu={dock.onCatContextMenu}
+        onClick={handleCatClick}
+        title={
+          en
+            ? 'Click: tip/open · Drag: move · Right-click: options/remove'
+            : 'Clic: consejo/abrir · Arrastrar: mover · Clic derecho: opciones/quitar'
+        }
         aria-label={collapsed ? (en ? 'Open assistant' : 'Abrir asistente') : en ? 'Assistant tip' : 'Consejo del asistente'}
-        className="pointer-events-auto relative bg-transparent border-0 p-0 m-0 outline-none focus:outline-none cursor-pointer flex items-center justify-center transition-transform duration-150 hover:scale-105 active:scale-95"
-        style={{ outline: 'none', boxShadow: 'none' }}
+        className={`pointer-events-auto relative bg-transparent border-0 p-0 m-0 outline-none focus:outline-none flex items-center justify-center transition-transform duration-150 ${
+          dock.dragging ? 'cursor-grabbing scale-105' : 'cursor-grab hover:scale-105 active:scale-95'
+        }`}
+        style={{ outline: 'none', boxShadow: 'none', touchAction: 'none' }}
       >
         {collapsed && friendlyError && (
           <span
@@ -366,7 +470,7 @@ export default React.memo(function StandardCatCompanion({
             style={{ backgroundColor: accent }}
           />
         )}
-        <CatMascot size={46} pose={pose} />
+        <CatMascot size={CAT_SIZE} pose={pose} />
       </button>
     </div>
   );

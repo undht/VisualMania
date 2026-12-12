@@ -5,6 +5,7 @@ import {
   XIcon,
   ZapIcon,
 } from '../components/Icons';
+import { useCatDock } from '../hooks/useCatDock';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { getStepLine } from '../types/traceHelpers';
 import { OieCatMascot, type CatPose } from './OieCatMascot';
@@ -29,14 +30,18 @@ export const OIE_OPEN_COMPANION_EVENT = 'vm-oie-open-companion';
 
 const COLLAPSED_KEY = 'vm_oie_cat_collapsed_v1';
 
+const OIE_CAT_SIZE = 46;
+
 interface OieCatCompanionProps {
   hidden?: boolean;
   onOpenTour: () => void;
+  onRemove?: () => void;
 }
 
 export const OieCatCompanion = React.memo(function OieCatCompanion({
   hidden = false,
   onOpenTour,
+  onRemove,
 }: OieCatCompanionProps) {
   const trace = useWorkbenchStore((s) => s.trace);
   const isRunning = useWorkbenchStore((s) => s.isRunning);
@@ -68,8 +73,10 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
     getActiveOieExercise()
   );
 
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const lastTraceRef = useRef(trace);
   const lastStepRef = useRef(stepIndex);
+  const dock = useCatDock('vm_oie_cat', OIE_CAT_SIZE);
 
   const setCollapsedPersist = (next: boolean) => {
     setCollapsed(next);
@@ -310,6 +317,7 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
     else if (verdict?.kind === 'wa' || verdict?.kind === 'quiz_wrong') pose = 'wrong';
     else if (isRunning || isRunningBatch) pose = 'thinking';
   }
+  if (dock.dragging) pose = 'jump';
 
   if (hidden) return null;
 
@@ -317,6 +325,11 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
   const hasUnreadAlert = Boolean(friendlyError || verdict);
 
   const handleCatClick = () => {
+    if (dock.consumeJustDragged()) return;
+    if (dock.menuOpen) {
+      dock.setMenuOpen(false);
+      return;
+    }
     if (collapsed) {
       setCollapsedPersist(false);
     } else {
@@ -324,24 +337,48 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
     }
   };
 
+  const resizeHandlePosClass = dock.placeBelow
+    ? dock.alignLeft
+      ? 'bottom-0 right-0 cursor-nwse-resize'
+      : 'bottom-0 left-0 cursor-nesw-resize'
+    : dock.alignLeft
+    ? 'top-0 right-0 cursor-nesw-resize'
+    : 'top-0 left-0 cursor-nwse-resize';
+
   return (
     <div
-      className="fixed bottom-[68px] right-3 z-40 flex flex-col items-end gap-1.5 pointer-events-none select-none"
+      ref={dock.rootRef}
+      className={`absolute z-30 flex gap-1.5 pointer-events-none select-none ${
+        dock.placeBelow ? 'flex-col-reverse' : 'flex-col'
+      } ${dock.alignLeft ? 'items-start' : 'items-end'}`}
+      style={{ right: dock.pos.right, bottom: dock.pos.bottom }}
       aria-live="polite"
     >
-      {/* Compact, non-distracting speech card */}
+      {/* Compact, resizable speech card */}
       {!collapsed && (
         <div
-          className="pointer-events-auto w-[min(90vw,318px)] rounded-lg border bg-elevated text-primary shadow-xl overflow-hidden flex flex-col"
+          ref={cardRef}
+          className="pointer-events-auto relative rounded-lg border bg-elevated text-primary shadow-xl overflow-hidden flex flex-col"
           style={{
+            width: `min(calc(100vw - 40px), ${dock.bubbleSize.w}px)`,
+            height: dock.bubbleSize.h ? `${dock.bubbleSize.h}px` : undefined,
             borderColor:
               friendlyError || verdict?.kind === 'ac' || verdict?.kind === 'wa'
                 ? accent
                 : 'var(--border-active)',
           }}
         >
+          <div
+            onPointerDown={(e) => dock.onBubbleResizePointerDown(e, cardRef.current)}
+            onDoubleClick={dock.resetBubbleSize}
+            title="Arrastra para redimensionar · Doble clic para restablecer"
+            className={`absolute z-10 w-3.5 h-3.5 flex items-center justify-center opacity-50 hover:opacity-100 ${resizeHandlePosClass}`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-secondary" />
+          </div>
+
           {/* Slim header */}
-          <div className="px-2.5 py-1.5 bg-panel border-b border-subtle flex items-center justify-between gap-2">
+          <div className="px-2.5 py-1.5 bg-panel border-b border-subtle flex items-center justify-between gap-2 shrink-0">
             <span
               className="text-[10.5px] font-mono font-semibold tracking-tight truncate"
               style={{ color: accent }}
@@ -393,7 +430,7 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
           </div>
 
           {/* Concise message body */}
-          <div className="px-3 py-2.5 flex flex-col gap-1.5 text-[12px] leading-snug">
+          <div className="px-3 py-2.5 flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5 text-[12px] leading-snug">
             <div className="font-semibold text-primary">{headline}</div>
             <p className="m-0 text-[11.5px] text-secondary leading-relaxed">{body}</p>
 
@@ -475,20 +512,74 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
         </div>
       )}
 
-      {/* Always-present docked pixel cat — NO button border, NO box background, NO default outline */}
+      {/* Right-click context menu */}
+      {dock.menuOpen && (
+        <div
+          role="menu"
+          className="pointer-events-auto min-w-[168px] rounded-md border border-active bg-elevated text-primary shadow-2xl py-1 text-[11.5px] flex flex-col"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              dock.setMenuOpen(false);
+              setCollapsedPersist(!collapsed);
+            }}
+            className="px-3 py-1.5 text-left hover:bg-hover text-primary"
+          >
+            {collapsed ? 'Abrir bocadillo' : 'Minimizar bocadillo'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              dock.setMenuOpen(false);
+              onOpenTour();
+            }}
+            className="px-3 py-1.5 text-left hover:bg-hover text-primary"
+          >
+            Abrir Tour guiado
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={dock.resetDock}
+            className="px-3 py-1.5 text-left hover:bg-hover text-secondary hover:text-primary"
+          >
+            Restablecer posición
+          </button>
+          {onRemove && (
+            <>
+              <div className="my-1 border-t border-subtle" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  dock.setMenuOpen(false);
+                  onRemove();
+                }}
+                className="px-3 py-1.5 text-left hover:bg-hover font-medium"
+                style={{ color: 'var(--accent-danger)' }}
+              >
+                Quitar gatito
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Draggable docked pixel cat inside code window */}
       <button
         type="button"
+        onPointerDown={dock.onCatPointerDown}
+        onContextMenu={dock.onCatContextMenu}
         onClick={handleCatClick}
-        title={
-          collapsed
-            ? 'Abrir asistente de C++'
-            : activeExercise
-            ? `Pedir pista para ${activeExercise.source} · ${activeExercise.title}`
-            : 'Haz clic para ver un consejo del tema'
-        }
+        title="Clic: pista/abrir · Arrastrar: mover · Clic derecho: opciones/quitar"
         aria-label={collapsed ? 'Abrir asistente de C++' : 'Pedir pista o consejo a la mascota OIE'}
-        className="pointer-events-auto relative bg-transparent border-0 p-0 m-0 outline-none focus:outline-none focus-visible:outline-none cursor-pointer flex items-center justify-center transition-transform duration-150 hover:scale-105 active:scale-95"
-        style={{ outline: 'none', boxShadow: 'none' }}
+        className={`pointer-events-auto relative bg-transparent border-0 p-0 m-0 outline-none focus:outline-none focus-visible:outline-none flex items-center justify-center transition-transform duration-150 ${
+          dock.dragging ? 'cursor-grabbing scale-105' : 'cursor-grab hover:scale-105 active:scale-95'
+        }`}
+        style={{ outline: 'none', boxShadow: 'none', touchAction: 'none' }}
       >
         {collapsed && hasUnreadAlert && (
           <span
@@ -496,7 +587,7 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
             style={{ backgroundColor: accent }}
           />
         )}
-        <OieCatMascot size={48} pose={pose} />
+        <OieCatMascot size={OIE_CAT_SIZE} pose={pose} />
       </button>
     </div>
   );
