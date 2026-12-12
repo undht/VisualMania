@@ -36,10 +36,9 @@ import {
 import { tags } from '@lezer/highlight';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
+import { getLineFirstSeenMaps } from '../utils/traceStepIndex';
 import {
   formatTraceValueShort,
-  getStepEventType,
-  getStepLine,
   resolveStepState,
 } from '../types/traceHelpers';
 import type { CodeViewMode, Locale, TracePayload, TraceValue } from '../types/trace';
@@ -188,21 +187,21 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
   const currentStep = resolved?.step ?? null;
+  const codeLines = useMemo(() => code.split('\n'), [code]);
 
   const sliceState = useMemo(() => {
     if (codeViewMode === 'full' || !trace || !currentStep || !resolved) {
       return { activeFnName: null as string | null, items: [], hiddenAheadCount: 0 };
     }
-    const codeLines = code.split('\n');
     const topFrame = resolved.callStack[resolved.callStack.length - 1];
     const activeFnName = topFrame?.functionName ?? null;
     const range = activeFnName ? trace.functionRanges[activeFnName] : undefined;
     if (!range) {
       if (codeViewMode === 'progressive') {
         const shownTop = new Set<number>();
-        for (let i = 0; i <= stepIndex; i++) {
-          const ln = getStepLine(trace, i);
-          if (ln >= 1 && ln <= codeLines.length) shownTop.add(ln);
+        const firstSeen = getLineFirstSeenMaps(trace).any;
+        for (const [ln, firstStep] of firstSeen) {
+          if (firstStep <= stepIndex && ln >= 1 && ln <= codeLines.length) shownTop.add(ln);
         }
         if (currentStep.line >= 1 && currentStep.line <= codeLines.length) shownTop.add(currentStep.line);
         if (currentStep.nextLine && currentStep.nextLine >= 1 && currentStep.nextLine <= codeLines.length) {
@@ -243,12 +242,10 @@ const FocusedCodeSlice = React.memo(function FocusedCodeSlice({
     }
 
     const shownLines = new Set<number>([range.startLine]);
-    for (let i = 0; i <= stepIndex; i++) {
-      const ln = getStepLine(trace, i);
-      if (ln >= range.startLine && ln <= range.endLine) {
-        if (getStepEventType(trace, i) !== 'call' || i === stepIndex) {
-          shownLines.add(ln);
-        }
+    const firstNonCall = getLineFirstSeenMaps(trace).nonCall;
+    for (const [ln, firstStep] of firstNonCall) {
+      if (firstStep <= stepIndex && ln >= range.startLine && ln <= range.endLine) {
+        shownLines.add(ln);
       }
     }
 

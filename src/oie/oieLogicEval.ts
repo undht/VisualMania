@@ -1,5 +1,6 @@
 import type { TracePayload, TraceValue } from '../types/trace';
 import { getArrayLength, getStepLine, readArrayElements } from '../types/traceHelpers';
+import { getTraceSourceLines } from '../utils/traceStepIndex';
 
 export interface CondClause {
   raw: string;
@@ -161,20 +162,84 @@ export function analyzeConditionLine(line: string, vars: Record<string, number>,
   return { kind, op, overall, clauses, reason };
 }
 
+interface ForHeaderMeta {
+  init: string;
+  cond: string;
+  inc: string;
+}
+
+interface ForLoopTraceCache {
+  stepCount: number;
+  headers: Map<number, ForHeaderMeta>;
+  visitsByLine: Map<number, number[]>;
+}
+
+const forLoopCache = new WeakMap<TracePayload, ForLoopTraceCache>();
+
+function getForLoopCache(trace: TracePayload): ForLoopTraceCache {
+  const stepCount = trace.steps.length;
+  let cached = forLoopCache.get(trace);
+  if (cached && cached.stepCount === stepCount) return cached;
+
+  const lines = getTraceSourceLines(trace);
+  const headers = new Map<number, ForHeaderMeta>();
+  for (let idx = 0; idx < lines.length; idx++) {
+    const raw = lines[idx];
+    if (!/^\s*for\s*\([^;]+;[^;]+;[^)]+\)/.test(raw)) continue;
+    const m = raw.match(/for\s*\(([^;]+);([^;]+);([^)]+)\)/);
+    if (m) {
+      headers.set(idx + 1, { init: m[1].trim(), cond: m[2].trim(), inc: m[3].trim() });
+    }
+  }
+
+  const visitsByLine = new Map<number, number[]>();
+  if (headers.size > 0) {
+    for (let i = 0; i < stepCount; i++) {
+      const ln = getStepLine(trace, i);
+      if (!headers.has(ln)) continue;
+      let arr = visitsByLine.get(ln);
+      if (!arr) {
+        arr = [];
+        visitsByLine.set(ln, arr);
+      }
+      arr.push(i);
+    }
+  }
+
+  cached = { stepCount, headers, visitsByLine };
+  forLoopCache.set(trace, cached);
+  return cached;
+}
+
+function countAtOrBefore(sorted: readonly number[] | undefined, target: number): number {
+  if (!sorted || sorted.length === 0) return 0;
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export function analyzeForLoop(trace: TracePayload, stepIndex: number): ForVisual | null {
-  const lines = trace.sourceCode.split('\n');
+  const cache = getForLoopCache(trace);
+  if (cache.headers.size === 0) return null;
   const curLn = getStepLine(trace, stepIndex);
   let forLn = -1;
   for (let ln = curLn; ln >= Math.max(1, curLn - 8); ln--) {
-    if (/^\s*for\s*\([^;]+;[^;]+;[^)]+\)/.test(lines[ln - 1] ?? '')) { forLn = ln; break; }
+    if (cache.headers.has(ln)) {
+      forLn = ln;
+      break;
+    }
   }
   if (forLn < 0) return null;
-  const m = (lines[forLn - 1] ?? '').match(/for\s*\(([^;]+);([^;]+);([^)]+)\)/);
-  if (!m) return null;
-  let visits = 0;
-  for (let i = 0; i <= stepIndex; i++) if (getStepLine(trace, i) === forLn) visits++;
+  const meta = cache.headers.get(forLn);
+  if (!meta) return null;
+  const visits = countAtOrBefore(cache.visitsByLine.get(forLn), stepIndex);
   const prevLn = stepIndex > 0 ? getStepLine(trace, stepIndex - 1) : -1;
   const phase: ForVisual['phase'] =
     curLn === forLn ? (visits <= 1 ? 'init' : prevLn > forLn ? 'inc' : 'cond') : 'body';
-  return { init: m[1].trim(), cond: m[2].trim(), inc: m[3].trim(), phase, iteration: Math.max(1, visits) };
+  return { init: meta.init, cond: meta.cond, inc: meta.inc, phase, iteration: Math.max(1, visits) };
 }

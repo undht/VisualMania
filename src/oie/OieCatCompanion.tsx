@@ -39,7 +39,6 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
   onOpenTour,
 }: OieCatCompanionProps) {
   const trace = useWorkbenchStore((s) => s.trace);
-  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const isRunning = useWorkbenchStore((s) => s.isRunning);
   const isRunningBatch = useWorkbenchStore((s) => s.isRunningBatch);
   const isPlaying = useWorkbenchStore((s) => s.isPlaying);
@@ -59,6 +58,8 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
     }
   });
   const [followSteps, setFollowSteps] = useState(true);
+  const trackStep = !hidden && !collapsed && (followSteps || (predictMode && pendingPredictionStep !== null));
+  const stepIndex = useWorkbenchStore((s) => (trackStep ? s.stepIndex : -1));
   const [showRawError, setShowRawError] = useState(false);
   const [verdict, setVerdict] = useState<OieVerdictDetail | null>(null);
   const [tipCursor, setTipCursor] = useState<number | null>(null);
@@ -144,7 +145,11 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
   }, [trace]);
 
   useEffect(() => {
-    if (stepIndex !== lastStepRef.current) {
+    if (stepIndex < 0) {
+      lastStepRef.current = -1;
+      return undefined;
+    }
+    if (lastStepRef.current >= 0 && stepIndex !== lastStepRef.current) {
       lastStepRef.current = stepIndex;
       setVerdict(null);
       setTipCursor(null);
@@ -153,6 +158,8 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
         const id = setTimeout(() => setTalkPulse(false), 650);
         return () => clearTimeout(id);
       }
+    } else {
+      lastStepRef.current = stepIndex;
     }
     return undefined;
   }, [stepIndex, isPlaying, followSteps, collapsed]);
@@ -204,8 +211,8 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
   }, [trace, isErrorTrace]);
 
   const stepInfo = useMemo(
-    () => (followSteps && !isErrorTrace ? explainCurrentStep(trace, stepIndex) : null),
-    [followSteps, isErrorTrace, trace, stepIndex]
+    () => (!collapsed && followSteps && !isErrorTrace && stepIndex >= 0 ? explainCurrentStep(trace, stepIndex) : null),
+    [collapsed, followSteps, isErrorTrace, trace, stepIndex]
   );
 
   const requestNextHintOrTip = () => {

@@ -1,5 +1,5 @@
 import type { Locale, ThemeMode, TracePayload } from '../types/trace';
-import type { GifEncodeRequest, GifEncodeResponse } from '../workers/gifExport.worker';
+import type { GifWorkerMessage, GifWorkerReply } from '../workers/gifExport.worker';
 import { type MuxedVideoChunk, muxWebmVideo } from './webmMuxer';
 import {
   type CodeToken,
@@ -1362,34 +1362,77 @@ function drawStudioFrame(params: {
   ctx.restore();
 }
 
-function encodeGifInWorker(
-  frames: ArrayBuffer[],
-  width: number,
-  height: number,
-  delayCs: number
-): Promise<ArrayBuffer> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('../workers/gifExport.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    const cleanup = () => {
-      try {
-        worker.terminate();
-      } catch {
-        // ignore
-      }
-    };
-    worker.onmessage = ({ data }: MessageEvent<GifEncodeResponse>) => {
-      cleanup();
-      resolve(data.gifBuffer);
-    };
-    worker.onerror = (err) => {
-      cleanup();
-      reject(new Error(err.message || 'GIF worker error'));
-    };
-    const req: GifEncodeRequest = { width, height, delayCs, frames };
-    worker.postMessage(req, frames);
+function createStreamingGifWorker(width: number, height: number, delayCs: number) {
+  const worker = new Worker(new URL('../workers/gifExport.worker.ts', import.meta.url), {
+    type: 'module',
   });
+  let disposed = false;
+  let pendingAck: { resolve: () => void; reject: (err: Error) => void } | null = null;
+  let pendingDone: { resolve: (buf: ArrayBuffer) => void; reject: (err: Error) => void } | null = null;
+
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      worker.terminate();
+    } catch {
+      // ignore
+    }
+  };
+
+  const failPending = (err: Error) => {
+    const ack = pendingAck;
+    const done = pendingDone;
+    pendingAck = null;
+    pendingDone = null;
+    cleanup();
+    ack?.reject(err);
+    done?.reject(err);
+  };
+
+  worker.onmessage = ({ data }: MessageEvent<GifWorkerReply>) => {
+    if (data.type === 'FRAME_ACK') {
+      const ack = pendingAck;
+      pendingAck = null;
+      ack?.resolve();
+    } else if (data.type === 'DONE') {
+      const done = pendingDone;
+      pendingDone = null;
+      cleanup();
+      done?.resolve(data.gifBuffer);
+    } else if (data.type === 'ERROR') {
+      failPending(new Error(data.message || 'GIF worker error'));
+    }
+  };
+
+  worker.onerror = (err) => {
+    failPending(new Error(err.message || 'GIF worker error'));
+  };
+
+  const initMsg: GifWorkerMessage = { type: 'INIT', width, height, delayCs };
+  worker.postMessage(initMsg);
+
+  return {
+    addFrame(rgba: ArrayBuffer): Promise<void> {
+      if (disposed) return Promise.reject(new Error('GIF worker already closed'));
+      return new Promise<void>((resolve, reject) => {
+        pendingAck = { resolve, reject };
+        const msg: GifWorkerMessage = { type: 'FRAME', rgba };
+        worker.postMessage(msg, [rgba]);
+      });
+    },
+    finish(): Promise<ArrayBuffer> {
+      if (disposed) return Promise.reject(new Error('GIF worker already closed'));
+      return new Promise<ArrayBuffer>((resolve, reject) => {
+        pendingDone = { resolve, reject };
+        const msg: GifWorkerMessage = { type: 'FINISH' };
+        worker.postMessage(msg);
+      });
+    },
+    abort(): void {
+      failPending(new Error('GIF export aborted'));
+    },
+  };
 }
 
 export interface StudioExportRunOptions {
@@ -1519,13 +1562,13 @@ export async function exportActiveVisualizerGif(
   const stepMs = Math.round(950 / speed);
   const delayCs = Math.max(8, Math.round(stepMs / subFramesPerStep / 10));
 
-  const rgbaFrames: ArrayBuffer[] = [];
   const offCanvas = document.createElement('canvas');
   offCanvas.width = width;
   offCanvas.height = height;
   const offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
   if (!offCtx) return false;
 
+  const gifSession = createStreamingGifWorker(width, height, delayCs);
   let prevCam: SmartCameraTarget = { cx: 0.5, cy: 0.5, zoom: 1 };
   let prevViz: RasterizedViz | null = null;
   const seenLines = new Set<number>();
@@ -1600,16 +1643,21 @@ export async function exportActiveVisualizerGif(
           });
         }
         const pixels = offCtx.getImageData(0, 0, width, height).data;
-        rgbaFrames.push(pixels.buffer.slice(0));
+        const frameBuf =
+          pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength
+            ? pixels.buffer
+            : pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+        await gifSession.addFrame(frameBuf);
       }
 
       if (prevViz && prevViz !== viz) prevViz.cleanup();
       prevViz = viz;
       prevCam = targetCam;
-      onProgress?.(Math.round(((i + 1) / indices.length) * 85));
+      onProgress?.(Math.round(((i + 1) / indices.length) * 95));
     }
   } catch (err) {
     aborted = true;
+    gifSession.abort();
     throw err;
   } finally {
     prevViz?.cleanup();
@@ -1622,7 +1670,7 @@ export async function exportActiveVisualizerGif(
     }
   }
 
-  const gifBuffer = await encodeGifInWorker(rgbaFrames, width, height, delayCs);
+  const gifBuffer = await gifSession.finish();
   onProgress?.(100);
   triggerDownload(new Blob([gifBuffer], { type: 'image/gif' }), filename);
   return true;

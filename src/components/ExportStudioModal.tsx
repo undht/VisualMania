@@ -58,6 +58,9 @@ export const ExportStudioModal = React.memo(function ExportStudioModal({
       return;
     }
 
+    if (st.isPlaying) {
+      useWorkbenchStore.setState({ isPlaying: false });
+    }
     setExporting(true);
     setProgress(2);
     try {

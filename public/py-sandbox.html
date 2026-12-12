@@ -12,6 +12,7 @@
   const SANDBOX_BASE = 'https://vm-sandbox.invalid/pyodide/';
   const assetMap = new Map();
   const loadedPackages = new Set();
+  const consumedWheels = new Set();
   let port = null;
   let pyodideInstance = null;
   let pyodideBootPromise = null;
@@ -42,6 +43,9 @@
     const entry = assetMap.get(fileName);
     if (!entry) {
       throw new TypeError('Blocked sandbox fetch: ' + fileName);
+    }
+    if (fileName.endsWith('.whl')) {
+      consumedWheels.add(fileName);
     }
     const copy = new Uint8Array(entry.bytes.byteLength);
     copy.set(entry.bytes);
@@ -132,6 +136,10 @@
         });
         await instance.runPythonAsync(tracerSource);
         pyodideInstance = instance;
+        // Release raw core WASM/stdlib/script buffers once Pyodide is initialized
+        for (const coreName of ['pyodide.asm.js', 'pyodide.js', 'pyodide.asm.wasm', 'python_stdlib.zip']) {
+          assetMap.delete(coreName);
+        }
         postToParent({ type: 'PYODIDE_STATUS', status: 'ready' });
         return instance;
       } finally {
@@ -154,6 +162,10 @@
     allowInternalFetch = true;
     try {
       await pyodide.loadPackage(missing);
+      for (const whl of consumedWheels) {
+        assetMap.delete(whl);
+      }
+      consumedWheels.clear();
     } finally {
       allowInternalFetch = false;
     }

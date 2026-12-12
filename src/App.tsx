@@ -28,20 +28,19 @@ function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-function PredictOverlayHost() {
+function PredictOverlayActive() {
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
-  const predictMode = useWorkbenchStore((s) => s.predictMode);
   const pendingPredictionStep = useWorkbenchStore((s) => s.pendingPredictionStep);
   const predictStats = useWorkbenchStore((s) => s.predictStats);
   const recordPredictionResult = useWorkbenchStore((s) => s.recordPredictionResult);
   const clearPendingPrediction = useWorkbenchStore((s) => s.clearPendingPrediction);
 
   const activePrompt = useMemo(() => {
-    if (!predictMode || pendingPredictionStep !== stepIndex) return null;
+    if (pendingPredictionStep !== stepIndex) return null;
     return buildPredictionPrompt(trace, stepIndex, locale);
-  }, [predictMode, pendingPredictionStep, trace, stepIndex, locale]);
+  }, [pendingPredictionStep, trace, stepIndex, locale]);
 
   if (!activePrompt) return null;
   return (
@@ -53,6 +52,12 @@ function PredictOverlayHost() {
       onSkip={clearPendingPrediction}
     />
   );
+}
+
+function PredictOverlayHost() {
+  const predictMode = useWorkbenchStore((s) => s.predictMode);
+  if (!predictMode) return null;
+  return <PredictOverlayActive />;
 }
 
 function NotInitializedFallback() {
@@ -202,6 +207,7 @@ export default function App() {
     if (!isPlaying || !trace || versusMode) return;
     const delay = Math.max(110, Math.round(680 / playSpeed));
     const intervalId = setInterval(() => {
+      if (document.querySelector('dialog[open]')) return;
       useWorkbenchStore.getState().advancePlaybackStep(bpSet);
     }, delay);
     return () => clearInterval(intervalId);

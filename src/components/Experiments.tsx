@@ -60,22 +60,33 @@ export default function Experiments({codeA, codeB, a, b, preset, running, jump, 
   const [rows,setRows] = useState<Measurement[]>([]);
   const [message,setMessage] = useState('');
   const [busy,setBusy] = useState(false);
-  const active = useRef<ReturnType<typeof createTraceRunner>>();
+  const runnerRef = useRef<ReturnType<typeof createTraceRunner> | null>(null);
+  const runSeqRef = useRef(0);
+  const busyRef = useRef(false);
   const difference = useMemo(() => a && b ? firstDifference(a,b) : null,[a,b]);
   const cancel = () => {
-    active.current?.dispose();
-    active.current = undefined;
+    runSeqRef.current += 1;
+    busyRef.current = false;
+    runnerRef.current?.dispose();
+    runnerRef.current = null;
   };
+  useEffect(() => () => {
+    cancel();
+  }, []);
   useEffect(() => {
     setRows([]);
-    setBusy(false);
     setMessage('');
-    return cancel;
+    if (busyRef.current) {
+      cancel();
+      setBusy(false);
+    }
   }, [codeA, codeB, language, shape, running]);
 
   async function measure(stress: boolean) {
-    const runner = createTraceRunner();
-    active.current = runner;
+    const seq = ++runSeqRef.current;
+    if (!runnerRef.current) runnerRef.current = createTraceRunner();
+    const runner = runnerRef.current;
+    busyRef.current = true;
     setBusy(true);
     setRows([]);
     const { limits, strictIntOverflow } = useWorkbenchStore.getState();
@@ -92,10 +103,12 @@ export default function Experiments({codeA, codeB, a, b, preset, running, jump, 
         setMessage(`${i+1} / ${sizes.length}`);
         const input = generate(shape,n,stress ? i : 1);
         const left = await run(codeA,input);
-        if (active.current !== runner) return;
+        if (runSeqRef.current !== seq) return;
         const right = await run(codeB,input);
-        if (active.current !== runner) return;
+        if (runSeqRef.current !== seq) return;
         if (left.status !== 'ok' || right.status !== 'ok' || left.output !== right.output) {
+          busyRef.current = false;
+          setBusy(false);
           setMessage('');
           replay(input);
           return;
@@ -105,10 +118,10 @@ export default function Experiments({codeA, codeB, a, b, preset, running, jump, 
       setMessage(stress ? (es ? `${sizes.length} pruebas sin diferencias` : `${sizes.length} matching tests`) :
         (es ? 'Operaciones observadas' : 'Observed operations'));
     } catch {
-      if (active.current === runner) setMessage(es ? 'Prueba interrumpida' : 'Test interrupted');
+      if (runSeqRef.current === seq) setMessage(es ? 'Prueba interrumpida' : 'Test interrupted');
     } finally {
-      if (active.current === runner) {
-        cancel();
+      if (runSeqRef.current === seq) {
+        busyRef.current = false;
         setBusy(false);
       }
     }

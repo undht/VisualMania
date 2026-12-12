@@ -62,15 +62,17 @@ try {
   if (first.status !== 'ok' || first.fullStdout !== '42\\n') throw Error('Python: ' + JSON.stringify({ status: first.status, stdout: first.fullStdout, error: first.runtimeError }));
   const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
   if (!iframe || iframe.contentDocument !== null) throw Error('Expected inaccessible opaque-origin iframe');
-  const second = await run('import numpy as np\\nimport pandas as pd\\nprint(int(np.array([1,2,3]).sum()), int(pd.Series([4,5]).sum()))', 2);
-  if (second.status !== 'ok' || second.fullStdout !== '6 9\\n') throw Error('Data science: ' + JSON.stringify({ status: second.status, stdout: second.fullStdout, error: second.runtimeError }));
+  const second = await run('import numpy as np\\nprint(int(np.array([1,2,3]).sum()))', 2);
+  if (second.status !== 'ok' || second.fullStdout !== '6\\n') throw Error('NumPy: ' + JSON.stringify({ status: second.status, stdout: second.fullStdout, error: second.runtimeError }));
+  const third = await run('import pandas as pd\\nprint(int(pd.Series([4,5]).sum()))', 3);
+  if (third.status !== 'ok' || third.fullStdout !== '9\\n') throw Error('Pandas: ' + JSON.stringify({ status: third.status, stdout: third.fullStdout, error: third.runtimeError }));
   client.dispose();
   client = new PyodideSandboxClient();
   const realFetch = window.fetch.bind(window);
   window.fetch = (input, init) => String(input).endsWith('.whl') ? Promise.resolve(new Response('corrupt wheel')) : realFetch(input, init);
   let rejected = false;
   try {
-    await run('import numpy as np', 3);
+    await run('import numpy as np', 4);
   } catch (error) {
     rejected = error instanceof PyodideIntegrityError;
     if (!rejected) throw error;

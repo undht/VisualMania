@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { resolveStepState } from '../types/traceHelpers';
+import { getTraceSourceLines } from '../utils/traceStepIndex';
 import { analyzeConditionLine, analyzeForLoop } from './oieLogicEval';
 
 const FOR_STEPS = [
@@ -18,7 +19,7 @@ export const OieConceptVisuals = React.memo(function OieConceptVisuals() {
     if (!trace) return { cond: null, forInfo: null };
     const resolved = resolveStepState(trace, stepIndex);
     if (!resolved) return { cond: null, forInfo: null };
-    const lineText = trace.sourceCode.split('\n')[resolved.step.line - 1] ?? '';
+    const lineText = getTraceSourceLines(trace)[resolved.step.line - 1] ?? '';
     return {
       cond: analyzeConditionLine(lineText, resolved.activeVarVids, trace.valuePool),
       forInfo: analyzeForLoop(trace, stepIndex),

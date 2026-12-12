@@ -1,15 +1,15 @@
-// Dedicated Web Worker for GIF89a encoding with dark-theme-aware 256-color palette + integer-keyed LZW.
+// Dedicated Web Worker for streaming GIF89a encoding with dark-theme-aware 256-color palette + integer-keyed LZW.
+// Encodes one RGBA frame at a time so peak memory stays ~1 frame (~3.7 MB) instead of buffering all raw RGBA frames.
 
-export interface GifEncodeRequest {
-  width: number;
-  height: number;
-  delayCs: number;
-  frames: ArrayBuffer[];
-}
+export type GifWorkerMessage =
+  | { type: 'INIT'; width: number; height: number; delayCs: number }
+  | { type: 'FRAME'; rgba: ArrayBuffer }
+  | { type: 'FINISH' };
 
-export interface GifEncodeResponse {
-  gifBuffer: ArrayBuffer;
-}
+export type GifWorkerReply =
+  | { type: 'FRAME_ACK' }
+  | { type: 'DONE'; gifBuffer: ArrayBuffer }
+  | { type: 'ERROR'; message: string };
 
 // Build a 256-color palette:
 // - 0..215: 6x6x6 RGB cube (0, 51, 102, 153, 204, 255)
@@ -62,12 +62,13 @@ function buildPalette256(): Uint8Array {
   return pal;
 }
 
-function quantizeFrameToPalette256(rgba: Uint8ClampedArray, pal: Uint8Array): Uint8Array {
+function quantizeFrameToPalette256(
+  rgba: Uint8ClampedArray,
+  pal: Uint8Array,
+  cache: Int16Array,
+  out: Uint8Array
+): Uint8Array {
   const n = rgba.length >>> 2;
-  const out = new Uint8Array(n);
-  // Small 15-bit RGB555 lookup cache to avoid rescanning palette for repeated pixel colors
-  const cache = new Int16Array(32768).fill(-1);
-
   for (let i = 0; i < n; i++) {
     const r = rgba[i * 4];
     const g = rgba[i * 4 + 1];
@@ -79,7 +80,6 @@ function quantizeFrameToPalette256(rgba: Uint8ClampedArray, pal: Uint8Array): Ui
       continue;
     }
 
-    // Check cube candidate first, then exact search across neutral/accent tail
     const cr = Math.min(5, Math.round(r / 51));
     const cg = Math.min(5, Math.round(g / 51));
     const cb = Math.min(5, Math.round(b / 51));
@@ -106,13 +106,15 @@ function quantizeFrameToPalette256(rgba: Uint8ClampedArray, pal: Uint8Array): Ui
 }
 
 // Allocation-free integer hash table LZW encoder (minCodeSize = 8 for 256-color palette)
-function lzwEncodeGif256(indices: Uint8Array): Uint8Array {
+function lzwEncodeGif256(
+  indices: Uint8Array,
+  keys: Int32Array,
+  vals: Int16Array
+): Uint8Array {
   const minCodeSize = 8;
   const clearCode = 256;
   const eoiCode = 257;
-  const TABLE_SIZE = 8191;
-  const keys = new Int32Array(TABLE_SIZE);
-  const vals = new Int16Array(TABLE_SIZE);
+  const TABLE_SIZE = keys.length;
 
   let codeSize = minCodeSize + 1;
   let nextCode = eoiCode + 1;
@@ -175,66 +177,146 @@ function lzwEncodeGif256(indices: Uint8Array): Uint8Array {
   writeBits(eoiCode, codeSize);
   if (bitCount > 0) bytes.push(bitBuf & 0xff);
 
-  const out: number[] = [minCodeSize];
+  const subBlockCount = Math.ceil(bytes.length / 255);
+  const out = new Uint8Array(1 + bytes.length + subBlockCount + 1);
+  let pos = 0;
+  out[pos++] = minCodeSize;
   for (let i = 0; i < bytes.length; i += 255) {
     const end = Math.min(i + 255, bytes.length);
-    out.push(end - i);
-    for (let j = i; j < end; j++) out.push(bytes[j]);
+    out[pos++] = end - i;
+    for (let j = i; j < end; j++) out[pos++] = bytes[j];
   }
-  out.push(0);
-  return new Uint8Array(out);
+  out[pos] = 0;
+  return out;
 }
 
-function encodeGif89a(
-  rgbaFrames: ArrayBuffer[],
+export interface GifStreamEncoder {
+  addFrame(rgbaBuffer: ArrayBuffer): void;
+  finish(): Uint8Array;
+}
+
+export function createGifStreamEncoder(
   width: number,
   height: number,
   delayCs: number
-): Uint8Array {
+): GifStreamEncoder {
   const palette = buildPalette256();
-  const chunks: number[] = [];
-  const pushStr = (s: string) => {
-    for (let i = 0; i < s.length; i++) chunks.push(s.charCodeAt(i));
+  const quantCache = new Int16Array(32768).fill(-1);
+  const pixelIndices = new Uint8Array(width * height);
+  const lzwKeys = new Int32Array(8191);
+  const lzwVals = new Int16Array(8191);
+  const parts: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  const pushPart = (part: Uint8Array) => {
+    parts.push(part);
+    totalBytes += part.byteLength;
   };
-  const pushU16 = (v: number) => {
-    chunks.push(v & 0xff, (v >> 8) & 0xff);
+
+  // Header + Logical Screen Descriptor + 256-color global palette + Netscape looping extension
+  const header = new Uint8Array(13 + palette.length + 19);
+  let h = 0;
+  const writeStr = (s: string) => {
+    for (let i = 0; i < s.length; i++) header[h++] = s.charCodeAt(i);
   };
+  const writeU16 = (v: number) => {
+    header[h++] = v & 0xff;
+    header[h++] = (v >> 8) & 0xff;
+  };
+  writeStr('GIF89a');
+  writeU16(width);
+  writeU16(height);
+  header[h++] = 0xf7;
+  header[h++] = 0x00;
+  header[h++] = 0x00;
+  header.set(palette, h);
+  h += palette.length;
+  header[h++] = 0x21;
+  header[h++] = 0xff;
+  header[h++] = 0x0b;
+  writeStr('NETSCAPE2.0');
+  header[h++] = 0x03;
+  header[h++] = 0x01;
+  header[h++] = 0x00;
+  header[h++] = 0x00;
+  header[h++] = 0x00;
+  pushPart(header);
 
-  // Header + Logical Screen Descriptor (256-color global palette: 0xF7)
-  pushStr('GIF89a');
-  pushU16(width);
-  pushU16(height);
-  chunks.push(0xf7, 0x00, 0x00);
-  for (let i = 0; i < palette.length; i++) chunks.push(palette[i]);
-
-  // Netscape looping extension (infinite loop)
-  chunks.push(0x21, 0xff, 0x0b);
-  pushStr('NETSCAPE2.0');
-  chunks.push(0x03, 0x01, 0x00, 0x00, 0x00);
-
-  for (const buf of rgbaFrames) {
-    const indices = quantizeFrameToPalette256(new Uint8ClampedArray(buf), palette);
-    chunks.push(0x21, 0xf9, 0x04, 0x04);
-    pushU16(delayCs);
-    chunks.push(0x00, 0x00);
-
-    chunks.push(0x2c);
-    pushU16(0);
-    pushU16(0);
-    pushU16(width);
-    pushU16(height);
-    chunks.push(0x00);
-
-    const lzw = lzwEncodeGif256(indices);
-    for (let i = 0; i < lzw.length; i++) chunks.push(lzw[i]);
-  }
-
-  chunks.push(0x3b);
-  return new Uint8Array(chunks);
+  return {
+    addFrame(rgbaBuffer: ArrayBuffer) {
+      quantizeFrameToPalette256(
+        new Uint8ClampedArray(rgbaBuffer),
+        palette,
+        quantCache,
+        pixelIndices
+      );
+      const frameHdr = new Uint8Array(18);
+      // Graphic Control Extension
+      frameHdr[0] = 0x21;
+      frameHdr[1] = 0xf9;
+      frameHdr[2] = 0x04;
+      frameHdr[3] = 0x04;
+      frameHdr[4] = delayCs & 0xff;
+      frameHdr[5] = (delayCs >> 8) & 0xff;
+      frameHdr[6] = 0x00;
+      frameHdr[7] = 0x00;
+      // Image Descriptor
+      frameHdr[8] = 0x2c;
+      frameHdr[9] = 0x00;
+      frameHdr[10] = 0x00;
+      frameHdr[11] = 0x00;
+      frameHdr[12] = 0x00;
+      frameHdr[13] = width & 0xff;
+      frameHdr[14] = (width >> 8) & 0xff;
+      frameHdr[15] = height & 0xff;
+      frameHdr[16] = (height >> 8) & 0xff;
+      frameHdr[17] = 0x00;
+      pushPart(frameHdr);
+      pushPart(lzwEncodeGif256(pixelIndices, lzwKeys, lzwVals));
+    },
+    finish(): Uint8Array {
+      pushPart(new Uint8Array([0x3b]));
+      const out = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const part of parts) {
+        out.set(part, offset);
+        offset += part.byteLength;
+      }
+      parts.length = 0;
+      totalBytes = 0;
+      return out;
+    },
+  };
 }
 
-self.onmessage = ({ data }: MessageEvent<GifEncodeRequest>) => {
-  const gif = encodeGif89a(data.frames, data.width, data.height, data.delayCs);
-  const gifBuffer = gif.buffer as ArrayBuffer;
-  self.postMessage({ gifBuffer } satisfies GifEncodeResponse, [gifBuffer]);
-};
+let activeEncoder: GifStreamEncoder | null = null;
+
+if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
+  self.onmessage = ({ data }: MessageEvent<GifWorkerMessage>) => {
+    try {
+      if (data.type === 'INIT') {
+        activeEncoder = createGifStreamEncoder(data.width, data.height, data.delayCs);
+        return;
+      }
+      if (data.type === 'FRAME') {
+        if (!activeEncoder) throw new Error('GIF encoder not initialized');
+        activeEncoder.addFrame(data.rgba);
+        self.postMessage({ type: 'FRAME_ACK' } satisfies GifWorkerReply);
+        return;
+      }
+      if (data.type === 'FINISH') {
+        if (!activeEncoder) throw new Error('GIF encoder not initialized');
+        const gif = activeEncoder.finish();
+        activeEncoder = null;
+        const gifBuffer = gif.buffer as ArrayBuffer;
+        self.postMessage({ type: 'DONE', gifBuffer } satisfies GifWorkerReply, [gifBuffer]);
+      }
+    } catch (err) {
+      activeEncoder = null;
+      self.postMessage({
+        type: 'ERROR',
+        message: err instanceof Error ? err.message : String(err),
+      } satisfies GifWorkerReply);
+    }
+  };
+}
