@@ -321,7 +321,7 @@ export const TopBar = React.memo(function TopBar({ onAfterRun, mascotEnabled = t
               rel="noopener noreferrer"
               className="h-7 px-2.5 rounded border border-subtle bg-elevated hover:border-active text-[11.5px] font-medium text-secondary hover:text-primary inline-flex items-center gap-1 no-underline"
             >
-              <span className="hidden md:inline">VisualMania completo</span>
+              <span className="hidden md:inline">VisualMania general</span>
               <span className="md:hidden">Original</span>
               <span>↗</span>
             </a>
