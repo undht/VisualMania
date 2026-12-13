@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import { resolveStepState } from '../types/traceHelpers';
 import type { TestCaseKind } from '../utils/testCaseGen';
 import { PlayIcon, ShuffleIcon, TerminalIcon } from './Icons';
 import { PanelHeader } from './PanelHeader';
@@ -67,8 +66,10 @@ export const StdinPanel = React.memo(function StdinPanel({
     };
   }, [genOpen]);
 
-  const resolved = resolveStepState(trace, stepIndex);
-  const consumed = resolved?.step.io.stdinCharsConsumed ?? 0;
+  const isStale = useWorkbenchStore(s => s.isStale);
+  const consumed = isStale ? 0 : trace?.steps[stepIndex]?.io.stdinCharsConsumed ?? 0;
+  const remaining = stdin.slice(consumed);
+  const nextToken = remaining.match(/^\s*\S+/)?.[0] ?? '';
   const activeCase = testCases.find((tc) => tc.id === activeTestCaseId) ?? testCases[0];
   const activeResult = activeCase ? batchResults[activeCase.id] : undefined;
   const isAwaiting = interactiveStdinMode && trace?.status === 'waiting_for_input';
@@ -384,7 +385,10 @@ export const StdinPanel = React.memo(function StdinPanel({
               ) : (
                 <>
                   <span className="text-muted line-through">{stdin.slice(0, consumed)}</span>
-                  <span className="text-primary font-medium">{stdin.slice(consumed)}</span>
+                  {nextToken && (
+                    <mark title={t(locale, 'panel.nextToken')} className="bg-control text-accent-primary font-bold underline underline-offset-2">{nextToken}</mark>
+                  )}
+                  <span className="text-primary">{remaining.slice(nextToken.length)}</span>
                 </>
               )}
             </pre>

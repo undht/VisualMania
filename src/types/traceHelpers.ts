@@ -546,6 +546,42 @@ let lastResolvedState: ResolvedStepState | null = null;
 let stepCacheByTrace = new WeakMap<TracePayload, Map<number, ResolvedStepState>>();
 const MAX_STEP_CACHE_SIZE = 24;
 
+// Keep one immutable predecessor when a diff spans two compressed pages.
+// The display pin is independent of the disposable replay cache.
+const displayPredecessors = new WeakMap<TracePayload, { index: number; state: ResolvedStepState }>();
+
+export function isDisplayReady(trace: TracePayload, index: number): boolean {
+  const z = trace.zram;
+  return !z || (z.isStepHot(index) &&
+    (index === 0 || index % z.pageSize !== 0 || z.isStepHot(index - 1)));
+}
+
+export async function prepareDisplay(trace: TracePayload, index: number) {
+  const z = trace.zram;
+  if (!z) return null;
+  let previous: ResolvedStepState | null = null;
+  if (index > 0 && index % z.pageSize === 0) {
+    await z.ensureStepHot(index - 1);
+    previous = resolveStepState(trace, index - 1);
+    if (!previous) throw new Error('Missing previous trace step');
+  }
+  await z.ensureStepHot(index);
+  if (!trace.steps[index]) throw new Error('Missing trace step');
+  return previous;
+}
+
+export function pinDisplay(trace: TracePayload, index: number, previous?: ResolvedStepState | null) {
+  const z = trace.zram;
+  if (!z) return;
+  if (index > 0 && index % z.pageSize === 0) {
+    const state = previous ?? resolveStepState(trace, index - 1);
+    if (state) displayPredecessors.set(trace, { index: index - 1, state });
+  } else {
+    displayPredecessors.delete(trace);
+  }
+  z.prefetchAround(index);
+}
+
 export function clearStepCache(): void {
   lastResolvedTrace = null;
   lastResolvedIdx = -1;
@@ -612,10 +648,12 @@ export function resolveStepState(
   if (!trace || trace.steps.length === 0) return null;
   const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
 
-  if (!trace.steps[clamped]) return null;
+  if (!trace.steps[clamped]) {
+    const pinned = displayPredecessors.get(trace);
+    return pinned?.index === clamped ? pinned.state : null;
+  }
 
   if (lastResolvedTrace === trace && lastResolvedIdx === clamped && lastResolvedState) {
-    trace.zram?.prefetchAround(clamped);
     return lastResolvedState;
   }
 
@@ -633,7 +671,6 @@ export function resolveStepState(
     lastResolvedTrace = trace;
     lastResolvedIdx = clamped;
     lastResolvedState = cached;
-    trace.zram?.prefetchAround(clamped);
     return cached;
   }
 
@@ -692,7 +729,6 @@ export function resolveStepState(
   lastResolvedTrace = trace;
   lastResolvedIdx = clamped;
   lastResolvedState = resolved;
-  trace.zram?.prefetchAround(clamped);
   return resolved;
 }
 

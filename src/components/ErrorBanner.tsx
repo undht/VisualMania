@@ -107,109 +107,48 @@ export const ErrorBanner = React.memo(function ErrorBanner({
       ? translateError('memory_limit', 'Memory limit exceeded', 1, friendlyMode ? 'es' : locale)
       : translateError('timeout', 'Execution timeout', 1, friendlyMode ? 'es' : locale);
 
-  if (friendlyMode) {
-    const accent = isWarn ? 'var(--accent-warn)' : 'var(--accent-danger)';
-    return (
-      <div
-        role="alert"
-        className="h-8 shrink-0 px-3 bg-panel border-b flex items-center justify-between gap-2 text-xs"
-        style={{ borderColor: accent }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" style={{ color: accent }} />
-          <span className="font-mono text-[11px] font-semibold shrink-0" style={{ color: accent }}>
-            L{friendly.line}
-          </span>
-          <span className="truncate text-primary font-medium">{friendly.headline}</span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new Event(OPEN_COMPANION_EVENT))}
-            className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-secondary hover:text-primary"
-          >
-            Explicar
-          </button>
-          {(trace.status === 'compile_error' || trace.status === 'runtime_error') && (
-            <button
-              type="button"
-              onClick={() => setCodeViewMode('full')}
-              className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-primary"
-            >
-              Ver código
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  const rawBannerText =
-    trace.status === 'compile_error'
-      ? t(locale, 'diagnostics.compileError', {
-          line: trace.compileErrors?.[0]?.line ?? 1,
-          message: trace.compileErrors?.[0]?.message ?? '',
-        })
-      : trace.status === 'runtime_error'
-      ? t(locale, 'diagnostics.runtimeError', {
-          line: trace.runtimeError?.line ?? 1,
-          message: trace.runtimeError?.message ?? '',
-        })
-      : trace.status === 'step_limit_exceeded'
-      ? t(locale, 'diagnostics.truncated', { max: trace.metadata.totalSteps })
-      : t(locale, 'limits.' + trace.status);
-
-  const colorHex = isWarn ? '#EAB308' : '#F67070';
-
-  const handleExplainClick = () => {
-    if (mascotEnabled) {
-      window.dispatchEvent(new Event(OPEN_COMPANION_EVENT));
-    } else {
-      setShowExplain((v) => !v);
-    }
-  };
+  const uiLocale = friendlyMode ? 'es' : locale;
+  const accent = isWarn ? 'var(--accent-warn)' : 'var(--accent-danger)';
+  const canExplain = friendlyMode || mascotEnabled;
 
   return (
-    <div role="alert" className="shrink-0 flex flex-col">
-      <div
-        className={`h-8 px-3 border-b flex items-center justify-between gap-3 text-xs ${
-          isWarn ? 'bg-elevated border-subtle' : 'bg-panel border-accent-danger'
-        }`}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" style={{ color: colorHex }} />
-          <span
-            className={`${isWarn ? '' : 'font-mono '}truncate`}
-            style={{ color: colorHex }}
-          >
-            {rawBannerText}
-          </span>
+    <div role="alert" className="shrink-0 max-h-[28vh] overflow-auto px-3 py-1.5 bg-panel border-b text-xs" style={{ borderColor: accent }}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="flex items-start gap-2 min-w-0 flex-1 basis-64">
+          <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: accent }} />
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            {!isWarn && (
+              <span className="font-mono font-semibold mr-2" style={{ color: accent }}>
+                {t(uiLocale, 'diagnostics.sourceLine', { line: friendly.line })}
+              </span>
+            )}
+            <strong className="text-primary">{friendly.headline}</strong>
+            <p className="text-secondary">{friendly.fixHint}</p>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleExplainClick}
-            className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-secondary hover:text-primary"
-          >
-            {showExplain && !mascotEnabled ? t(locale, 'diagnostics.hideExplain') : t(locale, 'diagnostics.explain')}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" aria-expanded={showExplain} onClick={() => setShowExplain(v => !v)}
+            className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-primary">
+            {t(uiLocale, showExplain ? 'diagnostics.hideExplain' : 'diagnostics.technical')}
           </button>
-          {(trace.status === 'compile_error' || trace.status === 'runtime_error') && (
-            <button
-              type="button"
-              onClick={() => setCodeViewMode('full')}
-              className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-primary"
-            >
-              {t(locale, 'panel.modeAll')}
+          {canExplain && (
+            <button type="button" onClick={() => window.dispatchEvent(new Event(OPEN_COMPANION_EVENT))}
+              className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-primary">
+              {t(uiLocale, 'diagnostics.explain')}
+            </button>
+          )}
+          {!isWarn && (
+            <button type="button" onClick={() => setCodeViewMode('full')}
+              className="h-6 px-2 rounded border border-subtle hover:border-active text-[11px] font-medium text-primary">
+              {friendlyMode ? 'Ver código' : t(locale, 'panel.modeAll')}
             </button>
           )}
         </div>
       </div>
-      {showExplain && !mascotEnabled && (
-        <div className="px-3 py-1.5 bg-elevated border-b border-subtle text-[11.5px] text-secondary flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <strong className="text-primary">{friendly.headline}:</strong>
-          <span>{friendly.explanation}</span>
-          <span className="text-primary/90">{friendly.fixHint}</span>
+      {showExplain && (
+        <div className="mt-1 text-secondary [overflow-wrap:anywhere]">
+          <p>{friendly.explanation}</p>
+          <pre className="whitespace-pre-wrap select-text text-primary">{friendly.raw}</pre>
         </div>
       )}
     </div>

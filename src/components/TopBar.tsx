@@ -66,6 +66,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
     () => allPresets.findIndex((p) => p.id === selectedPresetId),
     [allPresets, selectedPresetId]
   );
+  const matchesExample = useWorkbenchStore(s => s.code === allPresets[currentPresetIdx]?.code);
 
   const cyclePreset = (delta: number) => {
     if (allPresets.length === 0) return;
@@ -179,10 +180,11 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
           </div>
         <select
           aria-label={t(locale, 'topbar.presetLabel')}
-          value={selectedPresetId}
+          value={matchesExample ? selectedPresetId : ''}
           onChange={e => selectPreset(e.target.value)}
           className="h-8 min-w-0 flex-1 max-w-[24rem] truncate bg-panel text-primary border border-subtle rounded-md px-2 text-xs cursor-pointer"
         >
+          {!matchesExample && <option disabled value="">{t(locale, 'topbar.customCode')}</option>}
           {groups.map(([group, presets]) => presets.length > 0 && (
             <optgroup key={group} label={t(locale, 'topbar.' + group)}>
               {presets.map(p => <option key={p.id} value={p.id}>{t(locale, p.titleKey)}</option>)}

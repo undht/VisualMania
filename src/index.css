@@ -2,6 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+.vm-scrubber {
+  appearance: none;
+  background: transparent;
+  margin: 0;
+  touch-action: pan-y;
+}
+.vm-scrubber::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--bg-panel);
+  border-radius: 50%;
+  background: var(--accent-primary);
+}
+.vm-scrubber::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bg-panel);
+  border-radius: 50%;
+  background: var(--accent-primary);
+}
+.vm-scrubber:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+
 .vm-action, .vm-actions button {
   display: inline-flex;
   align-items: center;

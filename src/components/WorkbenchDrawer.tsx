@@ -1,7 +1,6 @@
 import React from 'react';
 import { t } from '../i18n';
 import { type DrawerTab, useWorkbenchStore } from '../store/useWorkbenchStore';
-import { getStdoutAtStep } from '../types/traceHelpers';
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -25,8 +24,11 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
   const toggleDrawerCollapsed = useWorkbenchStore((s) => s.toggleDrawerCollapsed);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
-  const hasOutput = useWorkbenchStore(s => getStdoutAtStep(s.trace, s.stepIndex).length > 0);
-  const needsInput = useWorkbenchStore(s => s.trace?.status === 'waiting_for_input');
+  const hasOutput = useWorkbenchStore(s => (s.trace?.steps[s.stepIndex]?.io.stdoutLen ?? 0) > 0);
+  const stdin = useWorkbenchStore(s => s.interactiveStdinMode ? s.interactiveBuffer : s.stdin);
+  const lastTokenEnd = React.useMemo(() => stdin.trimEnd().length, [stdin]);
+  const needsInput = useWorkbenchStore(s => s.trace?.status === 'waiting_for_input' ||
+    (s.isStale ? 0 : s.trace?.steps[s.stepIndex]?.io.stdinCharsConsumed ?? 0) < lastTokenEnd);
 
   const tabs: Array<{
     id: DrawerTab;
@@ -101,6 +103,7 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
                   <span>{tab.label}</span>
                   {((tab.id === 'stdout' && hasOutput) || (tab.id === 'stdin' && needsInput)) && (
                     <span
+                      title={t(locale, tab.id === 'stdin' ? 'panel.pendingInput' : 'panel.hasOutput')}
                       style={{ backgroundColor: tab.id === 'stdin' ? 'var(--accent-warn)' : 'var(--accent-run)' }}
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                     />

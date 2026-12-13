@@ -159,7 +159,10 @@ export function attachTraceZram(
     return trace.zram;
   }
 
-  const pageSize = Math.max(16, options?.pageSize ?? ZRAM_PAGE_SIZE);
+  // Page-local replay needs its initial keyframe even if the previous page is cold.
+  const interval = Math.max(1, trace.keyframeInterval || 1);
+  const requestedSize = Math.max(16, options?.pageSize ?? ZRAM_PAGE_SIZE);
+  const pageSize = Math.ceil(requestedSize / interval) * interval;
   const maxHotPages = Math.max(1, options?.maxHotPages ?? ZRAM_DEFAULT_MAX_HOT_PAGES);
   const totalPages = Math.ceil(n / pageSize);
 
@@ -257,7 +260,7 @@ export function attachTraceZram(
     }
   };
 
-  const evictColdPages = (keepStepIndex: number, limit = maxHotPages): void => {
+  const evictColdPages = (keepStepIndex: number, limit = maxHotPages, loadingPage = -1): void => {
     if (disposed) return;
     const clamped = Math.max(0, Math.min(n - 1, keepStepIndex));
     const keepPage = Math.floor(clamped / pageSize);
@@ -268,7 +271,7 @@ export function attachTraceZram(
     if (hotPages.length <= cap) return;
 
     const candidates = hotPages
-      .filter((p) => p.index !== keepPage)
+      .filter((p) => p.index !== keepPage && p.index !== loadingPage)
       .sort((a, b) => a.lastUsed - b.lastUsed);
 
     let excess = hotPages.length - cap;
@@ -291,7 +294,7 @@ export function attachTraceZram(
     }
   };
 
-  const ensureStepHot = async (stepIndex: number): Promise<void> => {
+  const ensureStepHot = async (stepIndex: number, speculative = false): Promise<void> => {
     if (disposed || n === 0) return;
     const clamped = Math.max(0, Math.min(n - 1, stepIndex));
     const pageIdx = Math.floor(clamped / pageSize);
@@ -299,8 +302,6 @@ export function attachTraceZram(
     if (!page) return;
 
     page.lastUsed = ++tick;
-    pinnedPageIdx = pageIdx;
-
     if (page.hot) return;
     if (page.hydrating) {
       await page.hydrating;
@@ -337,7 +338,9 @@ export function attachTraceZram(
     page.hydrating = work;
     await work;
     if (!disposed) {
-      evictColdPages(clamped);
+      // Reading a page for a search, export or pending jump does not select it.
+      // Keep the displayed page until the store commits its new position.
+      evictColdPages(pinnedPageIdx * pageSize, maxHotPages, speculative ? -1 : pageIdx);
     }
   };
 
@@ -349,23 +352,24 @@ export function attachTraceZram(
     if (!page) return;
 
     page.lastUsed = ++tick;
-    pinnedPageIdx = pageIdx;
+    if (pinnedPageIdx !== pageIdx) evictColdPages(clamped);
+    if (maxHotPages <= 1) return;
 
     const offset = clamped - page.start;
     if (offset >= pageSize / 2 && pageIdx + 1 < pages.length && !pages[pageIdx + 1].hot) {
-      void ensureStepHot((pageIdx + 1) * pageSize);
+      void ensureStepHot((pageIdx + 1) * pageSize, true).catch(() => {});
     } else if (offset < pageSize / 2 && pageIdx - 1 >= 0 && !pages[pageIdx - 1].hot) {
-      void ensureStepHot((pageIdx - 1) * pageSize);
+      void ensureStepHot((pageIdx - 1) * pageSize, true).catch(() => {});
     }
   };
 
   const compressAllCold = (keepStepIndex: number, limit = maxHotPages): Promise<void> => {
+    pinnedPageIdx = Math.floor(Math.max(0, Math.min(n - 1, keepStepIndex)) / pageSize);
     activeCompressionPass = activeCompressionPass.then(async () => {
       if (disposed || n === 0) return;
       const clampedKeep = Math.max(0, Math.min(n - 1, keepStepIndex));
       const center = Math.floor(clampedKeep / pageSize);
       const effectiveMaxHot = Math.max(1, limit);
-      pinnedPageIdx = center;
 
       const keptSet = new Set<number>([center]);
       if (effectiveMaxHot >= 2 && center + 1 < totalPages) keptSet.add(center + 1);
@@ -397,7 +401,7 @@ export function attachTraceZram(
       }
 
       if (!disposed) {
-        evictColdPages(clampedKeep, effectiveMaxHot);
+        evictColdPages(pinnedPageIdx * pageSize, effectiveMaxHot);
       }
     });
     return activeCompressionPass;
