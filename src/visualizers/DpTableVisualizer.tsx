@@ -269,6 +269,8 @@ export default React.memo(function DpTableVisualizer({
                     return (
                       <g
                         key={key}
+                        data-dp-cell={key}
+                        data-linked-hover={isHov || undefined}
                         onMouseEnter={() =>
                           setHoveredEntity({
                             structureId: structureKey,

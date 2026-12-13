@@ -14,7 +14,7 @@ import { VariableInspector, WatchPanel } from './components/VariableInspector';
 import { WorkbenchDrawer } from './components/WorkbenchDrawer';
 import { t } from './i18n';
 import { useWorkbenchStore } from './store/useWorkbenchStore';
-import { VisualizerStage, renderViewByDescriptor } from './visualizers/VisualizerStage';
+import { VisualizerStage, MaximizedStructure } from './visualizers/VisualizerStage';
 
 const VersusWorkbench = lazy(() => import('./components/VersusWorkbench'));
 const StateConsoleVisualizer = lazy(() => import('./visualizers/StateConsoleVisualizer'));
@@ -307,13 +307,7 @@ export default function App() {
       );
     }
 
-    const matchedView = trace?.detectedViews.find((v) => v.id === maximizedPanel);
-    if (matchedView) {
-      const rendered = renderViewByDescriptor(matchedView, true, t(locale, 'viz.loading'));
-      if (rendered) return rendered;
-    }
-
-    return <NotInitializedFallback />;
+    return <MaximizedStructure fallback={<NotInitializedFallback />} />;
   };
 
   const showTool = (tool: StageTool) => {

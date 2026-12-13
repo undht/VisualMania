@@ -3,7 +3,8 @@ import { t } from '../i18n';
 import type { Locale, TraceValue } from '../types/trace';
 import { formatTraceValueShort, getArrayElementAt, getArrayLength } from '../types/traceHelpers';
 
-type Props = { value: TraceValue; pool: readonly TraceValue[]; locale: Locale; name: string };
+import { useHoverEntity } from '../visualizers/lenses/HoverContext';
+type Props = { value: TraceValue; pool: readonly TraceValue[]; locale: Locale; name: string; structureId?: string };
 const PAGE = 24;
 
 export function hasTable(value: TraceValue) {
@@ -25,7 +26,8 @@ function PageControls({ count, start, change, label, locale }: {
   </div>;
 }
 
-export function StructureTable({ value, pool, locale, name }: Props) {
+export function StructureTable({ value, pool, locale, name, structureId }: Props) {
+  const { setHoveredEntity, clearHover, isHoveredMatch } = useHoverEntity();
   const [offset, setOffset] = useState(0);
   const [column, setColumn] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -85,11 +87,18 @@ export function StructureTable({ value, pool, locale, name }: Props) {
             const row = get(id);
             return <tr key={start + index}>
               <th className="bg-control px-2 font-normal text-secondary">{key}</th>
-              {cols.map(j => <td key={j} className="border border-subtle px-2 py-1 max-w-[32rem] whitespace-pre-wrap break-all">
+              {cols.map(j => {
+                const indices = matrix ? [start + index, j] : [start + index];
+                const active = structureId && isHoveredMatch(structureId, indices);
+                return <td key={j} data-linked-hover={active || undefined}
+                  onMouseEnter={() => structureId && setHoveredEntity({ structureId, indices })}
+                  onMouseLeave={clearHover}
+                  className="border border-subtle px-2 py-1 max-w-[32rem] whitespace-pre-wrap break-all data-[linked-hover=true]:bg-control data-[linked-hover=true]:text-accent-primary">
                 {value.kind === 'primitive' ? JSON.stringify(characters[start + index])
                   : matrix && row?.kind === 'array' ? cell(getArrayElementAt(row, j), name + '[' + (start + index) + '][' + j + ']')
                   : cell(id, name + '[' + key + ']')}
-              </td>)}
+              </td>;
+              })}
             </tr>;
           })}</tbody>
         </table>

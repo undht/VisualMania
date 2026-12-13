@@ -1,9 +1,16 @@
-# VisualMania
+# VisualMania 4.0
 
 VisualMania is source-available under the [PolyForm Noncommercial License 1.0.0](./LICENSE).
 El código fuente está disponible bajo la [licencia PolyForm Noncommercial 1.0.0](./LICENSE) para los usos permitidos por sus términos.
 
-VisualMania lets you step through competitive programming and data science programs in C++ and Python 100% locally in the browser. It includes a CodeMirror 6 editor, breakpoints, watch expressions, conditional breakpoints, predictions, interactive stdin, side-by-side Versus benchmarking, HD export, an opt-in step assistant, and 15 algorithm/data-structure visualizers.
+VisualMania runs C++ and Python programs locally in your browser. Step through code and compare variables, input, output and data structures at the same point in the execution.
+
+Paste a program, press **Run**, then use the arrow keys to step through it. Select a structure in the tray or click its name in **Variables**. Choose **Auto** to resume automatic focus. Pin up to three structures or split supported views on screens at least 1280 pixels wide.
+
+The C++ interpreter supports a subset of the language and standard library. Check unsupported operations and final answers with your own compiler. Python uses a fast interpreter or sandboxed Pyodide with bundled packages. Large NumPy and Pandas views show samples. OIE Inicial is a separate C++ course with a local practice judge.
+
+![Sparse table with a highlighted range query](docs/v4-sparse.png)
+![Segment tree shown as a tree and an array](docs/v4-segment.png)
 
 # Credits
 Founder and Lead Developer: Cristian Opait (undht).

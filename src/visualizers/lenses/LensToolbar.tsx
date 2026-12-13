@@ -39,6 +39,8 @@ export const LensToolbar = React.memo(function LensToolbar({
               <button
                 key={lens.id}
                 type="button"
+                aria-pressed={active}
+                data-lens={lens.id}
                 onClick={() => onSelectLens(lens.id)}
                 className={`px-2 py-0.5 rounded font-medium transition-colors duration-100 ${
                   active
@@ -60,6 +62,8 @@ export const LensToolbar = React.memo(function LensToolbar({
         <button
           type="button"
           onClick={onToggleSplit}
+          aria-pressed={splitEnabled}
+          data-split-lens
           className={`px-2 py-0.5 rounded border font-medium transition-colors duration-100 ${
             splitEnabled
               ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'

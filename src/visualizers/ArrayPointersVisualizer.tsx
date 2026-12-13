@@ -11,7 +11,7 @@ import {
   resolveStepState,
 } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
-import { useStructureLens } from './lenses/HoverContext';
+import { useHoverEntity, useStructureLens } from './lenses/HoverContext';
 import { LensToolbar } from './lenses/LensToolbar';
 import type { LensDefinition } from './lenses/types';
 import { ZoomControls } from './ZoomControls';
@@ -577,6 +577,8 @@ export default React.memo(function ArrayPointersVisualizer({
 
   const structureKey =
     typeof options.structureId === 'string' ? options.structureId : viewId;
+  const { hoveredEntity, setHoveredEntity, clearHover } = useHoverEntity();
+  const hovered = hoveredEntity?.structureId === structureKey ? hoveredEntity.indices : undefined;
   const ARRAY_LENSES: readonly LensDefinition[] = useMemo(
     () => [
       { id: 'array_pointers', labelKey: 'viz.cells', fallbackLabel: 'Cells' },
@@ -811,8 +813,9 @@ export default React.memo(function ArrayPointersVisualizer({
           ctx.roundRect(x, y, matW, matH, 4);
           ctx.fillStyle = bg;
           ctx.fill();
-          ctx.lineWidth = cell.isMut ? 1.5 : 1;
-          ctx.strokeStyle = border;
+          const linked = hovered?.[0] === r && hovered[1] === c;
+          ctx.lineWidth = linked ? 3 : cell.isMut ? 1.5 : 1;
+          ctx.strokeStyle = linked ? '#0ea5e9' : border;
           ctx.stroke();
 
           if (cell.text) {
@@ -934,6 +937,11 @@ export default React.memo(function ArrayPointersVisualizer({
         ctx.roundRect(x, y, barW, barH, it.numVal < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0]);
         ctx.fillStyle = fill;
         ctx.fill();
+        if (hovered?.[0] === it.idx) {
+          ctx.strokeStyle = '#0ea5e9';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
 
         ctx.font = '500 10px "Inter", system-ui, sans-serif';
         ctx.fillStyle = pal.textMuted;
@@ -1041,8 +1049,8 @@ export default React.memo(function ArrayPointersVisualizer({
       ctx.roundRect(x, cellTop, cellW, cellH, 4);
       ctx.fillStyle = bg;
       ctx.fill();
-      ctx.lineWidth = it.isChanged || it.isRead || it.inRange ? 1.5 : 1;
-      ctx.strokeStyle = border;
+      ctx.lineWidth = hovered?.[0] === it.idx ? 3 : it.isChanged || it.isRead || it.inRange ? 1.5 : 1;
+      ctx.strokeStyle = hovered?.[0] === it.idx ? '#0ea5e9' : border;
       ctx.stroke();
 
       ctx.font = '600 12px "Inter", system-ui, sans-serif';
@@ -1120,7 +1128,7 @@ export default React.memo(function ArrayPointersVisualizer({
   useEffect(() => {
     const rafId = requestAnimationFrame(() => drawRef.current());
     return () => cancelAnimationFrame(rafId);
-  }, [theme, locale, mode, primaryLens, followActive, options, manualStart, isMaximized]);
+  }, [theme, locale, mode, primaryLens, followActive, options, manualStart, isMaximized, hovered]);
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1129,6 +1137,7 @@ export default React.memo(function ArrayPointersVisualizer({
       const frame = lastFrameRef.current;
       const container = viewportElRef.current;
       if (!pill || !meta || !frame || !container || frame.totalCount === 0) {
+        clearHover();
         if (pill) pill.style.display = 'none';
         return;
       }
@@ -1155,6 +1164,7 @@ export default React.memo(function ArrayPointersVisualizer({
             ? frame.matrixRows[row][col]
             : null;
         if (cell) {
+          setHoveredEntity({ structureId: structureKey, indices: [row, col] });
           pill.textContent = `[${row}][${col}] = ${cell.text || '""'}`;
           pill.style.display = 'block';
           return;
@@ -1173,6 +1183,7 @@ export default React.memo(function ArrayPointersVisualizer({
         ) {
           const item = frame.items[idx];
           if (item) {
+            setHoveredEntity({ structureId: structureKey, indices: [item.idx] });
             pill.textContent = `[${item.idx}] = ${item.text}`;
             pill.style.display = 'block';
             return;
@@ -1180,13 +1191,15 @@ export default React.memo(function ArrayPointersVisualizer({
         }
       }
       pill.style.display = 'none';
+      clearHover();
     },
-    [viewportElRef]
+    [viewportElRef, clearHover, setHoveredEntity, structureKey]
   );
 
   const handlePointerLeave = useCallback(() => {
+    clearHover();
     if (hoverPillRef.current) hoverPillRef.current.style.display = 'none';
-  }, []);
+  }, [clearHover]);
 
   const headerTitle = useMemo(() => {
     if (frameFlags.isMatrix) return `${t(locale, 'viz.matrixTitle')} · ${varName}`;

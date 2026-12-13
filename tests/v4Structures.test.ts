@@ -174,6 +174,10 @@ test('B3: Strict navigation determinism, manual lock, Multi-Pin, and causal non-
     (s.accesses ?? []).some((a) => a.target === 'st.st' && a.op === 'write' && a.indices?.length === 2)
   );
   assert.ok(mergeStep > 0);
+  const visible = extractStructureCandidates(trace, mergeStep).filter(c => c.id === lgId);
+  const filtered = resolveVisualizationSlots(trace, mergeStep, { mode: 'auto', pinnedIds: [] }, visible);
+  assert.equal(filtered.primarySlot?.candidate?.id, lgId);
+  assert.equal(resolveVisualizationSlots(trace, mergeStep, { mode: 'auto', pinnedIds: [] }, []).primarySlot, null);
   const manualSel: VisualizationSelection = {
     mode: 'manual',
     primaryId: lgId,

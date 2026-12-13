@@ -1,16 +1,17 @@
-# Team A handoff
+# VisualMania 4.0 interface
 
-Branch `v4-interface` started at `146e2ff`. Keep `v4-release` as the shared base until the two branches are integrated. The security checkpoint is `ec59e82`. See [security review](./SECURITY_AUDIT_V4.md) for limitations.
+Standard places the editor and I/O on the left (40% by default) and the visualization and inspector on the right. OIE retains its lesson panel and drawer. Both editions use the shared step store and paged inspector tables.
 
-## Phase 2 checkpoint
+## Selection and playback
 
-Standard uses the existing leftPanePct setting for editor width (default 40%). The canvas receives the remaining width. Standard shows input and output below the editor. Variables and watches open below the canvas. OIE keeps its original lesson layout and drawer. Both editions use StructureTable. The view reads the current value pool and supports chunked arrays without flattening full matrices.
+- Select a visible structure by name in Variables or in the tray. Auto releases the manual selection. An inspector pin keeps a row in the inspector. A tray pin keeps a view on the canvas.
+- WorkbenchSelection shares the current selection, lens preferences and hover context. Trace changes reset these preferences. Step changes clear hover. Current descriptors resolve through the same candidate extractor when maximized.
+- Array and DP cell highlights use the structure ID and exact indices. The inspector binds visible top-frame and global names. Nested fields remain selectable in the structure tray. See [engine integration](./V4_INTEGRATION_B.md).
+- Compressed jumps prepare the new step before publication and retain its predecessor across a page boundary. An older asynchronous jump cannot overwrite a newer selection.
+- NumPy and Pandas schemas distinguish full shape from sample counts.
 
-The inspector pin still means pin in the inspector. Connecting a structure to the canvas requires Team B's stable scope-aware IDs and selection contract. Keep those actions distinct. Do not fork the focus logic in the inspector. The code for generating a prediction prompt lives in src/analysis/predictionPrompt.ts. The store can decide whether to pause without loading the dialog.
+## Release checks
 
-## Next steps
+Production previews in Chrome covered initial layout, the original Javi SparseTable query, recursive/lazy/iterative segment trees, memoized recursion and backtracking, Dijkstra, knapsack, sliding window, Pandas, NumPy, inspector pagination, syntax and loop errors, and the OIE lesson and practice judge. The local judge does not verify acceptance on an external contest site.
 
-1. Finish phase 2. Verify keyboard navigation and narrow-screen layout, review error text and defaults, then refine playback controls. Check the light theme and English copy. Keep the team's visualizer controls in sync with the new layout.
-2. Coordinate scope-aware canvas pins, cross-highlighting and step snapshots with Team B. Test random jumps across ZRAM page boundaries before merging. Review DataFrame and NumPy lenses on the interface branch.
-3. Run the full visual scenario suite after integration. The current local smoke script is .qa-visual/check.mts (ignored). It uses Playwright Core with installed Chrome on a production preview under /course/. It checks offline reload, page width at 1280×720, 1440×900 and 1920×1080, the More menu, limits, history, a 10-element vector, row and column paging on a 30×28 matrix, a two-slide export and OIE Escape handling. This is separate from the final visual review.
-4. Repeat CI checks, review deployment controls, and finish the public release checklist. No production deployment is part of this checkpoint.
+Run the commands in [README](../README.md) for both builds. Browser captures and local automation in .qa-visual are ignored. See [security review](./SECURITY_AUDIT_V4.md) for limitations.

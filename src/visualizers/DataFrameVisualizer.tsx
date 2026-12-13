@@ -8,6 +8,7 @@ import { resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
 import { ZoomControls, ZoomableSurface } from './ZoomControls';
 import { useZoomPan } from './useZoomPan';
+import { useWorkbenchSelection } from './WorkbenchSelection';
 
 const CELL_W = 58;
 const CELL_H = 34;
@@ -1030,6 +1031,8 @@ export default React.memo(function DataFrameVisualizer({
   isMaximized = false,
 }: DataFrameVisualizerProps) {
   const [selection, select] = useState<{ name: string; lens: DataLens }>();
+  const shared = useWorkbenchSelection();
+  const key = String(options?.structureId ?? viewId);
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
@@ -1071,8 +1074,8 @@ export default React.memo(function DataFrameVisualizer({
     if (numeric && curVal.sampleRows === 1 && curVal.sampleCols > 1) lenses.push('bars');
   }
   const external = lenses.find(lens => lens === options?.lens);
-  const chosen = selection?.name === varName ? selection.lens : undefined;
-  const active = external ?? (chosen && lenses.includes(chosen) ? chosen : lenses[0]);
+  const chosen = shared ? shared.prefs[key]?.primaryLens : selection?.name === varName ? selection.lens : undefined;
+  const active = external ?? lenses.find(lens => lens === chosen) ?? lenses[0];
   const labels = { plain: 'viz.ndModePlain', heat: 'viz.ndModeHeat', bars: 'viz.ndModeBars', schema: 'viz.schema' };
   const prevVid = prevResolved?.activeVarVids[varName];
   const prevRaw = prevVid !== undefined ? trace.valuePool[prevVid] : undefined;
@@ -1083,7 +1086,9 @@ export default React.memo(function DataFrameVisualizer({
           className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-subtle p-1">
           {lenses.map(lens => (
             <button type="button" key={lens} aria-pressed={active === lens}
-              onClick={() => select({ name: varName, lens })}
+              onClick={() => shared
+                ? shared.changePrefs(key, { primaryLens: lens, secondaryLens: 'schema', splitEnabled: false })
+                : select({ name: varName, lens })}
               className="shrink-0 rounded px-2 py-1 text-[11px] font-medium text-secondary hover:text-primary aria-pressed:bg-control aria-pressed:text-primary">
               {t(locale, labels[lens])}
             </button>

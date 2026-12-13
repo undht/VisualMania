@@ -132,6 +132,7 @@
   },
   "inspector": {
     "table": "Ver tabla",
+    "showCanvas": "Mostrar en el lienzo",
     "previous": "Anterior",
     "next": "Siguiente",
     "rows": "Filas",

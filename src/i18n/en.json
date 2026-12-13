@@ -132,6 +132,7 @@
   },
   "inspector": {
     "table": "View table",
+    "showCanvas": "Show on canvas",
     "previous": "Previous",
     "next": "Next",
     "rows": "Rows",

@@ -495,7 +495,7 @@ export function resolveVisualizationSlots(
   if (selection.mode === 'manual' && selection.primaryId) {
     primarySlot = buildSlot('manual', selection.primaryId);
   } else {
-    const autoId = autoFocusedId ?? candidates[0]?.id;
+    const autoId = autoFocusedId && byId.has(autoFocusedId) ? autoFocusedId : candidates[0]?.id;
     primarySlot = buildSlot('auto', autoId);
   }
 

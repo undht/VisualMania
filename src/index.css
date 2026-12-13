@@ -102,6 +102,12 @@
   --accent-warn: #965000;
 }
 
+/* Preserve the meaning of lens and tray highlights on white panels. */
+[data-theme='light'] :is(.text-sky-200, .text-sky-300) { color: #075985; }
+[data-theme='light'] :is(.text-amber-200, .text-amber-300) { color: #854000; }
+[data-theme='light'] :is(.text-emerald-200, .text-emerald-300) { color: #065f46; }
+[data-theme='light'] .text-purple-300 { color: #6b21a8; }
+
 html,
 body,
 #root {

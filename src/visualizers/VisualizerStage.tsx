@@ -19,8 +19,10 @@ import {
   type LensPrefsState,
 } from './lenses/HoverContext';
 import { InterpretationMenu } from './lenses/InterpretationMenu';
+import { useWorkbenchSelection } from './WorkbenchSelection';
 import {
   extractStructureCandidates,
+  interpretCandidateView,
   getStepActivities,
   indexActivitiesByStructure,
 } from './structures/extractor';
@@ -57,6 +59,25 @@ const DEFAULT_SELECTION: VisualizationSelection = {
 };
 
 const MAX_PINNED_STRUCTURES = 3;
+
+export function MaximizedStructure({ fallback }: { fallback: React.ReactNode }) {
+  const trace = useWorkbenchStore(s => s.trace);
+  const step = useWorkbenchStore(s => s.stepIndex);
+  const panel = useWorkbenchStore(s => s.maximizedPanel);
+  const locale = useWorkbenchStore(s => s.locale);
+  const shared = useWorkbenchSelection();
+  const canSplit = useSplitViewport();
+  const current = useMemo(() => trace && extractStructureCandidates(trace, step)
+    .find(candidate => candidate.view.id === panel), [trace, step, panel]);
+  const view = current
+    ? interpretCandidateView(current, shared?.selection.interpretations?.[current.id] ?? 'auto')
+    : trace?.detectedViews.find(v => v.id === panel);
+  const rendered = view && renderViewByDescriptor(view, true, t(locale, 'viz.loading'));
+  if (!rendered || !shared) return rendered ?? fallback;
+  return <StageLensProvider canSplit={canSplit} prefsMap={shared.prefs} onChangePrefs={shared.changePrefs}>
+    {rendered}
+  </StageLensProvider>;
+}
 
 function VisualizerFallback({ label }: { label: string }) {
   return (
@@ -347,16 +368,17 @@ export const VisualizerStage = React.memo(function VisualizerStage({
     knownLabelsRef.current.clear();
   }, [trace]);
 
-  const selection = externalSelection ?? internalSelection;
+  const shared = useWorkbenchSelection();
+  const selection = externalSelection ?? shared?.selection ?? internalSelection;
   const updateSelection = useCallback(
     (updater: (prev: VisualizationSelection) => VisualizationSelection) => {
       const next = updater(selection);
       if (externalSelection === undefined) {
-        setInternalSelection(next);
+        (shared?.update ?? setInternalSelection)(next);
       }
       onSelectionChange?.(next);
     },
-    [selection, externalSelection, onSelectionChange]
+    [selection, externalSelection, onSelectionChange, shared]
   );
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
@@ -563,15 +585,11 @@ export const VisualizerStage = React.memo(function VisualizerStage({
   const clampedMobileIdx =
     mobileSlots.length > 0 ? Math.min(mobilePaneIdx, mobileSlots.length - 1) : 0;
 
-  return (
-    <HoverProvider
-      externalHovered={hoveredEntity}
-      onExternalHoverChange={onHoverEntityChange}
-    >
+  const stage = (
       <StageLensProvider
         canSplit={canSplit}
-        prefsMap={lensPrefs}
-        onChangePrefs={handleChangeLensPrefs}
+        prefsMap={shared?.prefs ?? lensPrefs}
+        onChangePrefs={shared?.changePrefs ?? handleChangeLensPrefs}
       >
         <div
           ref={stageSplitRef}
@@ -630,6 +648,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
                       <div
                         key={cand.id}
                         data-tray-chip={cand.id}
+                        data-primary={isPrimary || undefined}
                         className={`shrink-0 inline-flex items-center rounded border text-[11px] transition-colors duration-100 ${
                           isManualPrimary
                             ? 'bg-amber-500/15 text-amber-200 border-amber-500/45'
@@ -641,6 +660,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
                         <button
                           type="button"
                           onClick={() => handleSelectManual(cand.id)}
+                          aria-pressed={isPrimary}
                           className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-0.5 hover:text-primary"
                         >
                           {hasWrite ? (
@@ -828,6 +848,10 @@ export const VisualizerStage = React.memo(function VisualizerStage({
           </div>
         </div>
       </StageLensProvider>
+  );
+  return shared && hoveredEntity === undefined && !onHoverEntityChange ? stage : (
+    <HoverProvider externalHovered={hoveredEntity} onExternalHoverChange={onHoverEntityChange}>
+      {stage}
     </HoverProvider>
   );
 });
