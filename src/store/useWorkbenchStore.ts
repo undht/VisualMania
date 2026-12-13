@@ -2,7 +2,7 @@ import { saveRun } from '../utils/runHistory';
 import { create } from 'zustand';
 import { type StateStorage, createJSONStorage, persist } from 'zustand/middleware';
 import { evaluateWatchExpression } from '../analysis/watchEval';
-import { buildPredictionPrompt } from '../components/PredictOverlay';
+import { buildPredictionPrompt } from '../analysis/predictionPrompt';
 import { CPP_PRESETS } from '../presets/cppPresets';
 import { PYTHON_PRESETS } from '../presets/pythonPresets';
 import type {

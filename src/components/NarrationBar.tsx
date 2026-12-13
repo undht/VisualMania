@@ -6,7 +6,7 @@ import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import { resolveStepState } from '../types/traceHelpers';
 import { ActivityIcon, AlertTriangleIcon, TargetIcon } from './Icons';
 
-export const NarrationBar = React.memo(function NarrationBar() {
+export const NarrationBar = React.memo(function NarrationBar({ docked = false }: { docked?: boolean }) {
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const isStale = useWorkbenchStore((s) => s.isStale);
@@ -127,7 +127,7 @@ export const NarrationBar = React.memo(function NarrationBar() {
           </button>
         )}
 
-        <button
+        {(!docked || predictMode) && <button
           type="button"
           onClick={togglePredictMode}
           title={t(locale, 'predict.toggleTip')}
@@ -139,11 +139,11 @@ export const NarrationBar = React.memo(function NarrationBar() {
         >
           <TargetIcon className="w-3 h-3" />
           <span className="hidden sm:inline">{t(locale, 'predict.toggle')}</span>
-        </button>
+        </button>}
       </div>
 
       {opsOpen && total > 0 && (
-        <div className="absolute right-12 top-8 z-40 w-56 bg-elevated border border-active rounded-md p-2.5 flex flex-col gap-1.5 text-[11px] font-mono">
+        <div className={`absolute right-12 ${docked ? 'bottom-8' : 'top-8'} z-40 w-56 bg-elevated border border-active rounded-md p-2.5 flex flex-col gap-1.5 text-[11px] font-mono`}>
           <div className="flex items-center justify-between font-sans font-medium text-primary">
             <span>{t(locale, 'ops.label')}</span>
             <button
@@ -172,7 +172,7 @@ export const NarrationBar = React.memo(function NarrationBar() {
       )}
 
       {trapsOpen && traps.length > 0 && (
-        <div className="absolute right-2.5 top-8 z-40 w-80 bg-elevated border border-accent-danger rounded-md p-2 flex flex-col gap-1.5">
+        <div className={`absolute right-2.5 ${docked ? 'bottom-8' : 'top-8'} z-40 w-80 bg-elevated border border-accent-danger rounded-md p-2 flex flex-col gap-1.5`}>
           <div
             className="flex items-center justify-between text-[11px] font-semibold"
             style={{ color: 'var(--accent-danger)' }}

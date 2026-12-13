@@ -5,7 +5,7 @@ import { useWorkbenchStore } from '../store/useWorkbenchStore';
 import type { TraceZramStats } from '../types/trace';
 import { SlidersIcon } from './Icons';
 
-export function LimitSettings() {
+export function LimitSettings({ onDismiss }: { onDismiss?: () => void } = {}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const limits = useWorkbenchStore((s) => s.limits);
   const strictIntOverflow = useWorkbenchStore((s) => s.strictIntOverflow);
@@ -39,9 +39,16 @@ export function LimitSettings() {
     refreshZram();
   };
 
+  const controlled = !!onDismiss;
+  useEffect(() => {
+    if (!controlled) return;
+    load(limits, strictIntOverflow);
+    dialog.current?.showModal();
+  }, [controlled]);
+
   return (
     <>
-      <button
+      {!controlled && <button
         type="button"
         title={`${label('title')} · ${limits.maxSteps} / ${limits.memoryMiB} MiB`}
         aria-label={`${label('title')} · ${limits.maxSteps} / ${limits.memoryMiB} MiB`}
@@ -55,10 +62,11 @@ export function LimitSettings() {
         <span className="hidden xl:inline font-mono text-[11px] tabular-nums">
           {limits.maxSteps >= 1000 ? `${Math.round(limits.maxSteps / 1000)}k` : limits.maxSteps}/{limits.memoryMiB}M
         </span>
-      </button>
+      </button>}
 
       <dialog
         ref={dialog}
+        onClose={onDismiss}
         aria-labelledby="limits-title"
         onClick={(e) => {
           if (e.target === dialog.current) dialog.current?.close();

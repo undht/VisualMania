@@ -10,7 +10,7 @@ import { OieLessonPanel } from './oie/OieLessonPanel';
 import { OieConceptVisuals } from './oie/OieConceptVisuals';
 import { OIE_OPEN_COMPANION_EVENT, OieCatCompanion } from './oie/OieCatCompanion';
 import { NarrationBar } from './components/NarrationBar';
-import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
+import { buildPredictionPrompt } from './analysis/predictionPrompt';
 import { ResizeDivider } from './components/ResizeDivider';
 import { StdinPanel } from './components/StdinPanel';
 import { StdoutPanel } from './components/StdoutPanel';
@@ -31,6 +31,8 @@ type LeftTab = 'lesson' | 'visualizer' | 'variables' | 'lab';
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
+
+const PredictOverlay = lazy(() => import('./components/PredictOverlay').then(m => ({ default: m.PredictOverlay })));
 
 function PredictOverlayActive() {
   const locale = useWorkbenchStore((s) => s.locale);
@@ -61,7 +63,7 @@ function PredictOverlayActive() {
 function PredictOverlayHost() {
   const predictMode = useWorkbenchStore((s) => s.predictMode);
   if (!predictMode) return null;
-  return <PredictOverlayActive />;
+  return <Suspense fallback={null}><PredictOverlayActive /></Suspense>;
 }
 
 function NotInitializedFallback() {
@@ -267,6 +269,11 @@ export default function App() {
       ) {
         return;
       }
+      if (e.key === 'Escape' && !maximizedPanel && oieMascotEnabled && !guideOpen) {
+        e.preventDefault();
+        setOieMascotPersist(false);
+        return;
+      }
       if (e.key === 'Escape' && maximizedPanel) {
         e.preventDefault();
         toggleMaximize(null);
@@ -307,6 +314,8 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    guideOpen,
+    oieMascotEnabled,
     maximizedPanel,
     toggleMaximize,
     runTrace,

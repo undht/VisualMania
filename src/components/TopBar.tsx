@@ -20,9 +20,9 @@ import {
 } from './Icons';
 const ExportStudioModal = lazy(() => import('./ExportStudioModal').then((m) => ({ default: m.ExportStudioModal })));
 import { BrandLogo } from './BrandLogo';
-import { LimitSettings } from './LimitSettings';
+const LimitSettings = lazy(() => import('./LimitSettings').then(m => ({ default: m.LimitSettings })));
 
-export const TopBar = React.memo(function TopBar() {
+export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: { onGuide: () => void; onLab: () => void; onConsole: () => void }) {
   const language = useWorkbenchStore((s) => s.language);
   const locale = useWorkbenchStore((s) => s.locale);
   const theme = useWorkbenchStore((s) => s.theme);
@@ -96,6 +96,7 @@ export const TopBar = React.memo(function TopBar() {
         setManualShareUrl(result.url);
         return;
       }
+      showToast(t(locale, 'topbar.copied'), 'info');
       setCopied(true);
       setTimeout(() => setCopied(false), 1600);
     } catch (err) {
@@ -105,85 +106,50 @@ export const TopBar = React.memo(function TopBar() {
   };
 
   const hasStaleTrace = isStale && trace !== null;
+  const [more, setMore] = useState(false);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!more) return;
+    const dismiss = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node)) setMore(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setMore(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [more]);
+
+  const groups = useMemo(() => {
+    const structures = new Set(['monotonic_stack', 'stl_showcase', 'kruskal_ufds', 'segtree_lazy', 'fenwick_bit', 'trie_words']);
+    const recursion = new Set(['fib_memo', 'binary_tree']);
+    const cp = language === 'python' ? PYTHON_CP_PRESETS : CPP_PRESETS;
+    return [
+      ['presetGroupCp', cp.filter(p => !structures.has(p.id) && !recursion.has(p.id))],
+      ['structures', cp.filter(p => structures.has(p.id))],
+      ['recursion', cp.filter(p => recursion.has(p.id))],
+      ['presetGroupDs', language === 'python' ? PYTHON_DS_PRESETS : []],
+    ] as const;
+  }, [language]);
 
   return (
     <>
-      <header className="min-h-[46px] py-1 shrink-0 bg-canvas px-3 flex flex-wrap items-center justify-between gap-2 select-none">
-        {/* Left: LeetCode-style logo mark + Problem/Preset selector + < > shuffle + Language */}
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="flex items-center pr-1 shrink-0">
-            <BrandLogo hideWordmarkOnMobile />
-          </div>
-
-          <span className="h-3.5 w-px bg-subtle mx-0.5 shrink-0" aria-hidden="true" />
-
-          <select
-            aria-label={t(locale, 'topbar.presetLabel')}
-            value={selectedPresetId}
-            onChange={(e) => selectPreset(e.target.value)}
-            className="h-7 px-2 text-[12px] font-medium bg-transparent hover:bg-hover focus:bg-elevated border border-transparent hover:border-subtle focus:border-active text-primary rounded outline-none max-w-[190px] sm:max-w-[220px] truncate cursor-pointer"
-          >
-            {language === 'python' ? (
-              <>
-                <optgroup label={t(locale, 'topbar.presetGroupCp')}>
-                  {PYTHON_CP_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-elevated text-primary">
-                      {t(locale, p.titleKey)}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={t(locale, 'topbar.presetGroupDs')}>
-                  {PYTHON_DS_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id} className="bg-elevated text-primary">
-                      {t(locale, p.titleKey)}
-                    </option>
-                  ))}
-                </optgroup>
-              </>
-            ) : (
-              CPP_PRESETS.map((p) => (
-                <option key={p.id} value={p.id} className="bg-elevated text-primary">
-                  {t(locale, p.titleKey)}
-                </option>
-              ))
-            )}
-          </select>
-
-          <div className="hidden md:flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => cyclePreset(-1)}
-              title={locale === 'es' ? 'Anterior' : 'Previous'}
-              aria-label={locale === 'es' ? 'Anterior' : 'Previous'}
-              className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ChevronLeftIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => cyclePreset(1)}
-              title={locale === 'es' ? 'Siguiente' : 'Next'}
-              aria-label={locale === 'es' ? 'Siguiente' : 'Next'}
-              className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ChevronRightIcon className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={randomPreset}
-              title={locale === 'es' ? 'Aleatorio' : 'Random'}
-              aria-label={locale === 'es' ? 'Aleatorio' : 'Random'}
-              className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
-            >
-              <ShuffleIcon className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <span className="h-3.5 w-px bg-subtle mx-0.5 shrink-0 hidden sm:inline-block" aria-hidden="true" />
-
+      <header className="flex items-center shrink-0 gap-2 sm:gap-4 h-12 px-2.5 select-none">
+        <BrandLogo hideWordmarkOnMobile />
           <div
             role="group"
-            aria-label={t(locale, 'topbar.presetLabel')}
+            aria-label={t(locale, 'topbar.language')}
             className="flex items-center bg-elevated border border-subtle rounded p-0.5 shrink-0"
           >
             <button
@@ -211,17 +177,25 @@ export const TopBar = React.memo(function TopBar() {
               {t(locale, 'topbar.langPython')}
             </button>
           </div>
-        </div>
-
-        {/* Center: Iconic LeetCode segmented Run / Action bar */}
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center bg-elevated border border-subtle rounded-md divide-x divide-subtle overflow-hidden">
+        <select
+          aria-label={t(locale, 'topbar.presetLabel')}
+          value={selectedPresetId}
+          onChange={e => selectPreset(e.target.value)}
+          className="h-8 min-w-0 flex-1 max-w-[24rem] truncate bg-panel text-primary border border-subtle rounded-md px-2 text-xs cursor-pointer"
+        >
+          {groups.map(([group, presets]) => presets.length > 0 && (
+            <optgroup key={group} label={t(locale, 'topbar.' + group)}>
+              {presets.map(p => <option key={p.id} value={p.id}>{t(locale, p.titleKey)}</option>)}
+            </optgroup>
+          ))}
+        </select>
+        <div className="shrink-0 flex items-center gap-1 ml-auto">
             {!versusMode &&
               (isRunning ? (
                 <button
                   type="button"
                   onClick={stopTrace}
-                  className="h-7 px-3 inline-flex items-center gap-1.5 text-[12px] font-medium hover:bg-hover"
+                  className="h-8 rounded-md bg-elevated px-3 inline-flex items-center gap-1.5 text-[12px] font-medium hover:bg-hover"
                   style={{ color: 'var(--accent-danger)' }}
                 >
                   <StopIcon className="w-3 h-3 fill-current" />
@@ -232,8 +206,7 @@ export const TopBar = React.memo(function TopBar() {
                   type="button"
                   onClick={() => void runTrace()}
                   title={hasStaleTrace ? t(locale, 'limits.staleTip') : undefined}
-                  className="h-7 px-3 inline-flex items-center gap-1.5 text-[12px] font-semibold hover:bg-hover"
-                  style={{ color: 'var(--accent-run)' }}
+                  className="h-8 rounded-md bg-emerald-700 text-white px-3.5 inline-flex items-center gap-1.5 text-[12px] font-semibold hover:bg-emerald-800"
                 >
                   <PlayIcon className="w-3 h-3 fill-current" />
                   <span>{t(locale, 'topbar.runTrace')}</span>
@@ -246,90 +219,36 @@ export const TopBar = React.memo(function TopBar() {
                   )}
                 </button>
               ))}
-
-            <button
-              type="button"
-              aria-pressed={versusMode}
-              onClick={toggleVersusMode}
-              title={t(locale, 'topbar.versus')}
-              className={`h-7 px-2.5 text-[12px] font-medium inline-flex items-center gap-1.5 ${
-                versusMode
-                  ? 'bg-control text-primary'
-                  : 'text-secondary hover:text-primary hover:bg-hover'
-              }`}
-            >
-              <ColumnsIcon className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t(locale, 'topbar.versus')}</span>
+          {versusMode && <button className="vm-action" onClick={toggleVersusMode}><ChevronLeftIcon className="w-4 h-4" />{t(locale,'topbar.back')}</button>}
+          <div className="relative" ref={menu}>
+            <button ref={trigger} type="button" className="vm-action" aria-expanded={more}
+              aria-label={t(locale,'topbar.more')} onClick={() => setMore(!more)}>
+              <span className="hidden sm:inline">{t(locale,'topbar.more')}</span><span aria-hidden="true">···</span>
             </button>
-
-            {!versusMode && (
-              <button
-                type="button"
-                aria-pressed={predictMode}
-                onClick={togglePredictMode}
-                title={t(locale, 'predict.toggleTip')}
-                className={`h-7 px-2.5 text-[12px] font-medium inline-flex items-center gap-1.5 ${
-                  predictMode
-                    ? 'bg-control'
-                    : 'text-secondary hover:text-primary hover:bg-hover'
-                }`}
-                style={predictMode ? { color: 'var(--accent-warn)' } : undefined}
-              >
-                <TargetIcon className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">{t(locale, 'predict.toggle')}</span>
-              </button>
+            {more && (
+              <div className="vm-actions" role="group" aria-label={t(locale,'topbar.more')}
+                onClick={e => { if ((e.target as Element).closest('button')) { setMore(false); trigger.current?.focus(); } }}>
+                <button aria-pressed={versusMode} onClick={toggleVersusMode}><ColumnsIcon />{t(locale,'topbar.versus')}</button>
+                {!versusMode && <>
+                  <button aria-pressed={predictMode} onClick={togglePredictMode}><TargetIcon />{t(locale,'predict.toggle')}</button>
+                  <button onClick={onLab}>{t(locale,'topbar.history')}</button>
+                  <button onClick={onConsole}>{t(locale,'topbar.console')}</button>
+                </>}
+                <hr />
+                <button onClick={() => void handleShare()}>{copied ? <CheckIcon /> : <ShareIcon />}{t(locale,copied ? 'topbar.copied' : 'topbar.share')}</button>
+                <button onClick={() => setExportOpen(true)}><DownloadIcon />{t(locale,'topbar.export')}</button>
+                <button onClick={() => setLimitsOpen(true)}>{t(locale,'limits.title')}</button>
+                <hr />
+                <button aria-pressed={mascotEnabled} onClick={toggleMascot}>{t(locale,'topbar.assistant')}</button>
+                <button onClick={onGuide}>{t(locale,'topbar.guide')}</button>
+                <div className="flex gap-1">
+                  <button aria-label={t(locale,'topbar.previousExample')} onClick={() => cyclePreset(-1)}><ChevronLeftIcon /></button>
+                  <button aria-label={t(locale,'topbar.nextExample')} onClick={() => cyclePreset(1)}><ChevronRightIcon /></button>
+                  <button onClick={randomPreset}><ShuffleIcon />{t(locale,'topbar.random')}</button>
+                </div>
+              </div>
             )}
           </div>
-        </div>
-
-        {/* Right: Compact LeetCode utility icons */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-pressed={mascotEnabled}
-            onClick={toggleMascot}
-            title={t(locale, 'topbar.assistantTip')}
-            aria-label={t(locale, 'topbar.assistantTip')}
-            className={`h-7 px-2 text-[12px] font-medium rounded inline-flex items-center gap-1 ${
-              mascotEnabled
-                ? 'bg-control text-primary'
-                : 'text-secondary hover:text-primary hover:bg-hover'
-            }`}
-          >
-            <svg viewBox="0 0 19 14" width="14" height="10" shapeRendering="crispEdges" aria-hidden="true">
-              <path d="M2 1h1v1h-1zM16 1h1v1h-1zM2 2h2v1h-2zM15 2h2v1h-2zM2 3h3v1h-3zM14 3h3v1h-3zM2 4h15v8h-15zM3 12h13v1h-13z" fill="currentColor" opacity="0.85" />
-              <path d="M4 7h2v2h-2zM13 7h2v2h-2z" fill="var(--bg-canvas)" />
-            </svg>
-            <span className="hidden lg:inline">{t(locale, 'topbar.assistant')}</span>
-          </button>
-
-          <LimitSettings />
-
-          <button
-            type="button"
-            onClick={() => void handleShare()}
-            title={copied ? t(locale, 'topbar.copied') : t(locale, 'topbar.share')}
-            aria-label={t(locale, 'topbar.share')}
-            className="h-7 px-2 text-[12px] font-medium rounded text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1"
-            style={copied ? { color: 'var(--accent-success)' } : undefined}
-          >
-            {copied ? <CheckIcon className="w-3.5 h-3.5" /> : <ShareIcon className="w-3.5 h-3.5" />}
-            <span className="hidden xl:inline">
-              {copied ? t(locale, 'topbar.copied') : t(locale, 'topbar.share')}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setExportOpen(true)}
-            title={t(locale, 'topbar.export')}
-            aria-label={t(locale, 'topbar.export')}
-            className="h-7 px-2 text-[12px] font-medium rounded text-secondary hover:text-primary hover:bg-hover inline-flex items-center gap-1"
-          >
-            <DownloadIcon className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">{t(locale, 'topbar.export')}</span>
-          </button>
-
           <button
             type="button"
             onClick={() => setLocale(locale === 'es' ? 'en' : 'es')}
@@ -355,6 +274,7 @@ export const TopBar = React.memo(function TopBar() {
         </div>
       </header>
 
+      {limitsOpen && <Suspense fallback={null}><LimitSettings onDismiss={() => setLimitsOpen(false)} /></Suspense>}
       <dialog
         ref={shareDialogRef}
         onClose={() => setManualShareUrl(null)}

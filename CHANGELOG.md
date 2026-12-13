@@ -32,7 +32,7 @@ flowchart LR
     v372 --> v380["v3.8.0 Shared editions, local judging and comparison tools"]
     v380 --> v381["v3.8.1 · C++ numeric fixes, native OIE answers and Versus stress tests"]
     v381 --> v3811["v3.8.1.1 · OIE navigation label"]
-    v3811 --> v400["v4.0.0 (unreleased) - Repository cleanup and browser isolation"]
+    v3811 --> v400["v4.0.0 (unreleased) - Browser isolation and workbench layout"]
 ```
 
 ---
@@ -64,7 +64,7 @@ flowchart LR
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
 | **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
 | **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
-| **v4.0.0** | Unreleased | Repository hygiene and reliability | In progress | Clean up generated files, isolate caches and validate compressed pages |
+| **v4.0.0** | Unreleased | Workbench and reliability | In progress | Give the canvas more space, expand variables into tables, isolate caches and validate compressed pages |
 
 ---
 
@@ -426,6 +426,10 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 ---
 
 ### 4.0.0 - Unreleased
+
+- Standard now places the editor and I/O on the left and a larger canvas on the right. Expand Variables or Watch below the canvas without leaving the visualization. Narration stays above playback controls.
+- Group examples by topic. The More menu contains comparison, prediction, memory history, console, sharing, exports, limits, assistant, guide and example navigation. Prediction UI and Standard limit settings load on demand.
+- Expand vectors, matrices, strings, pairs, structures and STL containers in the inspector. Large tables page through rows and columns in groups of 24. OIE starts with its assistant collapsed unless a saved preference overrides it. Escape hides the assistant.
 
 - Check Python messages and package metadata before accepting runs. Stop expanding oversized shared links early and reject inherited directive types.
 - Exported presentations display diagrams as images and keep each array index with its value when rows wrap.

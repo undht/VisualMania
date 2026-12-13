@@ -28,6 +28,17 @@
     "exportError": "Could not export this visualization."
   },
   "topbar": {
+    "more": "More",
+    "language": "Language",
+    "history": "Memory and history",
+    "console": "Console",
+    "back": "Back to canvas",
+    "structures": "Data structures",
+    "recursion": "Recursion",
+    "guide": "Feature guide",
+    "random": "Random example",
+    "nextExample": "Next example",
+    "previousExample": "Previous example",
     "langCpp": "C++",
     "langPython": "Python",
     "presetLabel": "Preset",
@@ -116,6 +127,12 @@
     "stepCounter": "Step {current} / {total}"
   },
   "inspector": {
+    "table": "View table",
+    "previous": "Previous",
+    "next": "Next",
+    "rows": "Rows",
+    "columns": "Columns",
+    "cellValue": "Value",
     "title": "Variables",
     "loopsHidden": "Loops hidden",
     "empty": "No active variables on this step yet.",

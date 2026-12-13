@@ -18,6 +18,7 @@ import {
   XIcon,
 } from './Icons';
 import { PanelHeader } from './PanelHeader';
+import { hasTable, StructureTable } from './StructureTable';
 
 const MAX_GROUP_ROWS = 50;
 
@@ -28,6 +29,7 @@ interface VarEntry {
 }
 
 interface VariableRowProps {
+  pool: readonly TraceValue[];
   name: string;
   val: TraceValue;
   formattedValue: string;
@@ -43,6 +45,7 @@ interface VariableRowProps {
 }
 
 const VariableRow = React.memo(function VariableRow({
+  pool,
   name,
   val,
   formattedValue,
@@ -57,20 +60,26 @@ const VariableRow = React.memo(function VariableRow({
   onJumpWrite,
 }: VariableRowProps) {
   const typeLabel = val.typeName;
+  const [open, setOpen] = useState(false);
+  const expandable = hasTable(val);
 
   return (
+    <>
     <div
       className="group h-7 px-2.5 border-b border-subtle flex items-center justify-between gap-2 text-xs transition-colors duration-100"
       style={
         mutation
-          ? { backgroundColor: 'rgba(246, 112, 112, 0.08)' }
+          ? { backgroundColor: 'rgba(245, 158, 11, 0.08)' }
           : undefined
       }
     >
       <div className="flex items-center gap-2 min-w-0">
+        {expandable && <button type="button" className="text-secondary hover:text-primary px-1" aria-expanded={open}
+          aria-label={t(locale, 'inspector.table') + ' · ' + name} title={t(locale, 'inspector.table')}
+          onClick={() => setOpen(!open)}>{open ? '▾' : '▸'}</button>}
         <code
           className={`font-mono font-semibold shrink-0 ${mutation ? '' : 'text-primary'}`}
-          style={mutation ? { color: '#F67070' } : undefined}
+          style={mutation ? { color: 'var(--accent-warn)' } : undefined}
         >
           {name}
         </code>
@@ -88,7 +97,7 @@ const VariableRow = React.memo(function VariableRow({
         )}
         <code
           className="font-mono text-[11px] font-medium tabular-nums max-w-[130px] truncate"
-          style={{ color: mutation ? '#F67070' : 'var(--text-primary)' }}
+          style={{ color: mutation ? 'var(--accent-warn)' : 'var(--text-primary)' }}
           title={formattedValue}
         >
           {formattedValue}
@@ -158,6 +167,8 @@ const VariableRow = React.memo(function VariableRow({
         )}
       </div>
     </div>
+    {open && expandable && <StructureTable name={name} locale={locale} pool={pool} value={val} />}
+    </>
   );
 });
 
@@ -384,6 +395,7 @@ export const VariableInspector = React.memo(function VariableInspector({
             {visibleItems.map(({ name, vid, val }) => (
               <VariableRow
                 key={name}
+                pool={trace.valuePool}
                 name={name}
                 val={val}
                 formattedValue={formatTraceValueShort(trace.valuePool, vid)}

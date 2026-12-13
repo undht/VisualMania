@@ -1,10 +1,10 @@
-import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CodeEditorPanel } from './components/CodeEditorPanel';
 import { ErrorBanner } from './components/ErrorBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ActivityIcon, TerminalIcon, VariablesIcon, XIcon } from './components/Icons';
+import { VariablesIcon, EyeIcon, XIcon } from './components/Icons';
 import { NarrationBar } from './components/NarrationBar';
-import { PredictOverlay, buildPredictionPrompt } from './components/PredictOverlay';
+import { buildPredictionPrompt } from './analysis/predictionPrompt';
 import { ResizeDivider } from './components/ResizeDivider';
 import { StdinPanel } from './components/StdinPanel';
 import { StdoutPanel } from './components/StdoutPanel';
@@ -24,11 +24,13 @@ const TraceLab = lazy(() => import('./components/TraceLab'));
 const StandardCatCompanion = lazy(() => import('./components/StandardCatCompanion'));
 const StandardMascotTour = lazy(() => import('./components/StandardMascotTour'));
 
-type LeftTab = 'lab' | 'visualizer' | 'variables' | 'console';
+type StageTool = 'lab' | 'visualizer' | 'console';
 
 function clampPct(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
+
+const PredictOverlay = lazy(() => import('./components/PredictOverlay').then(m => ({ default: m.PredictOverlay })));
 
 function PredictOverlayActive() {
   const locale = useWorkbenchStore((s) => s.locale);
@@ -59,7 +61,7 @@ function PredictOverlayActive() {
 function PredictOverlayHost() {
   const predictMode = useWorkbenchStore((s) => s.predictMode);
   if (!predictMode) return null;
-  return <PredictOverlayActive />;
+  return <Suspense fallback={null}><PredictOverlayActive /></Suspense>;
 }
 
 function NotInitializedFallback() {
@@ -109,7 +111,8 @@ export default function App() {
   const resetLayoutPct = useWorkbenchStore((s) => s.resetLayoutPct);
 
   const [notice, setNotice] = useState('');
-  const [leftTab, setLeftTab] = useState<LeftTab>('visualizer');
+  const [stageTool, setStageTool] = useState<StageTool>('visualizer');
+  const [inspector, setInspector] = useState<'variables' | 'watch' | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -117,7 +120,7 @@ export default function App() {
   );
 
   const mainRef = useRef<HTMLElement | null>(null);
-  const rightColRef = useRef<HTMLElement | null>(null);
+  const editorColRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -313,41 +316,14 @@ export default function App() {
     return <NotInitializedFallback />;
   };
 
-  const leftTabs: Array<{
-    id: LeftTab;
-    label: string;
-    icon: React.ReactNode;
-    accent: string;
-  }> = [
-    {
-      id: 'visualizer',
-      label: locale === 'es' ? 'Visualizador' : 'Visualizer',
-      icon: <ActivityIcon className="w-3.5 h-3.5" />,
-      accent: 'var(--accent-primary)',
-    },
-    {
-      id: 'variables',
-      label: t(locale, 'inspector.title'),
-      icon: <VariablesIcon className="w-3.5 h-3.5" />,
-      accent: 'var(--accent-warn)',
-    },
-    {
-      id: 'lab',
-      label: locale === 'es' ? 'Memoria e historial' : 'Memory & history',
-      icon: null,
-      accent: 'var(--accent-primary)',
-    },
-    {
-      id: 'console',
-      label: locale === 'es' ? 'Consola' : 'Console',
-      icon: <TerminalIcon className="w-3.5 h-3.5" />,
-      accent: 'var(--accent-run)',
-    },
-  ];
+  const showTool = (tool: StageTool) => {
+    if (maximizedPanel) toggleMaximize(null);
+    setStageTool(tool);
+  };
 
   return (
     <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
-      <TopBar />
+      <TopBar onGuide={() => setGuideOpen(true)} onLab={() => showTool('lab')} onConsole={() => showTool('console')} />
 
       {notice && (
         <div
@@ -414,96 +390,10 @@ export default function App() {
               ref={mainRef}
               className="flex-1 min-h-0 px-2.5 pb-1.5 flex flex-col gap-2 lg:gap-0 lg:flex-row lg:overflow-hidden"
             >
-              {/* LEFT PANEL (LeetCode Description slot -> Visualizer / Variables / Console) */}
               <section
+                ref={editorColRef}
                 style={isDesktop ? { width: `${leftPanePct}%` } : undefined}
-                className="lc-card shrink-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden min-h-[440px] lg:min-h-0 lg:h-full"
-              >
-                <div
-                  role="tablist"
-                  className="h-9 shrink-0 bg-elevated border-b border-subtle px-2 flex items-center justify-between gap-2 select-none"
-                >
-                  <div className="flex items-center min-w-0 overflow-x-auto">
-                    {leftTabs.map((tab, idx) => {
-                      const active = leftTab === tab.id;
-                      return (
-                        <React.Fragment key={tab.id}>
-                          {idx > 0 && (
-                            <span
-                              className="h-3.5 w-px bg-subtle mx-1 shrink-0"
-                              aria-hidden="true"
-                            />
-                          )}
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setLeftTab(tab.id)}
-                            className={`h-7 px-2 rounded text-[12px] inline-flex items-center gap-1.5 shrink-0 ${
-                              active
-                                ? 'text-primary font-medium'
-                                : 'text-secondary hover:text-primary hover:bg-hover'
-                            }`}
-                          >
-                            <span style={{ color: active ? tab.accent : 'var(--text-muted)' }}>
-                              {tab.icon}
-                            </span>
-                            <span>{tab.label}</span>
-                          </button>
-                        </React.Fragment>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Only mount the active left tab to keep memory footprint minimal */}
-                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  {leftTab === 'visualizer' && (
-                    <VisualizerStage
-                      isDesktop={isDesktop}
-                      topBarSlot={
-                        <>
-                          <NarrationBar />
-                          <PredictOverlayHost />
-                        </>
-                      }
-                    />
-                  )}
-                  {leftTab === 'lab' && <Suspense fallback={null}><TraceLab /></Suspense>}
-                  {leftTab === 'variables' && <VariableInspector embedded />}
-                  {leftTab === 'console' && (
-                    <Suspense
-                      fallback={
-                        <div className="h-full flex items-center justify-center bg-panel text-xs text-muted">
-                          {t(locale, 'viz.loading')}
-                        </div>
-                      }
-                    >
-                      <StateConsoleVisualizer isMaximized={false} />
-                    </Suspense>
-                  )}
-                </div>
-              </section>
-
-              {isDesktop && (
-                <ResizeDivider
-                  direction="vertical"
-                  onReset={() => resetLayoutPct('leftPanePct')}
-                  onDrag={(clientX) => {
-                    const rect = mainRef.current?.getBoundingClientRect();
-                    if (!rect || rect.width <= 0) return;
-                    setLayoutPct(
-                      'leftPanePct',
-                      clampPct(((clientX - rect.left) / rect.width) * 100, 20, 80)
-                    );
-                  }}
-                />
-              )}
-
-              {/* RIGHT COLUMN (LeetCode Code Editor + Bottom Testcase/Test Result Drawer) */}
-              <section
-                ref={rightColRef}
-                className="flex-1 min-w-0 flex flex-col gap-2 lg:gap-0 min-h-[460px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+                className="shrink-0 min-w-0 flex flex-col gap-2 lg:gap-0 min-h-[460px] lg:min-h-0 lg:h-full lg:overflow-hidden"
               >
                 <div
                   style={isDesktop && !drawerCollapsed ? { height: `${codePanePct}%` } : undefined}
@@ -523,7 +413,7 @@ export default function App() {
                     direction="horizontal"
                     onReset={() => resetLayoutPct('codePanePct')}
                     onDrag={(_, clientY) => {
-                      const rect = rightColRef.current?.getBoundingClientRect();
+                      const rect = editorColRef.current?.getBoundingClientRect();
                       if (!rect || rect.height <= 0) return;
                       setLayoutPct(
                         'codePanePct',
@@ -540,26 +430,66 @@ export default function App() {
                       : 'flex-1 min-h-[160px] lg:min-h-[140px] flex flex-col overflow-hidden'
                   }
                 >
-                  <WorkbenchDrawer />
+                  <WorkbenchDrawer ioOnly />
+                </div>
+              </section>
+
+              {isDesktop && (
+                <ResizeDivider
+                  direction="vertical"
+                  onReset={() => resetLayoutPct('leftPanePct')}
+                  onDrag={(clientX) => {
+                    const rect = mainRef.current?.getBoundingClientRect();
+                    if (!rect || rect.width <= 0) return;
+                    setLayoutPct(
+                      'leftPanePct',
+                      clampPct(((clientX - rect.left) / rect.width) * 100, 25, 70)
+                    );
+                  }}
+                />
+              )}
+
+              <section className="min-w-0 flex-1 flex flex-col min-h-[480px] lg:min-h-0 lg:h-full gap-1" data-workbench-stage>
+                {stageTool === 'visualizer' ? (
+                  <VisualizerStage isDesktop={isDesktop} topBarSlot={<PredictOverlayHost />} />
+                ) : (
+                  <div className="flex-1 min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
+                    <div className="flex items-center justify-between border-b border-subtle px-3 h-9 shrink-0 text-xs">
+                      {t(locale, stageTool === 'lab' ? 'topbar.history' : 'topbar.console')}
+                      <button className="vm-action" onClick={() => setStageTool('visualizer')}>
+                        {t(locale, 'topbar.back')} <XIcon className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <Suspense fallback={null}>
+                      {stageTool === 'lab' ? <TraceLab /> : <StateConsoleVisualizer isMaximized={false} />}
+                    </Suspense>
+                  </div>
+                )}
+                <div className={inspector
+                  ? 'h-[32%] min-h-[150px] shrink-0 flex flex-col rounded-lg bg-panel border border-subtle overflow-hidden'
+                  : 'shrink-0 rounded-lg bg-panel border border-subtle'}>
+                  <div className="flex items-center h-9 px-1.5 gap-1">
+                    <button className="vm-action" aria-expanded={inspector === 'variables'}
+                      onClick={() => setInspector(inspector === 'variables' ? null : 'variables')}>
+                      <VariablesIcon className="w-3.5 h-3.5" />{t(locale,'inspector.title')}
+                    </button>
+                    <button className="vm-action" aria-expanded={inspector === 'watch'}
+                      onClick={() => setInspector(inspector === 'watch' ? null : 'watch')}>
+                      <EyeIcon className="w-3.5 h-3.5" />{t(locale,'inspector.watchTab')}
+                    </button>
+                    {inspector && <button className="vm-action ml-auto" onClick={() => toggleMaximize(inspector === 'variables' ? 'inspector' : 'watch')}>{t(locale, 'panel.maximize')}</button>}
+                  </div>
+                  {inspector === 'variables' && <VariableInspector embedded />}
+                  {inspector === 'watch' && <WatchPanel embedded />}
                 </div>
               </section>
             </main>
           )}
 
+          <NarrationBar docked />
           <TimelineBar />
         </>
       )}
-
-      {/* Opt-in corner guide button (0 RAM until opened) */}
-      <button
-        type="button"
-        onClick={() => setGuideOpen(true)}
-        title={locale === 'es' ? 'Guía de funciones (opcional)' : 'Feature guide (opt-in)'}
-        aria-label={locale === 'es' ? 'Abrir guía de funciones' : 'Open feature guide'}
-        className="fixed bottom-12 right-3 z-40 h-7 w-7 rounded-full bg-elevated border border-subtle hover:border-active text-secondary hover:text-primary font-mono text-[12px] font-semibold flex items-center justify-center select-none"
-      >
-        ?
-      </button>
 
       {guideOpen && (
         <Suspense fallback={null}>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { t } from '../i18n';
 import { type DrawerTab, useWorkbenchStore } from '../store/useWorkbenchStore';
 import { getStdoutAtStep } from '../types/traceHelpers';
@@ -15,37 +15,18 @@ import { StdinPanel } from './StdinPanel';
 import { StdoutPanel } from './StdoutPanel';
 import { VariableInspector, WatchPanel } from './VariableInspector';
 
-export const WorkbenchDrawer = React.memo(function WorkbenchDrawer() {
+export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = false }: { ioOnly?: boolean }) {
   const locale = useWorkbenchStore((s) => s.locale);
-  const activeDrawerTab = useWorkbenchStore((s) => s.activeDrawerTab);
+  const selected = useWorkbenchStore((s) => s.activeDrawerTab);
+  const activeDrawerTab = ioOnly && selected !== 'stdout' ? 'stdin' : selected;
   const drawerCollapsed = useWorkbenchStore((s) => s.drawerCollapsed);
   const watchCount = useWorkbenchStore((s) => s.watchExprs.length);
   const setActiveDrawerTab = useWorkbenchStore((s) => s.setActiveDrawerTab);
   const toggleDrawerCollapsed = useWorkbenchStore((s) => s.toggleDrawerCollapsed);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
-  const stdoutDotRef = useRef<HTMLSpanElement | null>(null);
-
-  // Imperative update to avoid React re-renders on every timeline step
-  useEffect(() => {
-    const syncDot = () => {
-      const s = useWorkbenchStore.getState();
-      const hasOut = getStdoutAtStep(s.trace, s.stepIndex).length > 0;
-      if (stdoutDotRef.current) {
-        stdoutDotRef.current.style.display = hasOut ? 'inline-block' : 'none';
-      }
-    };
-    syncDot();
-
-    let prevTrace = useWorkbenchStore.getState().trace;
-    let prevStep = useWorkbenchStore.getState().stepIndex;
-    return useWorkbenchStore.subscribe((s) => {
-      if (s.trace === prevTrace && s.stepIndex === prevStep) return;
-      prevTrace = s.trace;
-      prevStep = s.stepIndex;
-      syncDot();
-    });
-  }, []);
+  const hasOutput = useWorkbenchStore(s => getStdoutAtStep(s.trace, s.stepIndex).length > 0);
+  const needsInput = useWorkbenchStore(s => s.trace?.status === 'waiting_for_input');
 
   const tabs: Array<{
     id: DrawerTab;
@@ -90,7 +71,7 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer() {
         className="h-9 shrink-0 bg-elevated border-b border-subtle px-2 flex items-center justify-between gap-1 select-none"
       >
         <div className="flex items-center min-w-0 overflow-x-auto">
-          {tabs.map((tab, idx) => {
+          {(ioOnly ? tabs.slice(0, 2) : tabs).map((tab, idx) => {
             const isSelected = activeDrawerTab === tab.id;
             const isActive = isSelected && !drawerCollapsed;
             return (
@@ -118,10 +99,9 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer() {
                     {tab.icon}
                   </span>
                   <span>{tab.label}</span>
-                  {tab.id === 'stdout' && (
+                  {((tab.id === 'stdout' && hasOutput) || (tab.id === 'stdin' && needsInput)) && (
                     <span
-                      ref={stdoutDotRef}
-                      style={{ display: 'none', backgroundColor: 'var(--accent-run)' }}
+                      style={{ backgroundColor: tab.id === 'stdin' ? 'var(--accent-warn)' : 'var(--accent-run)' }}
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                     />
                   )}
