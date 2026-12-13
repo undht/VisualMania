@@ -305,7 +305,7 @@ export default React.memo(function GuideModal({
         {/* Footer */}
         <div className="h-9 shrink-0 bg-elevated border-t border-subtle px-4 flex items-center justify-between gap-2 text-[11px] text-muted select-none">
           <span className="truncate">
-            © 2026 <strong className="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · PolyForm Noncommercial 1.0.0
+            © 2026 <strong className="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · GNU AGPL-3.0
           </span>
           <button
             type="button"

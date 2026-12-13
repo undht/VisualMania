@@ -1,3 +1,4 @@
+// VisualMania Cat Mascot — Dedicated to the community under CC0 1.0 (Public Domain).
 import React, { useEffect, useState } from 'react';
 
 export type CatPose =

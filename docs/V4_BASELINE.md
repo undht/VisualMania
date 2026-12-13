@@ -24,7 +24,7 @@ The initial inventory scanned all tracked files. A static import review found no
 
 The 94,371,840-byte combined_00.txt included compiled assets, local paths, email-like strings and dependency binaries. Apparent key prefixes occurred inside longer binary strings. No credential was confirmed by this check. The existing combined*.txt rule already covers this file. The 36,595,843-byte node:fs artifact was already absent from HEAD.
 
-The original README omitted the license. Its new wording reflects [PolyForm Noncommercial](../LICENSE). The noncommercial restriction conflicts with section 6 of the [Open Source Definition](https://opensource.org/osd).
+The repository license is now [GNU AGPL-3.0](../LICENSE) (OSI-approved Open Source), with [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) for the mascot artwork.
 
 ## Before making the repository public
 

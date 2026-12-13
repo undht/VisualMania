@@ -556,7 +556,7 @@ export default function App() {
 
           <TimelineBar />
           <div className="h-6 shrink-0 bg-canvas border-t border-subtle px-3 flex items-center justify-between gap-2 text-[11px] text-muted select-none">
-            <span className="truncate">© 2026 <strong className="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · PolyForm Noncommercial 1.0.0</span>
+            <span className="truncate">© 2026 <strong className="text-secondary font-medium">Cristian Opait, David Fuertes Blanco</strong> · GNU AGPL-3.0</span>
             {STANDARD_EDITION_URL && (
               <a href={STANDARD_EDITION_URL} target="_blank" rel="noopener noreferrer" className="text-secondary hover:text-primary no-underline shrink-0">{STANDARD_EDITION_HOST} ↗</a>
             )}
