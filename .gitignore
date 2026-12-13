@@ -9,3 +9,4 @@ autopuente.py
 
 combined*.txt
 .qa-visual/
+.pages-build-*/

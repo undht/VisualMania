@@ -243,6 +243,9 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
                 <hr />
                 <button aria-pressed={mascotEnabled} onClick={toggleMascot}>{t(locale,'topbar.assistant')}</button>
                 <button onClick={onGuide}>{t(locale,'topbar.guide')}</button>
+                {import.meta.env.VITE_OIE_URL && (
+                  <a className="vm-action flex w-full" href={import.meta.env.VITE_OIE_URL}>OIE Inicial ↗</a>
+                )}
                 <div className="flex gap-1">
                   <button aria-label={t(locale,'topbar.previousExample')} onClick={() => cyclePreset(-1)}><ChevronLeftIcon /></button>
                   <button aria-label={t(locale,'topbar.nextExample')} onClick={() => cyclePreset(1)}><ChevronRightIcon /></button>

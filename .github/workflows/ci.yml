@@ -1,5 +1,5 @@
 name: VisualMania checks
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -19,7 +19,26 @@ jobs:
       - run: npm test
       - run: npm run test:python
       - run: npm run test:native
-      - run: npm run build:standard
-      - run: node tests/verifyBuildDist.mjs --edition standard
-      - run: npm run build:oie
-      - run: node tests/verifyBuildDist.mjs --edition oie
+      - run: npm run build:pages
+      - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy Standard and OIE
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -61,10 +61,12 @@ npm run build:standard && node tests/verifyBuildDist.mjs --edition standard
 npm run build:oie && node tests/verifyBuildDist.mjs --edition oie
 ```
 
-## Deployment (Single Branch `main` → Two Static Sites)
+## GitHub Pages
 
-Both editions build directly from `main`:
+Open [VisualMania Standard](https://undht.github.io/VisualMania/) or [OIE Inicial](https://undht.github.io/VisualMania/oie/). Use **Más → OIE Inicial** in Standard or **VisualMania general** in OIE to switch editions.
 
-- **VisualMania (Standard — C++ & Python):** `npm run build:standard` → deploy with `wrangler.jsonc` (`npm run deploy:standard`).
-- **VisualMania OIE Inicial (C++ Course):** `npm run build:oie` (lightweight build without Pyodide wheels) → deploy with `wrangler.oie.jsonc` (`npm run deploy:oie`).
-- **Institutional self-hosting (Nginx / Apache):** see [docs/SELF_HOSTING_OIE.md](./docs/SELF_HOSTING_OIE.md).
+Select **GitHub Actions** in **Settings → Pages → Source**. After tests pass, pushes to `main` and manual runs on `main` publish a single artifact. Pull requests only run checks. Compare [revision.txt](https://undht.github.io/VisualMania/revision.txt) with the deployed commit.
+
+Run `npm run build:pages` and `npm run preview` to test the combined site locally. Standard lives in `dist/`, OIE in `dist/oie/`. The standalone commands above replace that directory.
+
+Pages ignores Cloudflare's `_headers`. The combined build embeds document and sandbox CSP and a no-referrer policy in HTML. Worker response policies, framing restrictions and other HTTP-only protections require a host that supports custom headers. For institutional hosting use the standalone OIE build and the [self-hosting guide](./docs/SELF_HOSTING_OIE.md). The Wrangler configurations remain available for standalone deployments.

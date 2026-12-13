@@ -14,7 +14,7 @@ export const STANDARD_EDITION_URL: string | null = resolveStandardUrl();
 export const STANDARD_EDITION_HOST: string = (() => {
   if (!STANDARD_EDITION_URL) return '';
   try {
-    return new URL(STANDARD_EDITION_URL).host;
+    return new URL(STANDARD_EDITION_URL, document.baseURI).host;
   } catch {
     return STANDARD_EDITION_URL;
   }
