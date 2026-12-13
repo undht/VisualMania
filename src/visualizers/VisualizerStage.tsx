@@ -82,6 +82,7 @@ export function renderViewByDescriptor(
         key={instanceKey}
         viewId={view.id}
         fnName={targetVar}
+        options={view.options}
         isMaximized={isMaximized}
       />
     );

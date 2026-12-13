@@ -1,440 +1,529 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { CallGraphNode, TracePayload } from '../types/trace';
-import { resolveStepState } from '../types/traceHelpers';
-import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { useHoverEntity, useStructureLens } from './lenses/HoverContext';
+import { LensToolbar } from './lenses/LensToolbar';
+import type { LensDefinition } from './lenses/types';
+import {
+  analyzeRecursionState,
+  type RecursionNodeVisualState,
+} from './structures/recursionAnalyzer';
 import { ZoomControls } from './ZoomControls';
-import { useZoomPan } from './useZoomPan';
-
-interface LayoutNode extends CallGraphNode {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-interface TreeFrameData {
-  nodes: LayoutNode[];
-  edges: Array<{ from: LayoutNode; to: LayoutNode }>;
-  activeFrameIds: Set<string>;
-  topFrameId: string | null;
-  stepIndex: number;
-  width: number;
-  height: number;
-}
-
-function computeTreeFrame(
-  trace: TracePayload | null,
-  stepIndex: number,
-  fnName: string
-): TreeFrameData {
-  const empty: TreeFrameData = {
-    nodes: [],
-    edges: [],
-    activeFrameIds: new Set(),
-    topFrameId: null,
-    stepIndex,
-    width: 520,
-    height: 220,
-  };
-  if (!trace) return empty;
-
-  const resolved = resolveStepState(trace, stepIndex);
-  const activeFrameIds = new Set((resolved?.callStack ?? []).map((f) => f.frameId));
-  const topFrameId = resolved?.callStack[resolved.callStack.length - 1]?.frameId ?? null;
-
-  const relevant = Object.values(trace.callGraphNodes).filter(
-    (n) => n.functionName === fnName && n.createdAtStep <= stepIndex
-  );
-  if (relevant.length === 0) {
-    return { ...empty, activeFrameIds, topFrameId };
-  }
-
-  const byId: Record<string, CallGraphNode> = {};
-  const childrenMap: Record<string, CallGraphNode[]> = {};
-  for (const n of relevant) {
-    byId[n.frameId] = n;
-    childrenMap[n.frameId] = [];
-  }
-
-  const roots: CallGraphNode[] = [];
-  for (const n of relevant) {
-    if (n.parentFrameId && byId[n.parentFrameId]) {
-      childrenMap[n.parentFrameId].push(n);
-    } else {
-      roots.push(n);
-    }
-  }
-
-  const sampleLabelLen = Math.max(
-    12,
-    ...relevant.map((n) => `${n.functionName}(${n.argsSummary})`.length)
-  );
-  const nodeW = Math.min(200, Math.max(106, sampleLabelLen * 7 + 22));
-  const nodeH = 42;
-  const xGap = nodeW + 20;
-  const yGap = 80;
-
-  const layoutNodes: LayoutNode[] = [];
-  const layoutEdges: Array<{ from: string; to: string }> = [];
-  let leafCursor = 0;
-
-  const assignPos = (node: CallGraphNode, depth: number): number => {
-    const kids = childrenMap[node.frameId] || [];
-    let x: number;
-    if (kids.length === 0) {
-      x = leafCursor * xGap + nodeW / 2 + 24;
-      leafCursor++;
-    } else {
-      const kidXs = kids.map((k) => assignPos(k, depth + 1));
-      x = (kidXs[0] + kidXs[kidXs.length - 1]) / 2;
-    }
-    const y = depth * yGap + 38;
-    layoutNodes.push({ ...node, x, y, w: nodeW, h: nodeH });
-    for (const k of kids) {
-      layoutEdges.push({ from: node.frameId, to: k.frameId });
-    }
-    return x;
-  };
-
-  roots.forEach((r) => assignPos(r, 0));
-
-  const posById: Record<string, LayoutNode> = {};
-  for (const n of layoutNodes) posById[n.frameId] = n;
-
-  const edges = layoutEdges
-    .map((e) => ({ from: posById[e.from], to: posById[e.to] }))
-    .filter((e): e is { from: LayoutNode; to: LayoutNode } => Boolean(e.from && e.to));
-
-  const maxX = Math.max(...layoutNodes.map((n) => n.x + n.w / 2)) + 32;
-  const maxY = Math.max(...layoutNodes.map((n) => n.y + n.h / 2)) + 36;
-
-  return {
-    nodes: layoutNodes,
-    edges,
-    activeFrameIds,
-    topFrameId,
-    stepIndex,
-    width: Math.max(520, maxX),
-    height: Math.max(200, maxY),
-  };
-}
-
-function readPalette() {
-  const styles = getComputedStyle(document.documentElement);
-  return {
-    bgStage: styles.getPropertyValue('--bg-stage').trim() || '#141416',
-    bgPanel: styles.getPropertyValue('--bg-panel').trim() || '#1A1A1C',
-    bgElevated: styles.getPropertyValue('--bg-elevated').trim() || '#222226',
-    borderSubtle: styles.getPropertyValue('--border-subtle').trim() || '#27272A',
-    borderActive: styles.getPropertyValue('--border-active').trim() || '#3A3A40',
-    textPrimary: styles.getPropertyValue('--text-primary').trim() || '#F4F4F5',
-    textSecondary: styles.getPropertyValue('--text-secondary').trim() || '#A1A1AA',
-  };
-}
-
-function buildTreeSvg(frame: TreeFrameData, baseLabel: string, memoPrefix: string): string {
-  const pal = readPalette();
-  const w = Math.max(320, frame.width);
-  const h = Math.max(180, frame.height);
-  const parts = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
-    `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
-  ];
-
-  for (const { from, to } of frame.edges) {
-    const isActiveBranch =
-      frame.activeFrameIds.has(from.frameId) && frame.activeFrameIds.has(to.frameId);
-    const isRet = to.returnedAtStep !== null && to.returnedAtStep <= frame.stepIndex;
-    const midX = (from.x + to.x) / 2;
-    const midY = (from.y + to.y) / 2;
-    const stroke = isActiveBranch ? '#3B82F6' : isRet ? pal.borderActive : pal.borderSubtle;
-    parts.push(
-      `<path d="M ${from.x} ${from.y + from.h / 2} C ${from.x} ${midY}, ${to.x} ${midY}, ${to.x} ${to.y - to.h / 2}" fill="none" stroke="${stroke}" stroke-width="${isActiveBranch ? 2 : 1.5}" ${isActiveBranch ? 'stroke-dasharray="4 3"' : ''}/>`
-    );
-    if (isRet && to.returnValueSummary && to.returnValueSummary !== 'void') {
-      parts.push(
-        `<rect x="${midX - 22}" y="${midY - 9}" width="44" height="18" rx="3" fill="${pal.bgPanel}" stroke="#EAB308" stroke-width="1"/>`,
-        `<text x="${midX}" y="${midY + 3.5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="600" fill="#EAB308">↑ ${escapeXml(to.returnValueSummary)}</text>`
-      );
-    }
-  }
-
-  for (const node of frame.nodes) {
-    const isTop = node.frameId === frame.topFrameId;
-    const isOnStack = frame.activeFrameIds.has(node.frameId);
-    const isRet = node.returnedAtStep !== null && node.returnedAtStep <= frame.stepIndex;
-    const isMemo = isRet && node.outcome === 'memo_hit';
-    const isBase = isRet && node.outcome === 'base_case';
-    let fill = pal.bgPanel;
-    let stroke = pal.borderSubtle;
-    let sw = 1.5;
-    if (isTop) {
-      fill = 'rgba(59, 130, 246, 0.12)';
-      stroke = '#3B82F6';
-      sw = 2;
-    } else if (isOnStack) {
-      fill = pal.bgElevated;
-      stroke = '#3B82F6';
-    } else if (isMemo) {
-      fill = 'rgba(234, 179, 8, 0.1)';
-      stroke = '#EAB308';
-    } else if (isBase) {
-      fill = 'rgba(34, 197, 94, 0.1)';
-      stroke = '#22C55E';
-    }
-    const retLabel = isMemo
-      ? `${memoPrefix} → ${node.returnValueSummary}`
-      : node.returnValueSummary === 'void'
-      ? isBase
-        ? baseLabel
-        : 'done'
-      : `ret = ${node.returnValueSummary}`;
-    parts.push(
-      `<rect x="${node.x - node.w / 2}" y="${node.y - node.h / 2}" width="${node.w}" height="${node.h}" rx="5" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`,
-      `<text x="${node.x}" y="${node.y + (isRet ? -4 : 4)}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="${pal.textPrimary}">${escapeXml(node.functionName)}(${escapeXml(node.argsSummary)})</text>`,
-      isRet
-        ? `<text x="${node.x}" y="${node.y + 13}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="9.5" font-weight="600" fill="${isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary}">${escapeXml(retLabel)}</text>`
-        : ''
-    );
-  }
-
-  parts.push('</svg>');
-  return parts.join('');
-}
+import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 export interface RecursionTreeVisualizerProps {
   viewId: string;
   fnName: string;
+  options?: Record<string, string | number | boolean | string[]>;
   isMaximized?: boolean;
 }
+
+const NODE_PALETTE: Record<
+  RecursionNodeVisualState,
+  { fill: string; stroke: string; text: string; sub: string; dash?: string }
+> = {
+  active: {
+    fill: 'rgba(56, 189, 248, 0.22)',
+    stroke: '#38bdf8',
+    text: '#e0f2fe',
+    sub: '#7dd3fc',
+  },
+  waiting: {
+    fill: 'rgba(56, 189, 248, 0.10)',
+    stroke: '#38bdf8',
+    text: '#bae6fd',
+    sub: '#7dd3fc',
+    dash: '4 2',
+  },
+  memo_hit: {
+    fill: 'rgba(245, 158, 11, 0.18)',
+    stroke: '#f59e0b',
+    text: '#fef3c7',
+    sub: '#fcd34d',
+  },
+  base_case: {
+    fill: 'rgba(16, 185, 129, 0.18)',
+    stroke: '#10b981',
+    text: '#d1fae5',
+    sub: '#6ee7b7',
+  },
+  returned: {
+    fill: 'rgba(16, 185, 129, 0.12)',
+    stroke: '#10b981',
+    text: '#d1fae5',
+    sub: '#6ee7b7',
+  },
+};
 
 export default React.memo(function RecursionTreeVisualizer({
   viewId,
   fnName,
+  options,
   isMaximized = false,
 }: RecursionTreeVisualizerProps) {
   const locale = useWorkbenchStore((s) => s.locale);
-  const theme = useWorkbenchStore((s) => s.theme);
+  const trace = useWorkbenchStore((s) => s.trace);
+  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
-  const [nodeCount, setNodeCount] = useState(0);
-  const nodeCountRef = useRef(0);
-  nodeCountRef.current = nodeCount;
+  const structureKey =
+    typeof options?.structureId === 'string' ? options.structureId : viewId;
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lastFrameRef = useRef<TreeFrameData | null>(null);
-  const localeRef = useRef(locale);
-  localeRef.current = locale;
-  const scheduleRedrawRef = useRef<() => void>(() => {});
+  const analysis = useMemo(() => {
+    if (!trace) return null;
+    return analyzeRecursionState(trace, stepIndex, fnName);
+  }, [trace, stepIndex, fnName]);
 
-  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
-    minScale: 0.25,
+  const availableLenses = useMemo<LensDefinition[]>(() => {
+    const base: LensDefinition[] = [
+      { id: 'tree', labelKey: 'viz.lensCallTree', fallbackLabel: 'Call Tree' },
+      { id: 'stack', labelKey: 'viz.lensCallStack', fallbackLabel: 'Call Stack' },
+      { id: 'flamegraph', labelKey: 'viz.lensFlamegraph', fallbackLabel: 'Timeline' },
+    ];
+    if (analysis && (analysis.memoSourceName || analysis.memoEntries.length > 0)) {
+      base.push({ id: 'memo', labelKey: 'viz.lensMemo', fallbackLabel: 'Memo' });
+    }
+    return base;
+  }, [analysis]);
+
+  const lensIds = useMemo(() => availableLenses.map((l) => l.id), [availableLenses]);
+
+  const {
+    primaryLens,
+    secondaryLens,
+    splitEnabled,
+    canSplit,
+    setPrimaryLens,
+    toggleSplit,
+    setSecondaryLens,
+  } = useStructureLens(structureKey, lensIds, 'tree', 'stack');
+
+  const [dagMode, setDagMode] = useState(false);
+  const { hoveredEntity, setHoveredEntity, clearHover } = useHoverEntity();
+
+  const useDag = Boolean(dagMode && analysis?.canGroupDag);
+
+  const activeNodes = analysis ? (useDag ? analysis.dagNodes : analysis.treeNodes) : [];
+  const activeEdges = analysis ? (useDag ? analysis.dagEdges : analysis.treeEdges) : [];
+  const svgW = analysis ? (useDag ? analysis.dagSvgW : analysis.treeSvgW) : 520;
+  const svgH = analysis ? (useDag ? analysis.dagSvgH : analysis.treeSvgH) : 220;
+
+  const transformGroupRef = useRef<SVGGElement | null>(null);
+  const viewBoxRef = useRef({ width: 520, height: 220 });
+  viewBoxRef.current = { width: svgW, height: svgH };
+
+  const { viewportRef, zoomLabelRef, getState, zoomBy, fitToBounds, resetView } = useZoomPan({
+    minScale: 0.2,
     maxScale: 5,
-    onTransform: useCallback(() => scheduleRedrawRef.current(), []),
-    resetKey: fnName,
+    mapPoint: useMemo(() => createSvgViewBoxMapper(() => viewBoxRef.current, 'min'), []),
+    onTransform: useCallback((s) => {
+      transformGroupRef.current?.setAttribute(
+        'transform',
+        `translate(${s.tx}, ${s.ty}) scale(${s.scale})`
+      );
+    }, []),
+    resetKey: viewId,
   });
 
-  const drawCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
-    const container = viewportElRef.current;
-    if (!canvas || !container) return;
+  const hoveredFrameId =
+    hoveredEntity?.structureId === structureKey ? hoveredEntity.frameId ?? hoveredEntity.nodeId : undefined;
 
-    const st = useWorkbenchStore.getState();
-    const frame = computeTreeFrame(st.trace, st.stepIndex, fnName);
-    lastFrameRef.current = frame;
-
-    if (frame.nodes.length !== nodeCountRef.current) {
-      setNodeCount(frame.nodes.length);
-    }
-
-    const rect = container.getBoundingClientRect();
-    const cssW = Math.max(200, Math.floor(rect.width));
-    const cssH = Math.max(140, Math.floor(rect.height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const pal = readPalette();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = pal.bgStage;
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    if (frame.nodes.length === 0) return;
-
+  const renderTreeLens = () => {
     const cam = getState();
-    const fitScale = Math.min(1, cssW / frame.width, cssH / frame.height);
-    const baseOffsetX = Math.max(0, (cssW - frame.width * fitScale) / 2);
+    const posById = new Map(activeNodes.map((n) => [n.frameId, n]));
+    const cardH = 38;
 
-    ctx.save();
-    ctx.translate(cam.tx, cam.ty);
-    ctx.scale(cam.scale, cam.scale);
-    ctx.translate(baseOffsetX, 0);
-    ctx.scale(fitScale, fitScale);
+    return (
+      <div
+        ref={viewportRef}
+        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
+      >
+        {activeNodes.length === 0 ? (
+          <div className="h-full flex items-center justify-center p-4 text-xs text-muted text-center">
+            {t(locale, 'viz.recursionEmpty', { fn: fnName })}
+          </div>
+        ) : (
+          <svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            preserveAspectRatio="xMidYMin meet"
+            className="block select-none"
+          >
+            <g
+              ref={transformGroupRef}
+              transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}
+            >
+              {activeEdges.map((edge, idx) => {
+                const from = posById.get(edge.fromId);
+                const to = posById.get(edge.toId);
+                if (!from || !to) return null;
+                return (
+                  <g key={`${edge.fromId}->${edge.toId}-${idx}`}>
+                    <line
+                      x1={from.x}
+                      y1={from.y + cardH / 2}
+                      x2={to.x}
+                      y2={to.y - cardH / 2}
+                      stroke={edge.isActivePath ? '#38bdf8' : 'var(--border-active)'}
+                      strokeWidth={edge.isActivePath ? 1.8 : 1.2}
+                      opacity={edge.isActivePath ? 1 : 0.75}
+                    />
+                    {edge.count > 1 && (
+                      <text
+                        x={(from.x + to.x) / 2 + 6}
+                        y={(from.y + to.y) / 2}
+                        fontSize={9}
+                        fill="var(--text-muted)"
+                        className="font-mono"
+                      >
+                        ×{edge.count}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
 
-    const baseLabel = t(localeRef.current, 'viz.baseCase');
-    const memoPrefix = t(localeRef.current, 'viz.memoPrefix');
+              {activeNodes.map((node) => {
+                const palette = NODE_PALETTE[node.state];
+                const isHover = hoveredFrameId !== undefined && hoveredFrameId === node.frameId;
+                const shortFn = node.functionName.split('::').pop() ?? node.functionName;
+                const callTitle = `${shortFn}(${node.compactArgs})`;
+                const clipId = `rec-clip-${uid}-${node.frameId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 
-    // Draw edges
-    for (const { from, to } of frame.edges) {
-      const isActiveBranch =
-        frame.activeFrameIds.has(from.frameId) && frame.activeFrameIds.has(to.frameId);
-      const isReturned = to.returnedAtStep !== null && to.returnedAtStep <= frame.stepIndex;
-      const midX = (from.x + to.x) / 2;
-      const midY = (from.y + to.y) / 2;
+                return (
+                  <g
+                    key={node.frameId}
+                    onMouseEnter={() =>
+                      setHoveredEntity({
+                        structureId: structureKey,
+                        frameId: node.frameId,
+                        nodeId: node.frameId,
+                      })
+                    }
+                    onMouseLeave={clearHover}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <title>
+                      {`${node.functionName}(${node.fullArgs})${
+                        node.returnValue !== null ? ` => ${node.returnValue}` : ''
+                      }`}
+                    </title>
+                    <defs>
+                      <clipPath id={clipId}>
+                        <rect
+                          x={node.x - node.width / 2 + 4}
+                          y={node.y - cardH / 2 + 2}
+                          width={Math.max(10, node.width - 8)}
+                          height={cardH - 4}
+                        />
+                      </clipPath>
+                    </defs>
+                    <rect
+                      x={node.x - node.width / 2}
+                      y={node.y - cardH / 2}
+                      width={node.width}
+                      height={cardH}
+                      rx={5}
+                      fill={palette.fill}
+                      stroke={isHover ? '#38bdf8' : palette.stroke}
+                      strokeWidth={isHover || node.state === 'active' ? 2 : 1.2}
+                      strokeDasharray={palette.dash}
+                    />
+                    <g clipPath={`url(#${clipId})`}>
+                      <text
+                        x={node.x}
+                        y={node.y + (node.returnValue !== null ? -3 : 4)}
+                        textAnchor="middle"
+                        fontSize={11}
+                        fontWeight={600}
+                        fill={palette.text}
+                        className="font-mono"
+                      >
+                        {callTitle}
+                      </text>
+                      {node.returnValue !== null && (
+                        <text
+                          x={node.x}
+                          y={node.y + 12}
+                          textAnchor="middle"
+                          fontSize={9.5}
+                          fontWeight={600}
+                          fill={palette.sub}
+                          className="font-mono"
+                        >
+                          → {node.returnValue}
+                        </text>
+                      )}
+                    </g>
+                    {node.callCount > 1 && (
+                      <g>
+                        <rect
+                          x={node.x + node.width / 2 - 20}
+                          y={node.y - cardH / 2 - 7}
+                          width={22}
+                          height={12}
+                          rx={4}
+                          fill="#1e293b"
+                          stroke="#64748b"
+                          strokeWidth={0.8}
+                        />
+                        <text
+                          x={node.x + node.width / 2 - 9}
+                          y={node.y - cardH / 2 + 2}
+                          textAnchor="middle"
+                          fontSize={8.5}
+                          fill="#cbd5e1"
+                          className="font-mono"
+                        >
+                          ×{node.callCount}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+        )}
+      </div>
+    );
+  };
 
-      ctx.save();
-      ctx.strokeStyle = isActiveBranch
-        ? '#3B82F6'
-        : isReturned
-        ? pal.borderActive
-        : pal.borderSubtle;
-      ctx.lineWidth = isActiveBranch ? 2 : 1.5;
-      if (isActiveBranch) ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y + from.h / 2);
-      ctx.bezierCurveTo(from.x, midY, to.x, midY, to.x, to.y - to.h / 2);
-      ctx.stroke();
-      ctx.restore();
+  const renderCallStackLens = () => {
+    const frames = analysis?.callStackFrames ?? [];
+    return (
+      <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-y-auto flex flex-col gap-2 font-mono text-xs">
+        <div className="flex items-center justify-between text-[11px] text-secondary border-b border-subtle pb-1.5">
+          <span>
+            {locale === 'es' ? 'Profundidad actual' : 'Current depth'}:{' '}
+            <strong className="text-primary">{analysis?.currentDepth ?? 0}</strong>
+          </span>
+          <span>
+            {locale === 'es' ? 'Máxima vista' : 'Max depth seen'}:{' '}
+            <strong className="text-primary">{analysis?.maxDepthSoFar ?? 0}</strong>
+          </span>
+        </div>
 
-      if (isReturned && to.returnValueSummary && to.returnValueSummary !== 'void') {
-        const badgeText = `↑ ${to.returnValueSummary}`;
-        ctx.font = '600 10px "Inter", system-ui, sans-serif';
-        const tw = Math.max(40, ctx.measureText(badgeText).width + 12);
-        ctx.beginPath();
-        ctx.roundRect(midX - tw / 2, midY - 9, tw, 18, 3);
-        ctx.fillStyle = pal.bgPanel;
-        ctx.fill();
-        ctx.strokeStyle = '#EAB308';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#EAB308';
-        ctx.fillText(badgeText, midX, midY + 0.5);
-      }
-    }
+        {frames.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-muted text-xs">
+            {t(locale, 'viz.recursionEmpty', { fn: fnName })}
+          </div>
+        ) : (
+          frames.map((frame) => {
+            const isHover = hoveredFrameId === frame.frameId;
+            return (
+              <div
+                key={frame.frameId}
+                onMouseEnter={() =>
+                  setHoveredEntity({
+                    structureId: structureKey,
+                    frameId: frame.frameId,
+                    nodeId: frame.frameId,
+                  })
+                }
+                onMouseLeave={clearHover}
+                className={`rounded border p-2 transition-colors ${
+                  frame.isTop
+                    ? 'border-sky-400 bg-sky-500/15'
+                    : isHover
+                    ? 'border-sky-500/70 bg-elevated'
+                    : 'border-subtle bg-elevated/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-semibold text-primary truncate">
+                    #{frame.depth} {frame.functionName}(
+                    {frame.args.map((a) => `${a.name}=${a.value}`).join(', ')})
+                  </span>
+                  {frame.isTop && (
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px] shrink-0">
+                      {t(locale, 'viz.active')}
+                    </span>
+                  )}
+                </div>
+                {frame.locals.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-1 text-[11px] text-secondary">
+                    {frame.locals.map((loc) => (
+                      <span
+                        key={loc.name}
+                        className="px-1.5 py-0.5 rounded bg-base/60 border border-subtle/60"
+                      >
+                        {loc.name} = <span className="text-primary">{loc.value}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    );
+  };
 
-    // Draw nodes
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    for (const node of frame.nodes) {
-      const isTop = node.frameId === frame.topFrameId;
-      const isOnStack = frame.activeFrameIds.has(node.frameId);
-      const isReturned = node.returnedAtStep !== null && node.returnedAtStep <= frame.stepIndex;
-      const isMemo = isReturned && node.outcome === 'memo_hit';
-      const isBase = isReturned && node.outcome === 'base_case';
+  const renderFlamegraphLens = () => {
+    const bars = analysis?.flameBars ?? [];
+    const maxStep = Math.max(1, analysis?.flameMaxStep ?? stepIndex);
+    const totalSpan = Math.max(1, maxStep + 1);
+    const laneH = 26;
+    const padL = 16;
+    const padR = 16;
+    const chartW = 540;
+    const innerW = chartW - padL - padR;
+    const depthCount = (analysis?.flameMaxDepth ?? 0) + 1;
+    const chartH = Math.max(180, 32 + depthCount * laneH + 16);
+    const cursorX = padL + (stepIndex / totalSpan) * innerW;
 
-      let fill = pal.bgPanel;
-      let stroke = pal.borderSubtle;
-      let sw = 1.5;
+    return (
+      <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-auto flex flex-col">
+        {bars.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-muted text-xs">
+            {t(locale, 'viz.recursionEmpty', { fn: fnName })}
+          </div>
+        ) : (
+          <svg
+            width="100%"
+            viewBox={`0 0 ${chartW} ${chartH}`}
+            className="block max-w-full h-auto font-mono select-none"
+          >
+            {bars.map((bar) => {
+              const x = padL + (bar.startStep / totalSpan) * innerW;
+              const w = Math.max(6, ((bar.endStep - bar.startStep + 1) / totalSpan) * innerW);
+              const y = 22 + bar.depth * laneH;
+              const pal = NODE_PALETTE[bar.state];
+              const isHover = hoveredFrameId === bar.frameId;
+              const shortFn = bar.functionName.split('::').pop() ?? bar.functionName;
 
-      if (isTop) {
-        fill = 'rgba(59, 130, 246, 0.12)';
-        stroke = '#3B82F6';
-        sw = 2;
-      } else if (isOnStack) {
-        fill = pal.bgElevated;
-        stroke = '#3B82F6';
-      } else if (isMemo) {
-        fill = 'rgba(234, 179, 8, 0.1)';
-        stroke = '#EAB308';
-      } else if (isBase) {
-        fill = 'rgba(34, 197, 94, 0.1)';
-        stroke = '#22C55E';
-      }
+              return (
+                <g
+                  key={bar.frameId}
+                  onMouseEnter={() =>
+                    setHoveredEntity({
+                      structureId: structureKey,
+                      frameId: bar.frameId,
+                      nodeId: bar.frameId,
+                    })
+                  }
+                  onMouseLeave={clearHover}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <title>
+                    {`${shortFn}(${bar.compactArgs}) · steps ${bar.startStep}..${bar.endStep} (${bar.durationSteps})${
+                      bar.returnValue !== null ? ` => ${bar.returnValue}` : ''
+                    }`}
+                  </title>
+                  <rect
+                    x={x}
+                    y={y}
+                    width={w}
+                    height={laneH - 5}
+                    rx={3}
+                    fill={pal.fill}
+                    stroke={isHover ? '#38bdf8' : pal.stroke}
+                    strokeWidth={isHover ? 1.8 : 1}
+                  />
+                  {w > 34 && (
+                    <text
+                      x={x + 4}
+                      y={y + 13}
+                      fontSize={9.5}
+                      fill={pal.text}
+                    >
+                      {`${shortFn}(${bar.compactArgs})`}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
 
-      ctx.beginPath();
-      ctx.roundRect(node.x - node.w / 2, node.y - node.h / 2, node.w, node.h, 5);
-      ctx.fillStyle = fill;
-      ctx.fill();
-      ctx.lineWidth = sw;
-      ctx.strokeStyle = stroke;
-      ctx.stroke();
+            {/* Causal timeline cursor */}
+            <line
+              x1={cursorX}
+              y1={8}
+              x2={cursorX}
+              y2={chartH - 6}
+              stroke="#f59e0b"
+              strokeWidth={1.4}
+              strokeDasharray="3 2"
+            />
+            <text x={Math.min(chartW - 44, cursorX + 3)} y={14} fontSize={9} fill="#f59e0b">
+              t={stepIndex}
+            </text>
+          </svg>
+        )}
+      </div>
+    );
+  };
 
-      ctx.font = '600 11px "Inter", system-ui, sans-serif';
-      ctx.fillStyle = pal.textPrimary;
-      ctx.fillText(
-        `${node.functionName}(${node.argsSummary})`,
-        node.x,
-        node.y + (isReturned ? -7 : 0)
-      );
+  const renderMemoLens = () => {
+    const entries = analysis?.memoEntries ?? [];
+    return (
+      <div className="viz-dot-grid flex-1 min-h-0 p-3 overflow-y-auto font-mono text-xs flex flex-col gap-2">
+        <div className="flex items-center justify-between text-[11px] text-secondary border-b border-subtle pb-1.5">
+          <span>
+            {analysis?.memoSourceName ?? 'cache'} · {entries.filter((e) => e.isComputed).length}/
+            {entries.length}
+          </span>
+        </div>
+        {entries.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-muted text-xs">
+            {t(locale, 'viz.stagePlaceholder')}
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-1.5">
+            {entries.map((e, idx) => (
+              <div
+                key={`${e.keyLabel}-${idx}`}
+                className={`px-2 py-1 rounded border text-center tabular-nums ${
+                  e.isComputed
+                    ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-200'
+                    : 'border-subtle/50 bg-base/40 text-muted/60'
+                }`}
+              >
+                <div className="text-[9.5px] opacity-75">{e.keyLabel}</div>
+                <div className="text-xs font-semibold">{e.valueLabel}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
-      if (isReturned) {
-        ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
-        ctx.fillStyle = isMemo ? '#EAB308' : isBase ? '#22C55E' : pal.textSecondary;
-        const retText = isMemo
-          ? `${memoPrefix} → ${node.returnValueSummary}`
-          : node.returnValueSummary === 'void'
-          ? isBase
-            ? baseLabel
-            : 'done'
-          : `ret = ${node.returnValueSummary}`;
-        ctx.fillText(retText, node.x, node.y + 9);
-      }
-    }
+  const renderLensBody = (lensId: string) => {
+    if (lensId === 'stack') return renderCallStackLens();
+    if (lensId === 'flamegraph') return renderFlamegraphLens();
+    if (lensId === 'memo') return renderMemoLens();
+    return renderTreeLens();
+  };
 
-    ctx.restore();
-  }, [fnName, viewportElRef, getState]);
-
-  const drawRafRef = useRef<number | null>(null);
-  const scheduleRedraw = useCallback(() => {
-    if (drawRafRef.current !== null) return;
-    drawRafRef.current = requestAnimationFrame(() => {
-      drawRafRef.current = null;
-      drawCanvas();
-    });
-  }, [drawCanvas]);
-  scheduleRedrawRef.current = scheduleRedraw;
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      registerCanvasSvgExporter(
-        canvasRef.current,
-        () =>
-          lastFrameRef.current
-            ? buildTreeSvg(
-                lastFrameRef.current,
-                t(localeRef.current, 'viz.baseCase'),
-                t(localeRef.current, 'viz.memoPrefix')
-              )
-            : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>',
-        drawCanvas
-      );
-    }
-
-    scheduleRedraw();
-
-    let prevTrace = useWorkbenchStore.getState().trace;
-    let prevStep = useWorkbenchStore.getState().stepIndex;
-    const unsub = useWorkbenchStore.subscribe((s) => {
-      if (s.trace === prevTrace && s.stepIndex === prevStep) return;
-      prevTrace = s.trace;
-      prevStep = s.stepIndex;
-      scheduleRedraw();
-    });
-
-    const ro = new ResizeObserver(scheduleRedraw);
-    if (viewportElRef.current) ro.observe(viewportElRef.current);
-
-    return () => {
-      if (drawRafRef.current !== null) cancelAnimationFrame(drawRafRef.current);
-      unsub();
-      ro.disconnect();
-    };
-  }, [scheduleRedraw, viewportElRef]);
-
-  useEffect(() => {
-    scheduleRedraw();
-  }, [theme, locale, scheduleRedraw]);
+  const dagButton =
+    primaryLens === 'tree' && analysis && analysis.totalCallsSoFar >= 2 ? (
+      <button
+        type="button"
+        disabled={!analysis.canGroupDag}
+        onClick={() => setDagMode((v) => !v)}
+        title={
+          analysis.canGroupDag
+            ? t(locale, 'viz.dagGroup')
+            : locale === 'es'
+            ? `DAG desactivado: estado externo mutable (${analysis.dagDisabledReason ?? 'side effect'})`
+            : `DAG disabled: external state dependency (${analysis.dagDisabledReason ?? 'side effect'})`
+        }
+        className={`px-2 py-0.5 rounded border text-[11px] font-medium transition-colors ${
+          useDag
+            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+            : analysis.canGroupDag
+            ? 'border-subtle text-secondary hover:text-primary hover:bg-hover'
+            : 'border-subtle/40 text-muted/50 cursor-not-allowed'
+        }`}
+      >
+        DAG
+      </button>
+    ) : undefined;
 
   return (
     <div
@@ -445,48 +534,47 @@ export default React.memo(function RecursionTreeVisualizer({
     >
       <PanelHeader
         title={`${t(locale, 'viz.recursionTitle')} · ${fnName}()`}
-        meta={t(locale, 'viz.callsCount', { count: nodeCount })}
+        meta={t(locale, 'viz.callsCount', { count: analysis?.totalCallsSoFar ?? 0 })}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
         rightSlot={
-          <div className="flex items-center gap-1">
-            <div className="hidden md:flex items-center gap-2.5 text-[11px] font-mono text-secondary mr-1.5">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#3B82F6' }} />
-                {t(locale, 'viz.active')}
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#22C55E' }} />
-                {t(locale, 'viz.base')}
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: '#EAB308' }} />
-                {t(locale, 'viz.memoHit')}
-              </span>
-            </div>
-
+          <div className="flex items-center gap-2 flex-wrap">
+            <LensToolbar
+              locale={locale}
+              lenses={availableLenses}
+              activeLensId={primaryLens}
+              onSelectLens={setPrimaryLens}
+              canSplit={canSplit}
+              splitEnabled={splitEnabled}
+              secondaryLensId={secondaryLens}
+              onToggleSplit={toggleSplit}
+              onSelectSecondaryLens={setSecondaryLens}
+              extraActionsSlot={dagButton}
+            />
             <ZoomControls
               locale={locale}
               zoomLabelRef={zoomLabelRef}
               onZoomOut={() => zoomBy(1 / 1.25)}
               onZoomIn={() => zoomBy(1.25)}
+              onFit={() => fitToBounds(svgW, svgH)}
               onReset={resetView}
             />
           </div>
         }
       />
 
-      <div
-        ref={viewportRef}
-        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
-      >
-        <canvas ref={canvasRef} className="block w-full h-full" />
-        {nodeCount === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-xs text-muted p-4 pointer-events-none">
-            {t(locale, 'viz.recursionEmpty', { fn: fnName })}
+      {splitEnabled ? (
+        <div className="flex-1 min-h-0 grid grid-cols-2 divide-x divide-subtle overflow-hidden">
+          <div className="min-w-0 min-h-0 flex flex-col overflow-hidden">
+            {renderLensBody(primaryLens)}
           </div>
-        )}
-      </div>
+          <div className="min-w-0 min-h-0 flex flex-col overflow-hidden">
+            {renderLensBody(secondaryLens)}
+          </div>
+        </div>
+      ) : (
+        renderLensBody(primaryLens)
+      )}
     </div>
   );
 });
