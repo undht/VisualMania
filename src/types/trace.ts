@@ -141,6 +141,11 @@ export type TraceValue =
   | NdArrayValue
   | DataFrameValue;
 
+export interface FrameAliasTarget {
+  frameId?: string;
+  path: string[];
+}
+
 export interface CompactCallFrame {
   frameId: string;
   functionName: string;
@@ -148,12 +153,23 @@ export interface CompactCallFrame {
   args: Record<string, number>;
   locals: Record<string, number>;
   returnValueVid?: number;
+  selfOwner?: FrameAliasTarget;
+  refAliases?: Record<string, FrameAliasTarget>;
 }
 
 export interface KeyframeSnapshot {
   stepIndex: number;
   globals: Record<string, number>;
   callStack: CompactCallFrame[];
+}
+
+export interface FrameStateUpdate {
+  frameIndex: number;
+  removedLocals?: string[];
+  removedArgs?: string[];
+  argUpdates?: Record<string, number>;
+  localUpdates?: Record<string, number>;
+  returnValueVid?: number;
 }
 
 export interface StepStateDiff {
@@ -166,6 +182,7 @@ export interface StepStateDiff {
   topFrameArgUpdates?: Record<string, number>;
   topFrameLocalUpdates?: Record<string, number>;
   topFrameReturnVid?: number;
+  frameUpdates?: FrameStateUpdate[];
 }
 
 export interface MutationRecord {
