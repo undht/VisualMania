@@ -47,6 +47,7 @@ const StateConsoleVisualizer = lazy(() => import('./StateConsoleVisualizer'));
 const GridVisualizer = lazy(() => import('./GridVisualizer'));
 const TreeListVisualizer = lazy(() => import('./TreeListVisualizer'));
 const TrieVisualizer = lazy(() => import('./TrieVisualizer'));
+const SparseTableVisualizer = lazy(() => import('./SparseTableVisualizer'));
 const DataFrameVisualizer = lazy(() => import('./DataFrameVisualizer'));
 
 const DEFAULT_SELECTION: VisualizationSelection = {
@@ -118,9 +119,19 @@ export function renderViewByDescriptor(
         isMaximized={isMaximized}
       />
     );
-  } else if (view.type === 'dp_table' || view.type === 'sparse_table') {
+  } else if (view.type === 'dp_table') {
     node = (
       <DpTableVisualizer
+        key={instanceKey}
+        viewId={view.id}
+        varName={targetVar}
+        options={view.options}
+        isMaximized={isMaximized}
+      />
+    );
+  } else if (view.type === 'sparse_table') {
+    node = (
+      <SparseTableVisualizer
         key={instanceKey}
         viewId={view.id}
         varName={targetVar}

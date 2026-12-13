@@ -607,8 +607,12 @@ export function extractStructureCandidates(
           siblings?.strings[0] ??
           rawEntries.find((e) => trace.valuePool[e.vid]?.typeName === 'string');
 
+        const cleanedCodeForBits = executedCode
+          .replace(/\b(?:std::)?(?:cout|cerr|clog)\b[^;\n]*/g, '')
+          .replace(/\b(?:1|1U|1LL|1ULL)\s*<<\s*(?:\(\s*)?[a-zA-Z_]\w*(?:\s*-\s*1\s*)?\)?/g, 'POW2');
         const hasBitOpsInCode =
-          /<<|\||\b__builtin_popcount(ll)?\b/.test(executedCode);
+          /(?:^|[^|])\|(?:[^|]|$)/.test(cleanedCodeForBits) ||
+          /<<|\b__builtin_popcount(?:ll)?\b/.test(cleanedCodeForBits);
         const hasCharAlphaSub = /-\s*'a'|-\s*'A'/.test(executedCode);
         const maxSparseCols = Math.ceil(Math.log2(Math.max(2, info.rows))) + 2;
         const looksLikeSparseTable =
