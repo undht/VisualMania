@@ -212,6 +212,17 @@ export type StepEventType =
   | 'io_read'
   | 'io_write';
 
+export type AccessOperation = 'read' | 'write' | 'return' | 'output';
+
+export interface TraceAccessEvent {
+  target: string;
+  frameId?: string;
+  op: AccessOperation;
+  indices?: number[];
+  range?: [number, number];
+  valueSummary?: string;
+}
+
 export interface TraceStep {
   stepIndex: number;
   line: number;
@@ -219,6 +230,7 @@ export interface TraceStep {
   eventType: StepEventType;
   diff: StepStateDiff;
   mutations: MutationRecord[];
+  accesses?: TraceAccessEvent[];
   io: IoSnapshot;
   narration: NarrationEvent;
   milestone?: 'call' | 'return' | 'output';
@@ -254,7 +266,8 @@ export type ViewType =
   | 'grid_maze'
   | 'tree_list'
   | 'trie'
-  | 'dataframe';
+  | 'dataframe'
+  | 'sparse_table';
 
 export interface InteractiveExchange {
   stepIndex: number;

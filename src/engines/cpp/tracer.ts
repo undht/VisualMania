@@ -3,6 +3,7 @@ import { detectVisualizationViews } from './views';
 import { exact, integer, compareBigInt, gcd, wrapIntegerType } from './integers';
 import { MemoryLimit, TraceBudget, normalizeLimits } from '../limits';
 import type {
+  AccessOperation,
   CallGraphNode,
   CompactCallFrame,
   FunctionRange,
@@ -13,6 +14,7 @@ import type {
   PrimitiveRole,
   StepEventType,
   StdinRequestInfo,
+  TraceAccessEvent,
   TracePayload,
 } from '../../types/trace';
 import {
@@ -386,6 +388,67 @@ export function executeCppTrace(
   let stdoutSoFar = '';
   let truncated = false;
   let suppressSnapshots = 0;
+
+  const MAX_STEP_ACCESSES = 32;
+  let stepAccesses: TraceAccessEvent[] = [];
+  let stepAccessKeys = new Set<string>();
+  let activeAccessOp: AccessOperation = 'read';
+
+  const formatAccessTarget = (ref: { varName: string; baseName?: string; memberPath?: string[] }): string => {
+    if (ref.memberPath && ref.memberPath.length > 0 && ref.baseName) {
+      return `${ref.baseName}.${ref.memberPath.join('.')}`;
+    }
+    return ref.varName;
+  };
+
+  const recordAccess = (
+    target: string,
+    op: AccessOperation,
+    frameId?: string,
+    indices?: number[],
+    range?: [number, number],
+    valueSummary?: string
+  ) => {
+    if (options.outputOnly || suppressSnapshots > 0) return;
+    if (!target || target.startsWith('__') || target === 'this') return;
+    if (stepAccesses.length >= MAX_STEP_ACCESSES) return;
+    const idxKey = indices && indices.length > 0 ? indices.join(',') : '';
+    const rangeKey = range ? `${range[0]}..${range[1]}` : '';
+    const key = `${op}|${frameId ?? ''}|${target}|${idxKey}|${rangeKey}`;
+    if (stepAccessKeys.has(key)) return;
+    stepAccessKeys.add(key);
+    const ev: TraceAccessEvent = {
+      target,
+      op,
+      ...(frameId !== undefined ? { frameId } : {}),
+      ...(indices && indices.length > 0 ? { indices: [...indices] } : {}),
+      ...(range ? { range: [range[0], range[1]] } : {}),
+      ...(valueSummary !== undefined ? { valueSummary } : {}),
+    };
+    stepAccesses.push(ev);
+  };
+
+  const recordRefAccess = (
+    ref: LValueRef,
+    op: AccessOperation = activeAccessOp,
+    explicitIndices?: number[],
+    range?: [number, number],
+    vidForSummary?: number
+  ) => {
+    if (options.outputOnly || suppressSnapshots > 0) return;
+    const idx = explicitIndices ?? ref.indices;
+    const target = formatAccessTarget(ref);
+    const vid = vidForSummary ?? ref.get();
+    const val = pool.get(vid);
+    const isCompositeOrIndexed =
+      idx.length > 0 ||
+      range !== undefined ||
+      val.kind !== 'primitive' ||
+      val.typeName === 'string';
+    if (op === 'read' && !isCompositeOrIndexed) return;
+    const summary = val.kind === 'primitive' ? formatTraceValueShort(pool.toPool(), vid) : undefined;
+    recordAccess(target, op, ref.ownerFrameId, idx, range, summary);
+  };
 
   let cRandState = 1;
   let rdSeedCounter = 0;
@@ -841,6 +904,8 @@ export function executeCppTrace(
     }
     if (options.outputOnly) {
       budget.charge(2 * stdoutDelta.length);
+      stepAccesses = [];
+      stepAccessKeys.clear();
       outputSteps++;
       lastEvent = { line, eventType };
       return;
@@ -856,6 +921,10 @@ export function executeCppTrace(
       };
     }
 
+    const capturedAccesses = stepAccesses.length > 0 ? stepAccesses.slice() : undefined;
+    stepAccesses = [];
+    stepAccessKeys.clear();
+
     const step: TracePayload["steps"][number] = {
       stepIndex,
       line,
@@ -863,6 +932,7 @@ export function executeCppTrace(
       eventType,
       diff,
       mutations: mutations.map((m) => ({ ...m })),
+      ...(capturedAccesses ? { accesses: capturedAccesses } : {}),
       io: {
         stdinCharsConsumed: stdinPos,
         stdoutLen: stdoutSoFar.length,
@@ -1173,7 +1243,14 @@ export function executeCppTrace(
       const parentRef = resolveLValue(expr.object);
       const parentVid = parentRef.get();
       const container = pool.get(parentVid);
-      const idxVid = expectVid(evalExpr(expr.index), expr.line);
+      const prevOp = activeAccessOp;
+      activeAccessOp = 'read';
+      let idxVid: number;
+      try {
+        idxVid = expectVid(evalExpr(expr.index), expr.line);
+      } finally {
+        activeAccessOp = prevOp;
+      }
       const idxVal = pool.get(idxVid);
 
       if (container.kind === 'array') {
@@ -1512,6 +1589,7 @@ export function executeCppTrace(
 
       const nextVid = pool.allocPrimitive(readRes.value, typeName, role);
       ref.set(nextVid);
+      recordRefAccess(ref, 'write', undefined, undefined, nextVid);
       const label = ref.indices.length > 0 ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
       const newSummary = formatTraceValueShort(pool.toPool(), nextVid);
       readLogs.push(`${label} = ${newSummary}`);
@@ -1785,6 +1863,19 @@ export function executeCppTrace(
 
     targetScope[decl.name] = vid;
     trackVarVid(decl.name, vid);
+    const declVal = pool.get(vid);
+    const hasExplicitInit =
+      decl.init !== null ||
+      (decl.ctorArgs !== null && decl.ctorArgs.length > 0) ||
+      decl.arraySize !== null ||
+      (decl.arraySizes !== undefined && decl.arraySizes.length > 0);
+    if (
+      hasExplicitInit &&
+      (declVal.kind !== 'primitive' || (declVal.typeName === 'string' && !STREAM_TYPES.has(declVal.typeName)))
+    ) {
+      const frameId = callStack.length > 0 ? callStack[callStack.length - 1].frameId : 'global';
+      recordAccess(decl.name, 'write', frameId);
+    }
     mutations.push({
       path: decl.name,
       variableName: decl.name,
@@ -1930,7 +2021,11 @@ export function executeCppTrace(
         const lam = lambdaVars.get(expr.name);
         if (lam) return { kind: 'comparator', mode: 'lambda', lambda: lam.lambda, fnName: expr.name };
         const boundRef = lookupRefBinding(expr.name);
-        if (boundRef) return { kind: 'vid', vid: boundRef.get() };
+        if (boundRef) {
+          const vid = boundRef.get();
+          recordRefAccess(boundRef, activeAccessOp, undefined, undefined, vid);
+          return { kind: 'vid', vid };
+        }
         const found = lookupVar(expr.name);
         if (found) {
           const vid = found.scope[expr.name];
@@ -1940,6 +2035,24 @@ export function executeCppTrace(
             if (itState) {
               return { kind: 'iterator', ref: itState.ref, index: itState.index, isReverse: itState.isReverse };
             }
+          }
+          if (activeAccessOp !== 'read' || val.kind !== 'primitive' || val.typeName === 'string') {
+            const ctx = structSelfStack[structSelfStack.length - 1];
+            const topFrame = callStack[callStack.length - 1];
+            let targetName = expr.name;
+            let ownerFrame = found.frameId;
+            if (
+              ctx &&
+              topFrame &&
+              found.scope === topFrame.locals &&
+              !ctx.shadowed.has(expr.name) &&
+              Object.prototype.hasOwnProperty.call(ctx.fields, expr.name)
+            ) {
+              targetName = ctx.ownerPath ? [...ctx.ownerPath, expr.name].join('.') : expr.name;
+              ownerFrame = ctx.ownerFrameId ?? found.frameId;
+            }
+            const summary = val.kind === 'primitive' ? formatTraceValueShort(pool.toPool(), vid) : undefined;
+            recordAccess(targetName, activeAccessOp, ownerFrame, undefined, undefined, summary);
           }
           return { kind: 'vid', vid };
         }
@@ -1954,18 +2067,31 @@ export function executeCppTrace(
 
       case 'IndexExpr': {
         const ref = resolveLValue(expr);
-        return { kind: 'vid', vid: ref.get() };
+        const vid = ref.get();
+        recordRefAccess(ref, activeAccessOp, undefined, undefined, vid);
+        return { kind: 'vid', vid };
       }
 
       case 'MemberExpr': {
         if (expr.object.kind === 'Ident' && expr.object.name === 'this') {
           const ctx = structSelfStack[structSelfStack.length - 1];
           if (ctx && Object.prototype.hasOwnProperty.call(ctx.fields, expr.member)) {
-            return { kind: 'vid', vid: ctx.fields[expr.member] };
+            const vid = ctx.fields[expr.member];
+            const val = pool.get(vid);
+            if (activeAccessOp !== 'read' || val.kind !== 'primitive' || val.typeName === 'string') {
+              const targetName = ctx.ownerPath ? [...ctx.ownerPath, expr.member].join('.') : expr.member;
+              const summary = val.kind === 'primitive' ? formatTraceValueShort(pool.toPool(), vid) : undefined;
+              recordAccess(targetName, activeAccessOp, ctx.ownerFrameId, undefined, undefined, summary);
+            }
+            return { kind: 'vid', vid };
           }
           throw { line: expr.line, message: `Unknown member 'this->${expr.member}'` };
         }
-        const r = evalExpr(expr.object, pendingMutations);
+        const parentLVal = isLValueExpr(expr.object) ? resolveLValue(expr.object) : null;
+        let r: EvalResult = parentLVal ? { kind: 'vid', vid: parentLVal.get() } : evalExpr(expr.object, pendingMutations);
+        if (r.kind === 'vid' && pool.get(r.vid)?.kind === 'primitive' && pool.get(r.vid)?.typeName === 'iterator') {
+          r = evalExpr(expr.object, pendingMutations);
+        }
         let objVid: number;
         if (r.kind === 'iterator') {
           const container = pool.get(r.ref.get());
@@ -1976,11 +2102,13 @@ export function executeCppTrace(
             objVid = entry.valueVid !== undefined
               ? pool.allocPair('pair', entry.keyVid, entry.valueVid)
               : entry.keyVid;
+            recordRefAccess(r.ref, activeAccessOp, [...r.ref.indices, idx], undefined, objVid);
           } else if (container.kind === 'array') {
             const len = getArrayLength(container);
             const idx = r.isReverse ? len - 1 - r.index : r.index;
             if (idx < 0 || idx >= len) throw { line: expr.line, message: 'Dereferenced end() iterator' };
             objVid = getArrayElementAt(container, idx)!;
+            recordRefAccess(r.ref, activeAccessOp, [...r.ref.indices, idx], undefined, objVid);
           } else {
             throw { line: expr.line, message: 'Cannot dereference iterator' };
           }
@@ -1989,11 +2117,29 @@ export function executeCppTrace(
         }
         const obj = pool.get(objVid);
         if (obj.kind === 'pair') {
-          if (expr.member === 'first') return { kind: 'vid', vid: obj.firstVid };
-          if (expr.member === 'second') return { kind: 'vid', vid: obj.secondVid };
+          if (expr.member === 'first' || expr.member === 'second') {
+            const fieldVid = expr.member === 'first' ? obj.firstVid : obj.secondVid;
+            if (parentLVal) {
+              const fVal = pool.get(fieldVid);
+              if (activeAccessOp !== 'read' || fVal.kind !== 'primitive' || fVal.typeName === 'string') {
+                const targetName = parentLVal.indices.length === 0 ? `${formatAccessTarget(parentLVal)}.${expr.member}` : formatAccessTarget(parentLVal);
+                recordAccess(targetName, activeAccessOp, parentLVal.ownerFrameId, parentLVal.indices);
+              }
+            }
+            return { kind: 'vid', vid: fieldVid };
+          }
         }
         if (obj.kind === 'struct' && Object.prototype.hasOwnProperty.call(obj.fields, expr.member)) {
-          return { kind: 'vid', vid: obj.fields[expr.member] };
+          const fieldVid = obj.fields[expr.member];
+          if (parentLVal) {
+            const fVal = pool.get(fieldVid);
+            if (activeAccessOp !== 'read' || fVal.kind !== 'primitive' || fVal.typeName === 'string') {
+              const targetName = parentLVal.indices.length === 0 ? `${formatAccessTarget(parentLVal)}.${expr.member}` : formatAccessTarget(parentLVal);
+              const summary = fVal.kind === 'primitive' ? formatTraceValueShort(pool.toPool(), fieldVid) : undefined;
+              recordAccess(targetName, activeAccessOp, parentLVal.ownerFrameId, parentLVal.indices, undefined, summary);
+            }
+          }
+          return { kind: 'vid', vid: fieldVid };
         }
         throw { line: expr.line, message: `Unknown member '.${expr.member}'` };
       }
@@ -2006,26 +2152,37 @@ export function executeCppTrace(
             if (container.kind === 'array') {
               const len = getArrayLength(container);
               const idx = opRes.isReverse ? len - 1 - opRes.index : opRes.index;
-              if (idx >= 0 && idx < len) return { kind: 'vid', vid: getArrayElementAt(container, idx)! };
+              if (idx >= 0 && idx < len) {
+                const vid = getArrayElementAt(container, idx)!;
+                recordRefAccess(opRes.ref, activeAccessOp, [...opRes.ref.indices, idx], undefined, vid);
+                return { kind: 'vid', vid };
+              }
             } else if (container.kind === 'stl_linear') {
               const len = container.elementVids.length;
               const idx = opRes.isReverse ? len - 1 - opRes.index : opRes.index;
-              if (idx >= 0 && idx < len) return { kind: 'vid', vid: container.elementVids[idx] };
+              if (idx >= 0 && idx < len) {
+                const vid = container.elementVids[idx];
+                recordRefAccess(opRes.ref, activeAccessOp, [...opRes.ref.indices, idx], undefined, vid);
+                return { kind: 'vid', vid };
+              }
             } else if (container.kind === 'primitive' && container.typeName === 'string') {
               const str = String(container.value);
               const idx = opRes.isReverse ? str.length - 1 - opRes.index : opRes.index;
-              if (idx >= 0 && idx < str.length) return { kind: 'vid', vid: pool.allocPrimitive(str[idx], 'char') };
+              if (idx >= 0 && idx < str.length) {
+                const vid = pool.allocPrimitive(str[idx], 'char');
+                recordRefAccess(opRes.ref, activeAccessOp, [...opRes.ref.indices, idx], undefined, vid);
+                return { kind: 'vid', vid };
+              }
             } else if (container.kind === 'stl_associative') {
               const len = container.entries.length;
               const idx = opRes.isReverse ? len - 1 - opRes.index : opRes.index;
               const entry = container.entries[idx];
               if (entry) {
-                return {
-                  kind: 'vid',
-                  vid: entry.valueVid !== undefined
-                    ? pool.allocPair('pair', entry.keyVid, entry.valueVid)
-                    : entry.keyVid,
-                };
+                const vid = entry.valueVid !== undefined
+                  ? pool.allocPair('pair', entry.keyVid, entry.valueVid)
+                  : entry.keyVid;
+                recordRefAccess(opRes.ref, activeAccessOp, [...opRes.ref.indices, idx], undefined, vid);
+                return { kind: 'vid', vid };
               }
             }
             throw { line: expr.line, message: 'Dereferenced end() or out-of-range iterator' };
@@ -2071,6 +2228,8 @@ export function executeCppTrace(
                   curr.role
                 );
           ref.set(nextVid);
+          recordRefAccess(ref, 'read', undefined, undefined, currVid);
+          recordRefAccess(ref, 'write', undefined, undefined, nextVid);
           const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
           pendingMutations.push({
             path: label,
@@ -2420,6 +2579,7 @@ export function executeCppTrace(
               ? coerceScalarVid(rhsVid, oldObj.typeName, oldObj.role)
               : rhsVid;
           ref.set(nextVid);
+          recordRefAccess(ref, 'write', undefined, undefined, nextVid);
           const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
           pendingMutations.push({
             path: label,
@@ -2496,6 +2656,10 @@ export function executeCppTrace(
         }
 
         ref.set(nextVid);
+        if (expr.op !== '=') {
+          recordRefAccess(ref, 'read', undefined, undefined, oldVid);
+        }
+        recordRefAccess(ref, 'write', undefined, undefined, nextVid);
         const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
         pendingMutations.push({
           path: label,
@@ -2745,11 +2909,15 @@ export function executeCppTrace(
           if (m === 'rend') return { kind: 'iterator', ref, index: objLen, isReverse: true };
           if (m === 'back') {
             if (objLen === 0) throw { line: expr.line, message: `Called .back() on empty vector '${ref.varName}'` };
-            return { kind: 'vid', vid: getArrayElementAt(obj, objLen - 1)! };
+            const vid = getArrayElementAt(obj, objLen - 1)!;
+            recordRefAccess(ref, activeAccessOp, [...ref.indices, objLen - 1], undefined, vid);
+            return { kind: 'vid', vid };
           }
           if (m === 'front') {
             if (objLen === 0) throw { line: expr.line, message: `Called .front() on empty vector '${ref.varName}'` };
-            return { kind: 'vid', vid: getArrayElementAt(obj, 0)! };
+            const vid = getArrayElementAt(obj, 0)!;
+            recordRefAccess(ref, activeAccessOp, [...ref.indices, 0], undefined, vid);
+            return { kind: 'vid', vid };
           }
           if (m === 'at') {
             const iVal = pool.get(evalArgs[0]);
@@ -2757,7 +2925,9 @@ export function executeCppTrace(
             if (idx < 0 || idx >= objLen) {
               throw { line: expr.line, message: `Index ${idx} out of bounds for '${ref.varName}' (size ${objLen})` };
             }
-            return { kind: 'vid', vid: getArrayElementAt(obj, idx)! };
+            const vid = getArrayElementAt(obj, idx)!;
+            recordRefAccess(ref, activeAccessOp, [...ref.indices, idx], undefined, vid);
+            return { kind: 'vid', vid };
           }
           if (m === 'push_back' || m === 'emplace_back') {
             let itemVid: number;
@@ -2780,6 +2950,7 @@ export function executeCppTrace(
             }
             const nextVid = pool.cloneWithArrayPush(objVid, itemVid);
             ref.set(nextVid);
+            recordRefAccess(ref, 'write', [...ref.indices, objLen], undefined, itemVid);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -2794,6 +2965,7 @@ export function executeCppTrace(
             const poppedVid = getArrayElementAt(obj, objLen - 1);
             const nextVid = pool.cloneWithArrayPop(objVid);
             ref.set(nextVid);
+            recordRefAccess(ref, 'write', [...ref.indices, objLen - 1]);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -2806,6 +2978,7 @@ export function executeCppTrace(
           }
           if (m === 'clear') {
             ref.set(pool.allocArray(obj.typeName, [], obj.capacity, obj.is2D));
+            recordRefAccess(ref, 'write');
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -2834,6 +3007,7 @@ export function executeCppTrace(
             }
             const nextVid = pool.allocArray(obj.typeName, allElems, Math.max(allElems.length, obj.capacity), obj.is2D);
             ref.set(nextVid);
+            recordRefAccess(ref, 'write', [...ref.indices, pos]);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -2852,6 +3026,7 @@ export function executeCppTrace(
             allElems.splice(s, e - s);
             const nextVid = pool.allocArray(obj.typeName, allElems, obj.capacity, obj.is2D);
             ref.set(nextVid);
+            recordRefAccess(ref, 'write', [...ref.indices, s], e > s ? [s, e - 1] : undefined);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -2865,6 +3040,8 @@ export function executeCppTrace(
             const otherVid = argRefs[0].get();
             argRefs[0].set(objVid);
             ref.set(otherVid);
+            recordRefAccess(ref, 'write');
+            recordRefAccess(argRefs[0], 'write');
             pendingMutations.push({
               path: `${ref.varName}<->${argRefs[0].varName}`,
               variableName: ref.varName,
@@ -2880,6 +3057,7 @@ export function executeCppTrace(
               const coercedObj = pool.get(coercedVid);
               const elems = coercedObj.kind === 'array' ? readArrayElements(coercedObj) : [];
               ref.set(pool.allocArray(obj.typeName, elems, Math.max(elems.length, obj.capacity), obj.is2D));
+              recordRefAccess(ref, 'write', ref.indices, elems.length > 0 ? [0, elems.length - 1] : undefined);
               pendingMutations.push({
                 path: ref.varName,
                 variableName: ref.varName,
@@ -2902,6 +3080,7 @@ export function executeCppTrace(
                 );
               }
               ref.set(pool.allocArray(obj.typeName, nextElems, Math.max(nextElems.length, obj.capacity), obj.is2D));
+              recordRefAccess(ref, 'write', ref.indices, nextElems.length > 0 ? [0, nextElems.length - 1] : undefined);
               pendingMutations.push({
                 path: ref.varName,
                 variableName: ref.varName,
@@ -2926,6 +3105,7 @@ export function executeCppTrace(
               m === 'resize' && i < objLen ? getArrayElementAt(obj, i)! : fillVid
             );
             ref.set(pool.allocArray(obj.typeName, nextElems, Math.max(sz, obj.capacity), obj.is2D));
+            recordRefAccess(ref, 'write', ref.indices, sz > 0 ? [0, sz - 1] : undefined);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -2990,13 +3170,18 @@ export function executeCppTrace(
             if (obj.elementVids.length === 0) {
               throw { line: expr.line, message: `Called .${m}() on empty ${obj.container} '${ref.varName}'` };
             }
-            return { kind: 'vid', vid: obj.elementVids[obj.elementVids.length - 1] };
+            const idx = obj.elementVids.length - 1;
+            const vid = obj.elementVids[idx];
+            recordRefAccess(ref, activeAccessOp, [...ref.indices, idx], undefined, vid);
+            return { kind: 'vid', vid };
           }
           if (m === 'front') {
             if (obj.elementVids.length === 0) {
               throw { line: expr.line, message: `Called .front() on empty ${obj.container} '${ref.varName}'` };
             }
-            return { kind: 'vid', vid: obj.elementVids[0] };
+            const vid = obj.elementVids[0];
+            recordRefAccess(ref, activeAccessOp, [...ref.indices, 0], undefined, vid);
+            return { kind: 'vid', vid };
           }
           if (m === 'push' || m === 'push_back' || m === 'emplace' || m === 'emplace_back') {
             const elemBase = innerElemSpec?.base;
@@ -3012,6 +3197,7 @@ export function executeCppTrace(
             }
             const nextElems = [...obj.elementVids, itemVid];
             ref.set(pool.allocStlLinear(obj.container, obj.typeName, nextElems));
+            recordRefAccess(ref, 'write', [...ref.indices, nextElems.length - 1], undefined, itemVid);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3039,9 +3225,11 @@ export function executeCppTrace(
               throw { line: expr.line, message: `Called .${m}() on empty ${obj.container} '${ref.varName}'` };
             }
             const isFront = m === 'pop_front' || (m === 'pop' && obj.container === 'queue');
-            const poppedVid = isFront ? obj.elementVids[0] : obj.elementVids[obj.elementVids.length - 1];
+            const poppedIdx = isFront ? 0 : obj.elementVids.length - 1;
+            const poppedVid = obj.elementVids[poppedIdx];
             const nextElems = isFront ? obj.elementVids.slice(1) : obj.elementVids.slice(0, -1);
             ref.set(pool.allocStlLinear(obj.container, obj.typeName, nextElems));
+            recordRefAccess(ref, 'write', [...ref.indices, poppedIdx]);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3061,6 +3249,7 @@ export function executeCppTrace(
             if (obj.heapNodeVids.length === 0) {
               throw { line: expr.line, message: `Called .top() on empty priority_queue '${ref.varName}'` };
             }
+            recordRefAccess(ref, activeAccessOp, [0], undefined, obj.heapNodeVids[0]);
             return { kind: 'vid', vid: obj.heapNodeVids[0] };
           }
           const cmpStructName = extractHeapComparator(obj.typeName);
@@ -3077,6 +3266,7 @@ export function executeCppTrace(
             }
             const nextNodes = heapPushVids(obj.heapNodeVids, itemVid, obj.isMinHeap, cmpStructName, expr.line);
             ref.set(pool.allocStlHeap(obj.container, obj.typeName, obj.isMinHeap, nextNodes));
+            recordRefAccess(ref, 'write', [0], undefined, itemVid);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3093,6 +3283,7 @@ export function executeCppTrace(
             const poppedVid = obj.heapNodeVids[0];
             const nextNodes = heapPopVids(obj.heapNodeVids, obj.isMinHeap, cmpStructName, expr.line);
             ref.set(pool.allocStlHeap(obj.container, obj.typeName, obj.isMinHeap, nextNodes));
+            recordRefAccess(ref, 'write', [0]);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3188,6 +3379,7 @@ export function executeCppTrace(
               }
             }
             ref.set(pool.allocStlAssociative(obj.container, obj.typeName, nextEntries));
+            recordRefAccess(ref, 'write');
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3219,6 +3411,7 @@ export function executeCppTrace(
               summaryLabel = `erase(${kStr})`;
             }
             ref.set(pool.allocStlAssociative(obj.container, obj.typeName, nextEntries));
+            recordRefAccess(ref, 'write');
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3242,10 +3435,13 @@ export function executeCppTrace(
             const iVal = pool.get(evalArgs[0]);
             const idx = iVal.kind === 'primitive' ? Math.trunc(Number(iVal.value)) : -1;
             const pos = obj.width - 1 - idx;
-            return { kind: 'vid', vid: pool.allocPrimitive(pos >= 0 && pos < obj.width ? obj.bits[pos] === '1' : false, 'bool') };
+            const bitRes = pos >= 0 && pos < obj.width ? obj.bits[pos] === '1' : false;
+            recordRefAccess(ref, activeAccessOp, idx >= 0 ? [idx] : []);
+            return { kind: 'vid', vid: pool.allocPrimitive(bitRes, 'bool') };
           }
           if (m === 'set' || m === 'reset' || m === 'flip') {
             let nextBits: string;
+            let bitIdx: number | undefined;
             if (evalArgs.length === 0) {
               if (m === 'set') nextBits = '1'.repeat(obj.width);
               else if (m === 'reset') nextBits = '0'.repeat(obj.width);
@@ -3253,6 +3449,7 @@ export function executeCppTrace(
             } else {
               const iVal = pool.get(evalArgs[0]);
               const idx = iVal.kind === 'primitive' ? Math.trunc(Number(iVal.value)) : 0;
+              bitIdx = idx;
               const pos = obj.width - 1 - idx;
               if (pos < 0 || pos >= obj.width) {
                 throw { line: expr.line, message: `Bitset index ${idx} out of range` };
@@ -3272,6 +3469,7 @@ export function executeCppTrace(
               nextBits = obj.bits.slice(0, pos) + ch + obj.bits.slice(pos + 1);
             }
             ref.set(pool.allocBitset(obj.typeName, obj.width, nextBits));
+            recordRefAccess(ref, 'write', bitIdx !== undefined ? [bitIdx] : []);
             pendingMutations.push({
               path: ref.varName,
               variableName: ref.varName,
@@ -3511,6 +3709,7 @@ export function executeCppTrace(
           ];
           const nextVid = pool.allocArray(arr.typeName, nextElems, arr.capacity, arr.is2D);
           beginIt.ref.set(nextVid);
+          recordRefAccess(beginIt.ref, 'write', beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
           pendingMutations.push({
             path: beginIt.ref.varName,
             variableName: beginIt.ref.varName,
@@ -3559,6 +3758,7 @@ export function executeCppTrace(
           ];
           const nextVid = pool.allocArray(target.typeName, nextElems, target.capacity, target.is2D);
           beginIt.ref.set(nextVid);
+          recordRefAccess(beginIt.ref, 'write', beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
           pendingMutations.push({
             path: beginIt.ref.varName,
             variableName: beginIt.ref.varName,
@@ -3676,6 +3876,7 @@ export function executeCppTrace(
             for (let i = s; i < e; i++) allElems[i] = coerced;
             const nextVid = pool.allocArray(container.typeName, allElems, container.capacity, container.is2D);
             beginIt.ref.set(nextVid);
+            recordRefAccess(beginIt.ref, 'write', beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
             pendingMutations.push({
               path: beginIt.ref.varName,
               variableName: beginIt.ref.varName,
@@ -3724,6 +3925,7 @@ export function executeCppTrace(
             const coerced = elemBase ? coerceScalarVid(valVid, parseCppTypeString(elemBase).base) : valVid;
             for (let i = s; i < e; i++) allElems[i] = coerced;
             beginIt.ref.set(pool.allocArray(container.typeName, allElems, container.capacity, container.is2D));
+            recordRefAccess(beginIt.ref, 'write', beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
             pendingMutations.push({
               path: beginIt.ref.varName,
               variableName: beginIt.ref.varName,
@@ -3756,6 +3958,7 @@ export function executeCppTrace(
             cur += 1n;
           }
           beginIt.ref.set(pool.allocArray(container.typeName, allElems, container.capacity, container.is2D));
+          recordRefAccess(beginIt.ref, 'write', beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
           pendingMutations.push({
             path: beginIt.ref.varName,
             variableName: beginIt.ref.varName,
@@ -3780,6 +3983,7 @@ export function executeCppTrace(
           const e = Math.min(elems.length, endIt.index);
           const initVal = pool.get(initVid);
           const initType = initVal.kind === 'primitive' ? initVal.typeName : 'int';
+          recordRefAccess(beginIt.ref, activeAccessOp, beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
           if (initVal.kind === 'primitive' && INT_BASE_TYPES.has(initType)) {
             let acc = integer(initVal.value, expr.line);
             for (let i = s; i < e; i++) {
@@ -3813,6 +4017,7 @@ export function executeCppTrace(
             const cmp = compareVids(elems[i], elems[bestIdx], expr.line);
             if (name === 'min_element' ? cmp < 0 : cmp > 0) bestIdx = i;
           }
+          recordRefAccess(beginIt.ref, activeAccessOp, [...beginIt.ref.indices, bestIdx], e > s ? [s, e - 1] : undefined);
           return { kind: 'iterator', ref: beginIt.ref, index: bestIdx };
         }
 
@@ -3973,6 +4178,8 @@ export function executeCppTrace(
           const bVid = refB.get();
           refA.set(bVid);
           refB.set(aVid);
+          recordRefAccess(refA, 'write', undefined, undefined, bVid);
+          recordRefAccess(refB, 'write', undefined, undefined, aVid);
           pendingMutations.push({
             path: `${refA.varName}<->${refB.varName}`,
             variableName: refA.varName,
@@ -4335,7 +4542,14 @@ export function executeCppTrace(
             pendingWidth = wVal.kind === 'primitive' ? Math.max(0, Math.trunc(toNumericVal(wVal))) : 0;
             continue;
           }
-          const vid = expectVid(evalExpr(item, muts), stmt.line);
+          const prevOutOp = activeAccessOp;
+          activeAccessOp = 'output';
+          let vid: number;
+          try {
+            vid = expectVid(evalExpr(item, muts), stmt.line);
+          } finally {
+            activeAccessOp = prevOutOp;
+          }
           const v = pool.get(vid);
           let piece = '';
           if (v.kind === 'primitive') {
@@ -4718,9 +4932,18 @@ export function executeCppTrace(
         }
         const muts: MutationRecord[] = [];
         const isVoid = !stmt.value;
-        const retVid = stmt.value
-          ? expectVid(evalExpr(stmt.value, muts), stmt.line)
-          : pool.allocPrimitive('void', 'void');
+        let retVid: number;
+        if (stmt.value) {
+          const prevRetOp = activeAccessOp;
+          activeAccessOp = 'return';
+          try {
+            retVid = expectVid(evalExpr(stmt.value, muts), stmt.line);
+          } finally {
+            activeAccessOp = prevRetOp;
+          }
+        } else {
+          retVid = pool.allocPrimitive('void', 'void');
+        }
         activeFrame.returnValueVid = retVid;
 
         if (suppressSnapshots === 0) {
@@ -4831,9 +5054,12 @@ export function executeCppTrace(
       );
     }
     let sig: ExecSignal = null;
+    const prevCallOp = activeAccessOp;
+    activeAccessOp = 'read';
     try {
       sig = execStmt(lambda.body);
     } finally {
+      activeAccessOp = prevCallOp;
       const retVid = sig && sig.type === 'return' ? sig.vid : pool.allocPrimitive(0, 'void');
       if (suppressSnapshots === 0) {
         const cg = callGraphNodes[frameId];
@@ -4925,6 +5151,8 @@ export function executeCppTrace(
 
     callStack.push(frame);
     let sig: ExecSignal = null;
+    const prevFnOp = activeAccessOp;
+    activeAccessOp = 'read';
     try {
       snapshotStep(
         fnDecl.line,
@@ -4957,6 +5185,7 @@ export function executeCppTrace(
         );
       }
     } finally {
+      activeAccessOp = prevFnOp;
       frameRefBindings.delete(frameId);
       callStack.pop();
     }
@@ -5066,6 +5295,8 @@ export function executeCppTrace(
     });
 
     let sig: ExecSignal = null;
+    const prevMethodOp = activeAccessOp;
+    activeAccessOp = 'read';
     try {
       if (suppressSnapshots === 0) {
         snapshotStep(
@@ -5110,6 +5341,7 @@ export function executeCppTrace(
         }
       }
     } finally {
+      activeAccessOp = prevMethodOp;
       frameRefBindings.delete(frameId);
       structSelfStack.pop();
       callStack.pop();
@@ -5237,6 +5469,8 @@ export function executeCppTrace(
         initVarDeclarator(g.typeSpec, d, globals, g.line, []);
       }
     }
+    stepAccesses = [];
+    stepAccessKeys.clear();
     callUserFunction(findFunction('main')!, [], null);
   } catch (err: unknown) {
     const e = err as { isStepLimit?: boolean; isWaitingForInput?: boolean; line?: number; message?: string };

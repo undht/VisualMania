@@ -844,3 +844,62 @@ export function formatTraceValueShort(
       return `${val.typeName}(${val.totalRows}×${val.totalCols})`;
   }
 }
+
+export function resolvePathVid(
+  valuePool: readonly TraceValue[],
+  rootVids: Record<string, number>,
+  dottedPath: string
+): number | undefined {
+  if (!dottedPath) return undefined;
+  if (Object.prototype.hasOwnProperty.call(rootVids, dottedPath)) {
+    return rootVids[dottedPath];
+  }
+  const parts = dottedPath.split('.');
+  let vid: number | undefined = Object.prototype.hasOwnProperty.call(rootVids, parts[0])
+    ? rootVids[parts[0]]
+    : undefined;
+  for (let i = 1; i < parts.length && vid !== undefined; i++) {
+    const val = valuePool[vid];
+    if (!val) return undefined;
+    const key = parts[i];
+    if (val.kind === 'struct' && Object.prototype.hasOwnProperty.call(val.fields, key)) {
+      vid = val.fields[key];
+    } else if (val.kind === 'pair' && (key === 'first' || key === 'second')) {
+      vid = key === 'first' ? val.firstVid : val.secondVid;
+    } else {
+      return undefined;
+    }
+  }
+  return vid;
+}
+
+export function resolveScopedPathVid(
+  trace: TracePayload | null,
+  resolved: ResolvedStepState | null,
+  dottedPath: string,
+  ownerFrameId?: string
+): number | undefined {
+  if (!trace || !resolved || !dottedPath) return undefined;
+  if (ownerFrameId === 'global') {
+    return resolvePathVid(trace.valuePool, resolved.globals, dottedPath);
+  }
+  if (ownerFrameId) {
+    const frame = resolved.callStack.find((f) => f.frameId === ownerFrameId);
+    if (frame) {
+      const fromLocals = resolvePathVid(trace.valuePool, frame.locals, dottedPath);
+      if (fromLocals !== undefined) return fromLocals;
+      const fromArgs = resolvePathVid(trace.valuePool, frame.args, dottedPath);
+      if (fromArgs !== undefined) return fromArgs;
+    }
+  }
+  const fromActive = resolvePathVid(trace.valuePool, resolved.activeVarVids, dottedPath);
+  if (fromActive !== undefined) return fromActive;
+  for (let i = resolved.callStack.length - 1; i >= 0; i--) {
+    const f = resolved.callStack[i];
+    const v =
+      resolvePathVid(trace.valuePool, f.locals, dottedPath) ??
+      resolvePathVid(trace.valuePool, f.args, dottedPath);
+    if (v !== undefined) return v;
+  }
+  return resolvePathVid(trace.valuePool, resolved.globals, dottedPath);
+}
