@@ -70,6 +70,7 @@ const KIND_RICHNESS: Record<StructureKind, number> = {
   ufds: 0.85,
   stl_container: 0.85,
   matrix_2d: 0.85,
+  dataframe: 0.85,
   interactive: 0.85,
   math_sieve: 0.85,
   array: 0.35,

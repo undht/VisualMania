@@ -32,7 +32,7 @@ flowchart LR
     v372 --> v380["v3.8.0 Shared editions, local judging and comparison tools"]
     v380 --> v381["v3.8.1 · C++ numeric fixes, native OIE answers and Versus stress tests"]
     v381 --> v3811["v3.8.1.1 · OIE navigation label"]
-    v3811 --> v400["v4.0.0 (unreleased) - Isolation, playback and data views"]
+    v3811 --> v400["v4.0.0 (unreleased) - Isolation, playback, structure focus and lenses"]
 ```
 
 ---
@@ -64,7 +64,7 @@ flowchart LR
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
 | **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
 | **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
-| **v4.0.0** | Unreleased | Workbench and reliability | In progress | Expand variables, inspect data schemas, synchronize playback across compressed pages and isolate caches |
+| **v4.0.0** | Unreleased | Workbench and reliability | In progress | Focus and pin structures, inspect data schemas, synchronize playback across compressed pages and isolate caches |
 
 ---
 
@@ -426,6 +426,8 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 ---
 
 ### 4.0.0 - Unreleased
+
+- Integrate the C++ engine updates, automatic structure focus, pinned views and algorithm lenses. Include NumPy arrays and Pandas tables in the structure tray so their data views remain visible after execution, with full dimensions even for sampled values.
 
 - Jump to the last step or seek with the keyboard. Rapid navigation now honors the latest request, waits for compressed steps before displaying them and preserves the previous snapshot for changes across page boundaries.
 - Mark the next unread input token and show pending input and available output on their tabs. The example selector identifies edited programs as custom code.

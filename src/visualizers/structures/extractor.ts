@@ -34,6 +34,8 @@ const GRID_SYMBOL_RE = /[#.@*+\-_?]/;
 const INTERPRETATIONS_BY_KIND: Record<StructureKind, StructureInterpretation[]> = {
   array: ['array_pointers', 'segment_tree', 'fenwick', 'ufds', 'math_sieve', 'bitmask'],
   matrix_2d: ['dp_table', 'dp_heatmap', 'sparse_table', 'graph_matrix', 'graph_adj', 'grid_maze', 'array_pointers'],
+  // DataFrameVisualizer manages its own schema, table and numeric lenses.
+  dataframe: ['auto'],
   dp_table: ['dp_table', 'dp_heatmap', 'sparse_table', 'graph_matrix', 'grid_maze'],
   sparse_table: ['sparse_table', 'dp_table', 'dp_heatmap', 'array_pointers'],
   segment_tree: ['segment_tree', 'array_pointers', 'fenwick'],
@@ -69,7 +71,7 @@ const VIEW_TO_KIND: Record<ViewType, StructureKind> = {
   grid_maze: 'grid_maze',
   tree_list: 'tree_list',
   trie: 'trie',
-  dataframe: 'matrix_2d',
+  dataframe: 'dataframe',
   sparse_table: 'sparse_table',
 };
 
@@ -383,6 +385,8 @@ function collectRawVariables(
       return;
     }
     if (
+      val.kind === 'dataframe' ||
+      val.kind === 'ndarray' ||
       val.kind === 'array' ||
       val.kind === 'stl_linear' ||
       val.kind === 'stl_heap' ||
@@ -590,7 +594,11 @@ export function extractStructureCandidates(
       ...(ownerFrameOpt ? { ownerFrameId: ownerFrameOpt } : {}),
     };
 
-    if (val.kind === 'array') {
+    if (val.kind === 'dataframe' || val.kind === 'ndarray') {
+      kind = 'dataframe';
+      defaultViewType = 'dataframe';
+      dimensions = val.kind === 'dataframe' ? [val.totalRows, val.totalCols] : [...val.shape];
+    } else if (val.kind === 'array') {
       const len = getArrayLength(val);
       if (val.is2D) {
         const info = inspect2DArray(trace, entry.vid);

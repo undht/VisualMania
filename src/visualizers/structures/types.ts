@@ -3,6 +3,7 @@ import type { AccessOperation, DetectedView, ViewType } from '../../types/trace'
 export type StructureKind =
   | 'array'
   | 'matrix_2d'
+  | 'dataframe'
   | 'string'
   | 'sparse_table'
   | 'segment_tree'

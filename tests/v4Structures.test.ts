@@ -13,6 +13,27 @@ import {
 } from '../src/visualizers/structures/focusEngine';
 import type { VisualizationSelection } from '../src/visualizers/structures/types';
 
+test('Python arrays and frames reach the data visualizer with their full dimensions', () => {
+  const base = executeCppTrace('int main(){return 0;}');
+  const trace = {
+    ...base,
+    language: 'python' as const,
+    valuePool: [
+      { kind: 'ndarray' as const, typeName: 'ndarray', dtype: 'float64',
+        shape: [2, 3], sampleRows: 1, sampleCols: 2, values: [1, 2], truncated: true },
+      { kind: 'dataframe' as const, typeName: 'DataFrame' as const, columns: ['score'],
+        dtypes: ['float64'], indexLabels: ['0'], rows: [[1]], totalRows: 100, totalCols: 1, truncatedRows: true },
+    ],
+  };
+  const globals = { a: 0, df: 1 };
+  const entries = extractStructureCandidates(trace, 0, {
+    step: base.steps[0], globals, callStack: [], activeVarVids: globals,
+  });
+  assert.deepEqual(entries.map(c => [c.varPath, c.view.type, c.dimensions]), [
+    ['a', 'dataframe', [2, 3]], ['df', 'dataframe', [100, 1]],
+  ]);
+});
+
 const JAVI_SPARSE_TABLE = `#include <bits/stdc++.h>
 using namespace std;
 
