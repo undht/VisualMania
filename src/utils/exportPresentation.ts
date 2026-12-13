@@ -876,7 +876,7 @@ export function buildInteractivePresentationHtml(options: {
       styleStudio: isEs ? 'Estudio' : 'Studio',
       fullscreen: isEs ? 'Pantalla completa' : 'Fullscreen',
     },
-  }).replace(/<\/script/gi, '<\\/script');
+  }).replaceAll('<', '\\u003c');
 
   const safeTitle = title
     .replaceAll('&', '&amp;')
@@ -887,6 +887,7 @@ export function buildInteractivePresentationHtml(options: {
 <html lang="${locale}" data-theme="${theme}" data-style="${style}">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>VisualMania · ${safeTitle}</title>
 <style>
@@ -1100,7 +1101,8 @@ export function buildInteractivePresentationHtml(options: {
     transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
     will-change: transform;
   }
-  .viz-camera svg {
+  .viz-camera img {
+    object-fit: contain;
     width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block;
   }
 
@@ -1123,26 +1125,25 @@ export function buildInteractivePresentationHtml(options: {
   .scalar-eq.mut .vname, .scalar-eq.mut .vval { color: var(--accent-red); }
   .scalar-eq .vold { text-decoration: line-through; color: var(--text-muted); font-size: 0.78em; margin-right: 6px; }
 
-  .arr-block { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .arr-block { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
   .arr-title { font-size: 15px; color: var(--text-secondary); font-style: italic; }
   .frame-shell.vertical .arr-title { font-size: 2.2cqw; }
-  .arr-cells { display: inline-flex; border: 1.5px solid #E5E7EB; }
+  .arr-cells { display: flex; justify-content: center; flex-wrap: wrap; row-gap: 5px; max-width: 100%; }
+  .arr-entry { max-width: 100%; display: grid; justify-items: stretch; }
   .arr-cell {
-    min-width: 38px; height: 38px; padding: 0 7px;
+    min-width: 30px; min-height: 34px; padding: 0 4px; overflow-wrap: anywhere;
     display: flex; align-items: center; justify-content: center;
-    border-right: 1px solid #E5E7EB; font-size: 18px; color: #FFFFFF;
+    border: 1px solid var(--text-secondary); font-size: 16px; color: var(--text-primary);
     font-variant-numeric: tabular-nums; position: relative;
     transition: background-color 220ms ease, box-shadow 220ms ease;
   }
   .frame-shell.vertical .arr-cell {
     min-width: 6.4cqw; height: 5.8cqw; padding: 0 1cqw; font-size: 2.6cqw;
   }
-  .arr-cell:last-child { border-right: none; }
   .arr-cell.mut {
     box-shadow: inset 0 0 0 2px #FC6255; background: rgba(252, 98, 85, 0.18); color: #FC6255;
   }
-  .arr-idx-row { display: inline-flex; }
-  .arr-idx { min-width: 38px; text-align: center; font-size: 11px; color: var(--text-muted); font-family: 'Inter', sans-serif; }
+  .arr-idx { text-align: center; font-size: 11px; color: var(--text-secondary); font-family: system-ui, sans-serif; }
   .frame-shell.vertical .arr-idx { min-width: 6.4cqw; font-size: 1.6cqw; }
 
   .stdout-math {
@@ -1387,12 +1388,15 @@ export function buildInteractivePresentationHtml(options: {
 
     // Visualization + exact aspect-aware camera zoom
     const camEl = $('vizCamera');
-    camEl.innerHTML = s.svgMarkup;
+    const diagram = new Image();
+    diagram.alt = DATA.labels.viz;
+    diagram.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.svgMarkup);
+    camEl.replaceChildren(diagram);
     applyCamera(s);
 
     // Variables panel
     const varsBody = $('varsBody');
-    varsBody.innerHTML = '';
+    varsBody.replaceChildren();
     $('varsCount').textContent = String(s.variables.length);
 
     const arrays = s.variables.filter((v) => v.arrayCells && v.arrayCells.length > 0).slice(0, orientation === 'vertical' ? 1 : 2);
@@ -1440,19 +1444,15 @@ export function buildInteractivePresentationHtml(options: {
         const c = document.createElement('div');
         c.className = 'arr-cell' + (mutSet.has(ci) ? ' mut' : '');
         c.textContent = cellVal;
-        row.appendChild(c);
-      });
-      wrap.appendChild(row);
-
-      const idxRow = document.createElement('div');
-      idxRow.className = 'arr-idx-row';
-      arr.arrayCells.forEach((_, ci) => {
         const ix = document.createElement('div');
         ix.className = 'arr-idx';
         ix.textContent = String(ci);
-        idxRow.appendChild(ix);
+        const entry = document.createElement('div');
+        entry.className = 'arr-entry';
+        entry.append(c, ix);
+        row.appendChild(entry);
       });
-      wrap.appendChild(idxRow);
+      wrap.appendChild(row);
       varsBody.appendChild(wrap);
     }
 
@@ -1465,7 +1465,7 @@ export function buildInteractivePresentationHtml(options: {
 
     // Syntax-highlighted progressive code
     const codeBody = $('codeBody');
-    codeBody.innerHTML = '';
+    codeBody.replaceChildren();
     const toAnimate = [];
 
     for (const ln of s.tokenizedLines) {
@@ -1502,7 +1502,7 @@ export function buildInteractivePresentationHtml(options: {
       const stepMs = Math.max(10, Math.round(15 / speed));
       typeTimer = setInterval(() => {
         cPos = Math.min(target.total, cPos + charsPerTick);
-        target.el.innerHTML = '';
+        target.el.replaceChildren();
         appendTokens(target.el, target.tokens, cPos);
         if (cPos >= target.total) {
           clearInterval(typeTimer);

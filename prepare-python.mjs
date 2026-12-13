@@ -39,7 +39,12 @@ const visited = new Set();
 const collectDeps = (pkgName) => {
   if (visited.has(pkgName)) return;
   const pkg = lock.packages?.[pkgName];
-  if (!pkg) return;
+  if (!pkg || pkg.name !== pkgName || typeof pkg.file_name !== 'string' ||
+      !/^[a-zA-Z0-9_.+-]+\.whl$/.test(pkg.file_name) ||
+      typeof pkg.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(pkg.sha256) ||
+      !Array.isArray(pkg.depends ?? []) || (pkg.depends ?? []).some(dep => typeof dep !== 'string')) {
+    throw new Error(`Invalid or missing Pyodide package metadata for ${pkgName}`);
+  }
   visited.add(pkgName);
   wheelPackages.push(pkg);
   for (const dep of pkg.depends ?? []) {
@@ -68,7 +73,7 @@ for (const pkg of wheelPackages) {
   }
   const url = `${cdnBase}${pkg.file_name}`;
   try {
-    const resp = await fetch(url);
+    const resp = await fetch(url, { redirect: 'error' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
     const bytes = new Uint8Array(await resp.arrayBuffer());
     const actualHash = createHash('sha256').update(bytes).digest('hex');

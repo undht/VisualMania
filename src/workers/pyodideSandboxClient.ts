@@ -1,6 +1,7 @@
 import { parseVizDirectives } from '../engines/directives';
 import type { TracePayload } from '../types/trace';
 import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
+import { readPythonTrace, validPythonStatus } from './pythonTraceProtocol';
 
 export type SandboxStatus = 'idle' | 'loading' | 'loading_ds' | 'ready' | 'error';
 
@@ -96,6 +97,8 @@ export class PyodideSandboxClient {
     onStatus?: (status: SandboxStatus, message?: string) => void;
     sourceCode: string;
     stdin: string;
+    memoryMiB: number;
+    maxSteps: number;
   } | null = null;
   private disposed = false;
   private cancelBoot: (() => void) | null = null;
@@ -179,11 +182,12 @@ export class PyodideSandboxClient {
           return;
         }
 
-        if (msg.type === 'ASSETS_ACK') {
+        if (msg.type === 'ASSETS_ACK' || msg.type === 'ASSETS_ERROR') {
           const cb = this.pendingAcks.get(msg.id);
           if (cb) {
             this.pendingAcks.delete(msg.id);
-            cb.resolve();
+            if (msg.type === 'ASSETS_ACK') cb.resolve();
+            else cb.reject(new PyodideIntegrityError('Python sandbox rejected invalid assets'));
           }
           return;
         }
@@ -192,28 +196,26 @@ export class PyodideSandboxClient {
         if (!active) return;
 
         if (msg.type === 'PYODIDE_STATUS') {
-          active.onStatus?.(msg.status as SandboxStatus, msg.message as string | undefined);
+          if (validPythonStatus(msg.status, msg.message)) active.onStatus?.(msg.status, msg.message);
           return;
         }
 
         if (msg.requestId !== active.requestId) return;
 
-        if (msg.type === 'TRACE_RESULT' && msg.payloadBuffer instanceof ArrayBuffer) {
+        if (msg.type === 'TRACE_RESULT') {
           this.activeRequest = null;
           try {
-            const payload = JSON.parse(
-              new TextDecoder().decode(msg.payloadBuffer)
-            ) as TracePayload;
-            active.resolve(payload);
-          } catch (err) {
-            active.reject(err instanceof Error ? err : new Error(String(err)));
+            if (!(msg.payloadBuffer instanceof ArrayBuffer)) throw new Error('Missing Python trace buffer');
+            active.resolve(readPythonTrace(msg.payloadBuffer, active));
+          } catch {
+            active.reject(new PyodideIntegrityError('Invalid Python sandbox response'));
           }
           return;
         }
 
         if (msg.type === 'TRACE_ERROR') {
           this.activeRequest = null;
-          const message = String(msg.message ?? 'Pyodide sandbox error');
+          const message = typeof msg.message === 'string' ? msg.message : 'Pyodide sandbox error';
           active.resolve({
             schemaVersion: '2.0.0',
             language: 'python',
@@ -378,6 +380,8 @@ export class PyodideSandboxClient {
         onStatus: params.onStatus,
         sourceCode: params.sourceCode,
         stdin: params.stdin,
+        memoryMiB: params.memoryMiB,
+        maxSteps: params.maxSteps,
       };
       this.port!.postMessage({
         type: 'RUN_TRACE',

@@ -8,6 +8,7 @@ import type { WorkerTraceResponse } from './cppTrace.worker';
 import type { PyFastWorkerResponse } from './pyFastTrace.worker';
 import { PyodideIntegrityError, PyodideSandboxClient, detectRequiredDsPackages } from './pyodideSandboxClient';
 import type { PythonWorkerResponse } from './pythonTrace.worker';
+import { readPythonTrace, validPythonStatus } from './pythonTraceProtocol';
 
 export type PyodideStatus = 'idle' | 'loading' | 'loading_ds' | 'ready' | 'error';
 
@@ -286,16 +287,15 @@ export function createTraceRunner() {
           if (settled) return;
           try {
             if ('type' in data && data.type === 'PYODIDE_STATUS') {
+              if (!validPythonStatus(data.status, data.message)) return;
               if (data.status === 'loading_ds') arm(90000);
               if (data.status === 'ready') arm(45000);
               if (data.status === 'error') sawErrorStatus = true;
               onStatus?.(data.status, data.message);
               return;
             }
-            if (data.requestId !== requestId) return;
-            const payload: TracePayload = data.payloadBuffer
-              ? JSON.parse(new TextDecoder().decode(data.payloadBuffer))
-              : data.payload ?? empty();
+            if (data.type !== 'TRACE_RESULT' || data.requestId !== requestId) return;
+            const payload = readPythonTrace(data.payloadBuffer ?? data.payload, { sourceCode, stdin, ...normalized });
             payload.opsProfileData = buildOpsProfile(payload);
             attachTraceZram(payload, { keepStepIndex: 0 });
             finish(payload, !sawErrorStatus);

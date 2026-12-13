@@ -64,6 +64,9 @@ try {
   const run = (sourceCode, requestId) => client.run({ sourceCode, requestId, stdin: '', maxSteps: 500, memoryMiB: 64 });
   const first = await run('print(6*7)', 1);
   if (first.status !== 'ok' || first.fullStdout !== '42\\n') throw Error('Python: ' + JSON.stringify({ status: first.status, stdout: first.fullStdout, error: first.runtimeError }));
+  if ((await run('if :', 11)).status !== 'compile_error') throw Error('Expected Python syntax error');
+  if ((await run('print(1 / 0)', 12)).status !== 'runtime_error') throw Error('Expected Python runtime error');
+  if ((await run('for i in range(600): print(i)', 13)).status !== 'step_limit_exceeded') throw Error('Expected step limit');
   const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
   if (!iframe || iframe.contentDocument !== null) throw Error('Expected inaccessible opaque-origin iframe');
   const second = await run('import numpy as np\\nprint(int(np.array([1,2,3]).sum()))', 2);

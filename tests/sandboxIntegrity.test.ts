@@ -4,7 +4,30 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { PyodideIntegrityError, PyodideSandboxClient, verifyPyodideAsset } from '../src/workers/pyodideSandboxClient';
-import { createTraceRunner } from '../src/workers/traceClient';
+import { buildAbortedPayload, createTraceRunner } from '../src/workers/traceClient';
+import { readPythonTrace, validPythonStatus } from '../src/workers/pythonTraceProtocol';
+
+test('Python transport checks request identity, sizes, step order and keyframes before profiling', () => {
+  const run = { sourceCode: 'print(1)', stdin: '', maxSteps: 1, memoryMiB: 1 };
+  const step = { stepIndex: 0, line: 1, mutations: [], io: { stdoutLen: 2 } };
+  const sample = {
+    ...buildAbortedPayload(run.sourceCode, run.stdin, 'python'),
+    status: 'ok', fullStdout: '1\n', steps: [step], metadata: { totalSteps: 1 },
+    keyframes: { 0: { stepIndex: 0, callStack: [], globals: {} } },
+  };
+  const encode = (obj: unknown) => new TextEncoder().encode(JSON.stringify(obj)).buffer;
+  assert.deepEqual(readPythonTrace(encode(sample), run), JSON.parse(JSON.stringify(sample)));
+  for (const change of [{ sourceCode: '' }, { stdin: '1' }, { language: 'cpp' },
+    { keyframes: {} }, { status: 'unknown' }, { valuePool: {} }, { zram: {} },
+    { steps: [step, step], metadata: { totalSteps: 2 } }, { metadata: { totalSteps: 0 } },
+    { steps: [{ ...step, stepIndex: 1 }] }, { steps: [{ ...step, io: { stdoutLen: 3 } }] }]) {
+    assert.throws(() => readPythonTrace(encode({ ...sample, ...change }), run), /Invalid Python/);
+  }
+  assert.throws(() => readPythonTrace(new ArrayBuffer(5 * 1048576), run), /budget/);
+  assert.equal(validPythonStatus('ready', undefined), true);
+  assert.equal(validPythonStatus('unknown', undefined), false);
+  assert.equal(validPythonStatus('loading', {}), false);
+});
 
 test('opaque sandbox accepts exactly one channel from its deployment parent', () => {
   const script = readFileSync('public/py-sandbox.html', 'utf8').split('<script>')[1].split('</script>')[0];
@@ -19,7 +42,8 @@ test('opaque sandbox accepts exactly one channel from its deployment parent', ()
   };
   runInNewContext(script, { URL, window, location: { href: origin + '/course/py-sandbox.html' } });
   const messages: string[] = [];
-  const port = { start() {}, postMessage(msg: { type: string }) { messages.push(msg.type); } };
+  const port = { start() {}, postMessage(msg: { type: string }) { messages.push(msg.type); },
+    onmessage: (_event: { data: unknown }) => {} };
   const request = { source: parent, origin, ports: [port], data: { type: 'VM_SANDBOX_INIT' } };
   for (const invalid of [{ origin: 'null' }, { origin: 'https://another.example' },
     { source: {} }, { ports: [] }, { ports: [port, port] }, { data: null }]) {
@@ -29,6 +53,9 @@ test('opaque sandbox accepts exactly one channel from its deployment parent', ()
   init(request);
   init(request);
   assert.deepEqual(messages, ['SANDBOX_READY']);
+  port.onmessage({ data: { type: 'LOAD_ASSETS', assets: [{ name: 'unknown.js' }], id: 1 } });
+  port.onmessage({ data: { type: 'RUN_TRACE', requestId: 1, maxSteps: -1 } });
+  assert.deepEqual(messages, ['SANDBOX_READY', 'ASSETS_ERROR', 'TRACE_ERROR']);
 });
 
 test('service worker protects sibling caches and only stores valid local responses', async () => {

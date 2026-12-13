@@ -96,15 +96,20 @@
     port.postMessage(msg, transfer);
   };
 
+  const coreFiles = new Set(['pyodide.asm.js', 'pyodide.js', 'pyodide.asm.wasm', 'pyodide-lock.json', 'python_stdlib.zip']);
   const storeAssets = (assets) => {
-    if (!Array.isArray(assets)) return;
+    if (!Array.isArray(assets) || !assets.length || !assets.every(item =>
+      typeof item?.name === 'string' &&
+      (coreFiles.has(item.name) || /^[a-zA-Z0-9_.+-]+\.whl$/.test(item.name)) &&
+      item.buffer instanceof ArrayBuffer && item.buffer.byteLength > 0 &&
+      item.buffer.byteLength <= 25 * 1024 * 1024)) return false;
     for (const item of assets) {
-      if (!item || typeof item.name !== 'string' || !(item.buffer instanceof ArrayBuffer)) continue;
       assetMap.set(item.name, {
         bytes: new Uint8Array(item.buffer),
-        mime: item.mime || guessMime(item.name),
+        mime: guessMime(item.name),
       });
     }
+    return true;
   };
 
   const evalAssetScript = (name) => {
@@ -183,8 +188,8 @@
     if (!data || typeof data !== 'object') return;
 
     if (data.type === 'LOAD_ASSETS') {
-      storeAssets(data.assets);
-      postToParent({ type: 'ASSETS_ACK', id: data.id });
+      if (!Number.isSafeInteger(data.id)) return;
+      postToParent({ type: storeAssets(data.assets) ? 'ASSETS_ACK' : 'ASSETS_ERROR', id: data.id });
       return;
     }
 
@@ -200,6 +205,16 @@
         packagesToLoad,
       } = data;
 
+      if (!Number.isSafeInteger(requestId)) return;
+      if (typeof sourceCode !== 'string' || typeof stdin !== 'string' ||
+          typeof directivesJson !== 'string' || typeof tracerSource !== 'string' ||
+          !Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 100000 ||
+          !Number.isInteger(memoryMiB) || memoryMiB < 1 || memoryMiB > 256 ||
+          !Array.isArray(packagesToLoad) || packagesToLoad.length > 2 ||
+          !packagesToLoad.every(p => p === 'numpy' || p === 'pandas')) {
+        postToParent({ type: 'TRACE_ERROR', requestId, message: 'Invalid Python trace request' });
+        return;
+      }
       try {
         const pyodide = await ensurePyodide(tracerSource);
         if (Array.isArray(packagesToLoad) && packagesToLoad.length > 0) {
