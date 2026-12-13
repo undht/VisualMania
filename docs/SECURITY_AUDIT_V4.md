@@ -18,6 +18,8 @@ TypeScript, 148 Node tests (zero skipped), 15 Python tests and native checks inc
 
 ## Resume phase 1
 
+Follow-up VM06 (low): watchEval.ts:155,443,508 and oieLogicEval.ts:37,43,55 now check own bindings and limit watch length. Typecheck and 60 focused tests passed. Repeat full checks and both builds after this follow-up.
+
 1. Finish the message schema, asset preparation and Python lifecycle review.
 2. Complete line-by-line evaluation of watchEval.ts and oieLogicEval.ts. Check interpreter budgets, worker cancellation and stdout limits in both languages.
 3. Finish shared URL limits, SVG and HTML export handling, CSP and hosting review. Verify the service worker in a production browser under a subpath.

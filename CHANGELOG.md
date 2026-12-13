@@ -427,6 +427,8 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ### 4.0.0 - Unreleased
 
+- Watch and OIE expressions now ignore inherited variables. Watches accept up to 4,096 characters after trimming.
+
 - Each installation now manages its own offline cache. Activating VisualMania leaves other applications' caches intact.
 - Validate the Python sandbox parent origin and port count. Run the browser smoke test on Windows with Chrome and CRLF headers.
 - Check decompressed trace sizes and page metadata before restoring steps. See the [ongoing security review](./docs/SECURITY_AUDIT_V4.md).

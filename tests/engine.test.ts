@@ -132,6 +132,9 @@ test('watch expression evaluator & multi-trace WeakMap cache', () => {
   const s2 = t2.steps.findIndex((st) => st.eventType === 'io_write');
   const st1 = resolveStepState(t1, s1);
   const st2 = resolveStepState(t2, s2);
+  for (const expr of ['constructor', '__proto__', 'toString', '1+'.repeat(2048) + '1']) {
+    assert.equal(evaluateWatchExpression(expr, t1, st1).ok, false);
+  }
   assert.equal(evaluateWatchExpression('a[i] + 4', t1, st1).display, '11');
   assert.equal(evaluateWatchExpression('a.size() == 3 && s == 11', t1, st1).truthy, true);
   assert.equal(evaluateWatchExpression('len(a) == 3 and s > 20', t1, st1).truthy, false);

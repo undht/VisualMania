@@ -153,7 +153,7 @@ export function evaluateWatchExpression(
   resolved: ResolvedStepState | null
 ): WatchResult {
   const trimmed = expr.trim();
-  if (!trimmed || !trace || !resolved) {
+  if (!trimmed || trimmed.length > 4096 || !trace || !resolved) {
     return { ok: false, display: '—', truthy: false };
   }
 
@@ -440,7 +440,7 @@ export function evaluateWatchExpression(
             cur = { __vid: tv.firstVid };
           } else if (prop === 'second' && tv.kind === 'pair') {
             cur = { __vid: tv.secondVid };
-          } else if (tv.kind === 'struct' && prop in tv.fields) {
+          } else if (tv.kind === 'struct' && Object.hasOwn(tv.fields, prop)) {
             cur = { __vid: tv.fields[prop] };
           } else {
             cur = null;
@@ -505,7 +505,7 @@ export function evaluateWatchExpression(
           if (typeof u === 'bigint') return u < 0n ? -u : u;
           return Math.abs(toNum(pool, arg));
         }
-        if (tk.val in vars) {
+        if (Object.hasOwn(vars, tk.val)) {
           return { __vid: vars[tk.val] };
         }
         throw new Error(`Unknown var '${tk.val}'`);
