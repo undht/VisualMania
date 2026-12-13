@@ -77,7 +77,9 @@ test('ZRAM rejects invalid page lengths before restoring steps and can retry', a
           super({ transform(_, controller) { controller.enqueue(new Uint8Array(length)); } });
         }
       } as unknown as typeof DecompressionStream;
-      await assert.rejects(zram.ensureStepHot(40), /ZRAM page/);
+      await assert.rejects(zram.ensureStepHot(40), {
+        message: length === 1 ? 'Truncated ZRAM page' : 'ZRAM page exceeds original size',
+      });
       assert.equal(trace.steps[40], undefined);
       assert.equal(zram.isStepHot(40), false);
     }

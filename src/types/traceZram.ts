@@ -77,7 +77,11 @@ async function runByteStream(
     }
   })();
 
-  await Promise.all([writePromise, readPromise]);
+  // Cancelling an oversized read can also reject writer.close(). Let both
+  // sides settle so that the secondary close error cannot mask the cause.
+  const [read, write] = await Promise.allSettled([readPromise, writePromise]);
+  if (read.status === 'rejected') throw read.reason;
+  if (write.status === 'rejected') throw write.reason;
   if (expectedBytes !== undefined && totalLen !== expectedBytes) {
     throw new Error('Truncated ZRAM page');
   }

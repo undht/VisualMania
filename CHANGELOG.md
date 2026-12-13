@@ -427,6 +427,8 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ### 4.0.0 - Unreleased
 
+- Preserve the original ZRAM page size error when cancelling decompression also closes the writer. Tests check both truncated and oversized pages and verify that a valid retry restores the step.
+
 - On narrow screens the playback controls wrap, the editor keeps its height and the run button uses an icon with an accessible label.
 
 - Standard now places the editor and I/O on the left and a larger canvas on the right. Expand Variables or Watch below the canvas without leaving the visualization. Narration stays above playback controls.
