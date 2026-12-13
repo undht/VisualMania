@@ -1,313 +1,64 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
-import type { TracePayload, TraceValue } from '../types/trace';
-import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
-import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { useHoverEntity, useStructureLens } from './lenses/HoverContext';
+import { LensToolbar } from './lenses/LensToolbar';
+import type { LensDefinition } from './lenses/types';
+import { analyzeDpTableState, type DpCellCoord } from './structures/algorithmAnalyzers';
 import { ZoomControls } from './ZoomControls';
-import { useZoomPan } from './useZoomPan';
+import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
-const CELL_W = 50;
+const CELL_W = 54;
 const CELL_H = 34;
-const GAP = 4;
-const ROW_LABEL_W = 56;
+const GAP = 5;
+const ROW_LABEL_W = 62;
 const COL_LABEL_H = 22;
 
-function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
-  if (vid === undefined) return null;
-  return parseTraceNumber(pool[vid]);
+function cellRect(r: number, c: number) {
+  const x = ROW_LABEL_W + GAP + c * (CELL_W + GAP);
+  const y = COL_LABEL_H + GAP + r * (CELL_H + GAP);
+  return { x, y, cx: x + CELL_W / 2, cy: y + CELL_H / 2 };
 }
 
-function cellCenter(r: number, c: number): { x: number; y: number } {
-  return {
-    x: ROW_LABEL_W + GAP + c * (CELL_W + GAP) + CELL_W / 2,
-    y: COL_LABEL_H + GAP + r * (CELL_H + GAP) + CELL_H / 2,
-  };
-}
-
-function formatDpCell(val: number): string {
-  return val >= 1e8 ? '∞' : String(val);
-}
-
-interface DpFrameData {
-  matrix: number[][];
-  numRows: number;
-  numCols: number;
-  rowLabels: string[];
-  colLabels: string[];
-  activeCell: { r: number; c: number } | null;
-  sourceCells: Array<{ r: number; c: number }>;
-  optimalSet: Set<string>;
-  optimalEdges: Array<{ from: { r: number; c: number }; to: { r: number; c: number } }>;
-}
-
-function computeDpFrame(
-  trace: TracePayload | null,
-  stepIndex: number,
-  varName: string,
-  options: Record<string, string | number | boolean | string[]>,
-  showOptimal: boolean
-): DpFrameData {
-  const empty: DpFrameData = {
-    matrix: [],
-    numRows: 0,
-    numCols: 0,
-    rowLabels: [],
-    colLabels: [],
-    activeCell: null,
-    sourceCells: [],
-    optimalSet: new Set(),
-    optimalEdges: [],
-  };
-  if (!trace) return empty;
-  const resolved = resolveStepState(trace, stepIndex);
-  if (!resolved) return empty;
-
-  const pool = trace.valuePool;
-  const vid = resolved.activeVarVids[varName];
-  const val = vid !== undefined ? pool[vid] : undefined;
-  if (!val || val.kind !== 'array') return empty;
-
-  const MAX_DP_DIM = 64;
-  const matrix: number[][] = [];
-  const allRows = readArrayElements(val);
-  for (const rVid of allRows.slice(0, MAX_DP_DIM)) {
-    const row = pool[rVid];
-    if (row?.kind === 'array') {
-      matrix.push(
-        readArrayElements(row)
-          .slice(0, MAX_DP_DIM)
-          .map((cVid) => getNum(pool, cVid) ?? 0)
-      );
-    }
+/** Clips line from p1 to p2 so it stops at the border of target cell [rect] without crossing its center text. */
+function clipArrowToCellBorder(
+  from: DpCellCoord,
+  to: DpCellCoord
+): { x1: number; y1: number; x2: number; y2: number } {
+  const p1 = cellRect(from.r, from.c);
+  const p2 = cellRect(to.r, to.c);
+  const dx = p2.cx - p1.cx;
+  const dy = p2.cy - p1.cy;
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) {
+    return { x1: p1.cx, y1: p1.cy, x2: p2.cx, y2: p2.cy };
   }
-  const numRows = matrix.length;
-  const numCols = matrix[0]?.length ?? 0;
-  if (numRows === 0 || numCols === 0) return empty;
-
-  let weights: number[] | null = null;
-  if (typeof options.rows === 'string') {
-    const rVid = resolved.activeVarVids[options.rows];
-    const rVal = rVid !== undefined ? pool[rVid] : undefined;
-    if (rVal?.kind === 'array') {
-      weights = readArrayElements(rVal).map((id) => getNum(pool, id) ?? 0);
-    }
-  }
-
-  const rowLabels = Array.from({ length: numRows }, (_, r) => {
-    if (r === 0) return '0';
-    if (weights && r - 1 < weights.length) return `${r} (w=${weights[r - 1]})`;
-    return `r${r}`;
-  });
-  const colLabels = Array.from({ length: numCols }, (_, c) => `[${c}]`);
-
-  let activeCell: { r: number; c: number } | null = null;
-  for (const m of resolved.step.mutations) {
-    if (m.variableName === varName && m.indices.length >= 2) {
-      activeCell = { r: m.indices[0], c: m.indices[1] };
-      break;
-    }
-  }
-  if (!activeCell) {
-    const r = getNum(pool, resolved.activeVarVids['i']);
-    const c =
-      getNum(pool, resolved.activeVarVids['w']) ??
-      getNum(pool, resolved.activeVarVids['j']);
-    if (r !== null && c !== null && r >= 0 && r < numRows && c >= 0 && c < numCols) {
-      activeCell = { r, c };
-    }
-  }
-
-  const transitionKind = String(options.transition || 'knapsack');
-  const sourceCells: Array<{ r: number; c: number }> = [];
-  if (activeCell && activeCell.r > 0) {
-    const { r, c } = activeCell;
-    if (transitionKind === 'knapsack') {
-      sourceCells.push({ r: r - 1, c });
-      const itemW = weights && r - 1 < weights.length ? weights[r - 1] : null;
-      if (itemW !== null && c - itemW >= 0) {
-        sourceCells.push({ r: r - 1, c: c - itemW });
-      }
-    } else {
-      if (r > 0 && c > 0) sourceCells.push({ r: r - 1, c: c - 1 });
-      if (r > 0) sourceCells.push({ r: r - 1, c });
-      if (c > 0) sourceCells.push({ r, c: c - 1 });
-    }
-  }
-  const filteredSources = sourceCells.filter(
-    (s) => s.r >= 0 && s.r < numRows && s.c >= 0 && s.c < numCols
+  const padX = CELL_W / 2 + 2;
+  const padY = CELL_H / 2 + 2;
+  const tEdge1 = Math.min(
+    Math.abs(dx) > 1e-6 ? padX / Math.abs(dx) : Infinity,
+    Math.abs(dy) > 1e-6 ? padY / Math.abs(dy) : Infinity
   );
-
-  const optimalSet = new Set<string>();
-  const optimalEdges: Array<{ from: { r: number; c: number }; to: { r: number; c: number } }> = [];
-  if (showOptimal) {
-    let r = numRows - 1;
-    let c = numCols - 1;
-    optimalSet.add(`${r},${c}`);
-    while (r > 0 || c > 0) {
-      let prevR = r;
-      let prevC = c;
-      if (transitionKind === 'knapsack' && r > 0) {
-        const w = weights && r - 1 < weights.length ? weights[r - 1] : 0;
-        if (w > 0 && c - w >= 0 && matrix[r][c] !== matrix[r - 1][c]) {
-          prevR = r - 1;
-          prevC = c - w;
-        } else {
-          prevR = r - 1;
-          prevC = c;
-        }
-      } else if (r > 0 && c > 0) {
-        const up = matrix[r - 1][c];
-        const left = matrix[r][c - 1];
-        const diag = matrix[r - 1][c - 1];
-        if (diag >= up && diag >= left) {
-          prevR = r - 1;
-          prevC = c - 1;
-        } else if (up >= left) {
-          prevR = r - 1;
-          prevC = c;
-        } else {
-          prevR = r;
-          prevC = c - 1;
-        }
-      } else if (r > 0) {
-        prevR = r - 1;
-      } else {
-        prevC = c - 1;
-      }
-      optimalEdges.push({ from: { r: prevR, c: prevC }, to: { r, c } });
-      r = prevR;
-      c = prevC;
-      optimalSet.add(`${r},${c}`);
-    }
-  }
-
+  const tEdge2 = Math.min(
+    Math.abs(dx) > 1e-6 ? padX / Math.abs(dx) : Infinity,
+    Math.abs(dy) > 1e-6 ? padY / Math.abs(dy) : Infinity
+  );
+  const s1 = Math.min(0.42, tEdge1);
+  const s2 = Math.min(0.42, tEdge2);
   return {
-    matrix,
-    numRows,
-    numCols,
-    rowLabels,
-    colLabels,
-    activeCell,
-    sourceCells: filteredSources,
-    optimalSet,
-    optimalEdges,
+    x1: p1.cx + dx * s1,
+    y1: p1.cy + dy * s1,
+    x2: p2.cx - dx * s2,
+    y2: p2.cy - dy * s2,
   };
 }
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
-}
-
-function drawArrowHead(
-  ctx: CanvasRenderingContext2D,
-  tipX: number,
-  tipY: number,
-  angle: number,
-  color: string
-): void {
-  ctx.save();
-  ctx.translate(tipX, tipY);
-  ctx.rotate(angle);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(-7, -3.5);
-  ctx.lineTo(-7, 3.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function readThemePalette() {
-  const styles = getComputedStyle(document.documentElement);
-  return {
-    bgStage: styles.getPropertyValue('--bg-stage').trim() || '#141416',
-    bgPanel: styles.getPropertyValue('--bg-panel').trim() || '#1A1A1C',
-    borderSubtle: styles.getPropertyValue('--border-subtle').trim() || '#27272A',
-    textPrimary: styles.getPropertyValue('--text-primary').trim() || '#F4F4F5',
-    textMuted: styles.getPropertyValue('--text-muted').trim() || '#71717A',
-  };
-}
-
-function buildDpSvg(frame: DpFrameData): string {
-  const pal = readThemePalette();
-  const totalW = Math.max(240, ROW_LABEL_W + GAP + frame.numCols * (CELL_W + GAP) + 12);
-  const totalH = Math.max(120, COL_LABEL_H + GAP + frame.numRows * (CELL_H + GAP) + 12);
-  const srcSet = new Set(frame.sourceCells.map((s) => `${s.r},${s.c}`));
-  const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}">`,
-    `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
-    `<defs>`,
-    `<marker id="dp-svg-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#EAB308"/></marker>`,
-    `<marker id="dp-svg-opt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#22C55E"/></marker>`,
-    `</defs>`,
-  ];
-
-  frame.colLabels.forEach((lbl, c) => {
-    const x = ROW_LABEL_W + GAP + c * (CELL_W + GAP) + CELL_W / 2;
-    parts.push(
-      `<text x="${x}" y="14" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${pal.textMuted}">${escapeXml(lbl)}</text>`
-    );
-  });
-
-  frame.matrix.forEach((row, r) => {
-    const y = COL_LABEL_H + GAP + r * (CELL_H + GAP);
-    parts.push(
-      `<text x="${ROW_LABEL_W - 4}" y="${y + CELL_H / 2 + 3.5}" text-anchor="end" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${pal.textMuted}">${escapeXml(frame.rowLabels[r])}</text>`
-    );
-    row.forEach((val, c) => {
-      const x = ROW_LABEL_W + GAP + c * (CELL_W + GAP);
-      const isAct = frame.activeCell?.r === r && frame.activeCell?.c === c;
-      const isOpt = frame.optimalSet.has(`${r},${c}`);
-      const isSrc = srcSet.has(`${r},${c}`);
-      const fill = isAct
-        ? 'rgba(246,112,112,0.14)'
-        : isOpt
-        ? 'rgba(34,197,94,0.14)'
-        : isSrc
-        ? 'rgba(234,179,8,0.12)'
-        : pal.bgPanel;
-      const stroke = isAct ? '#F67070' : isOpt ? '#22C55E' : isSrc ? '#EAB308' : pal.borderSubtle;
-      const color = isAct ? '#F67070' : isOpt ? '#22C55E' : isSrc ? '#EAB308' : pal.textPrimary;
-      parts.push(
-        `<rect x="${x}" y="${y}" width="${CELL_W}" height="${CELL_H}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
-        `<text x="${x + CELL_W / 2}" y="${y + CELL_H / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${color}">${escapeXml(formatDpCell(val))}</text>`
-      );
-    });
-  });
-
-  if (frame.activeCell) {
-    const p2 = cellCenter(frame.activeCell.r, frame.activeCell.c);
-    for (const src of frame.sourceCells) {
-      const p1 = cellCenter(src.r, src.c);
-      const mx = (p1.x + p2.x) / 2;
-      const my = (p1.y + p2.y) / 2 - 10;
-      parts.push(
-        `<path d="M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}" fill="none" stroke="#EAB308" stroke-width="1.75" stroke-dasharray="4 2" marker-end="url(#dp-svg-warn)"/>`
-      );
-    }
-  }
-
-  for (const edge of frame.optimalEdges) {
-    const p1 = cellCenter(edge.from.r, edge.from.c);
-    const p2 = cellCenter(edge.to.r, edge.to.c);
-    parts.push(
-      `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="#22C55E" stroke-width="2" marker-end="url(#dp-svg-opt)"/>`
-    );
-  }
-
-  parts.push('</svg>');
-  return parts.join('');
+function heatFill(val: number, minVal: number, maxVal: number): string {
+  if (val >= 1e8 || val <= -1e8) return 'rgba(100, 116, 139, 0.14)';
+  const span = maxVal - minVal;
+  const ratio = span > 0 ? Math.max(0, Math.min(1, (val - minVal) / span)) : 0.5;
+  const alpha = (0.12 + ratio * 0.52).toFixed(2);
+  return `rgba(56, 189, 248, ${alpha})`;
 }
 
 export interface DpTableVisualizerProps {
@@ -324,231 +75,389 @@ export default React.memo(function DpTableVisualizer({
   isMaximized = false,
 }: DpTableVisualizerProps) {
   const locale = useWorkbenchStore((s) => s.locale);
-  const theme = useWorkbenchStore((s) => s.theme);
+  const trace = useWorkbenchStore((s) => s.trace);
+  const stepIndex = useWorkbenchStore((s) => s.stepIndex);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   const [showOptimal, setShowOptimal] = useState(false);
-  const [dims, setDims] = useState<{ rows: number; cols: number }>({ rows: 0, cols: 0 });
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lastFrameRef = useRef<DpFrameData | null>(null);
-  const showOptimalRef = useRef(showOptimal);
-  showOptimalRef.current = showOptimal;
-  const dimsRef = useRef(dims);
-  dimsRef.current = dims;
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
+  const analysis = useMemo(() => {
+    if (!trace) return null;
+    return analyzeDpTableState(trace, stepIndex, varName, options, showOptimal);
+  }, [trace, stepIndex, varName, options, showOptimal]);
 
-  const drawRef = useRef<() => void>(() => {});
-  const scheduleDrawRef = useRef<() => void>(() => {});
+  const structureKey =
+    typeof options.structureId === 'string' ? options.structureId : viewId;
 
-  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
-    minScale: 0.3,
+  const lenses = useMemo<LensDefinition[]>(() => {
+    const base: LensDefinition[] = [
+      { id: 'table', labelKey: 'viz.lensTable', fallbackLabel: 'Table' },
+      { id: 'heatmap', labelKey: 'viz.lensHeatmap', fallbackLabel: 'Heatmap' },
+    ];
+    if (analysis?.isIntervalDp) {
+      base.push({ id: 'intervals', labelKey: 'viz.lensIntervals', fallbackLabel: 'Intervals' });
+    }
+    return base;
+  }, [analysis?.isIntervalDp]);
+
+  const lensIds = useMemo(() => lenses.map((l) => l.id), [lenses]);
+  const defaultPrimary = options.mode === 'heatmap' ? 'heatmap' : 'table';
+
+  const {
+    primaryLens,
+    secondaryLens,
+    splitEnabled,
+    canSplit,
+    setPrimaryLens,
+    toggleSplit,
+    setSecondaryLens,
+  } = useStructureLens(structureKey, lensIds, defaultPrimary, 'heatmap');
+
+  const { hoveredEntity, setHoveredEntity, clearHover, isHoveredMatch } = useHoverEntity();
+
+  const svgW = analysis
+    ? Math.max(260, ROW_LABEL_W + GAP + analysis.maxCols * (CELL_W + GAP) + 16)
+    : 320;
+  const svgH = analysis
+    ? Math.max(150, COL_LABEL_H + GAP + analysis.numRows * (CELL_H + GAP) + 16)
+    : 180;
+
+  const transformGroupRef = useRef<SVGGElement | null>(null);
+  const viewBoxRef = useRef({ width: svgW, height: svgH });
+  viewBoxRef.current = { width: svgW, height: svgH };
+
+  const { viewportRef, zoomLabelRef, getState, zoomBy, fitToBounds, resetView } = useZoomPan({
+    minScale: 0.25,
     maxScale: 5,
-    onTransform: useCallback(() => scheduleDrawRef.current(), []),
+    mapPoint: useMemo(() => createSvgViewBoxMapper(() => viewBoxRef.current, 'min'), []),
+    onTransform: (s) => {
+      transformGroupRef.current?.setAttribute(
+        'transform',
+        `translate(${s.tx}, ${s.ty}) scale(${s.scale})`
+      );
+    },
     resetKey: varName,
   });
 
-  drawRef.current = () => {
-    const canvas = canvasRef.current;
-    const container = viewportElRef.current;
-    if (!canvas || !container) return;
-
-    const st = useWorkbenchStore.getState();
-    const frame = computeDpFrame(
-      st.trace,
-      st.stepIndex,
-      varName,
-      optionsRef.current,
-      showOptimalRef.current
-    );
-    lastFrameRef.current = frame;
-
-    if (
-      frame.numRows !== dimsRef.current.rows ||
-      frame.numCols !== dimsRef.current.cols
-    ) {
-      setDims({ rows: frame.numRows, cols: frame.numCols });
-    }
-
-    const rect = container.getBoundingClientRect();
-    const cssW = Math.max(160, Math.floor(rect.width));
-    const cssH = Math.max(120, Math.floor(rect.height));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
-      canvas.width = Math.round(cssW * dpr);
-      canvas.height = Math.round(cssH * dpr);
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const pal = readThemePalette();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = pal.bgStage;
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    if (frame.numRows === 0 || frame.numCols === 0) return;
-
-    const totalW = ROW_LABEL_W + GAP + frame.numCols * (CELL_W + GAP);
-    const totalH = COL_LABEL_H + GAP + frame.numRows * (CELL_H + GAP);
-    const scale = Math.min(1, (cssW - 24) / totalW, (cssH - 24) / totalH);
-    const offsetX = Math.max(12, (cssW - totalW * scale) / 2);
-    const offsetY = Math.max(12, (cssH - totalH * scale) / 2);
-
+  const renderGridSvg = (heatmap: boolean) => {
+    if (!analysis) return null;
     const cam = getState();
-    ctx.save();
-    ctx.translate(cam.tx, cam.ty);
-    ctx.scale(cam.scale, cam.scale);
-    ctx.translate(offsetX, offsetY);
-    ctx.scale(scale, scale);
+    const readArrowId = `dp-read-${uid}-${heatmap ? 'h' : 't'}`;
+    const optArrowId = `dp-opt-${uid}-${heatmap ? 'h' : 't'}`;
+    const srcSet = new Set(analysis.sourceReads.map((s) => `${s.r},${s.c}`));
+    const hoveredCoord =
+      hoveredEntity?.structureId === structureKey && hoveredEntity.indices?.length === 2
+        ? (hoveredEntity.indices as [number, number])
+        : null;
 
-    const srcSet = new Set(frame.sourceCells.map((s) => `${s.r},${s.c}`));
+    return (
+      <div
+        ref={heatmap ? undefined : viewportRef}
+        className="viz-dot-grid flex-1 min-h-0 overflow-auto touch-none cursor-grab active:cursor-grabbing"
+      >
+        <svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          preserveAspectRatio="xMidYMin meet"
+          className="block select-none font-mono"
+        >
+          <defs>
+            <marker
+              id={readArrowId}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="5.5"
+              markerHeight="5.5"
+              orient="auto"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+            </marker>
+            <marker
+              id={optArrowId}
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="5.5"
+              markerHeight="5.5"
+              orient="auto"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+            </marker>
+          </defs>
 
-    // Column labels
-    ctx.font = '500 10px "Inter", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = pal.textMuted;
-    for (let c = 0; c < frame.numCols; c++) {
-      const cx = ROW_LABEL_W + GAP + c * (CELL_W + GAP) + CELL_W / 2;
-      ctx.fillText(frame.colLabels[c], cx, COL_LABEL_H / 2);
-    }
+          <g
+            ref={heatmap ? undefined : transformGroupRef}
+            transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}
+          >
+            {/* Column labels */}
+            {analysis.colLabels.map((lbl, c) => {
+              const rc = cellRect(0, c);
+              const hl =
+                analysis.activeWrite?.c === c ||
+                hoveredCoord?.[1] === c;
+              return (
+                <text
+                  key={`c-${c}`}
+                  x={rc.cx}
+                  y={15}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill={hl ? '#38bdf8' : 'var(--text-muted)'}
+                >
+                  [{lbl}]
+                </text>
+              );
+            })}
 
-    // Rows + Cells
-    for (let r = 0; r < frame.numRows; r++) {
-      const y = COL_LABEL_H + GAP + r * (CELL_H + GAP);
-      ctx.font = '500 10px "Inter", system-ui, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillStyle = pal.textMuted;
-      ctx.fillText(frame.rowLabels[r], ROW_LABEL_W - 4, y + CELL_H / 2);
+            {/* Row labels and cells */}
+            {analysis.matrix.map((row, r) => {
+              const firstRc = cellRect(r, 0);
+              const rowHl =
+                analysis.activeWrite?.r === r ||
+                hoveredCoord?.[0] === r;
+              return (
+                <g key={`r-${r}`}>
+                  <text
+                    x={ROW_LABEL_W - 6}
+                    y={firstRc.cy + 4}
+                    textAnchor="end"
+                    fontSize={10}
+                    fill={rowHl ? '#38bdf8' : 'var(--text-muted)'}
+                  >
+                    {analysis.rowLabels[r]}
+                  </text>
+                  {row.map((numVal, c) => {
+                    const key = `${r},${c}`;
+                    const rc = cellRect(r, c);
+                    const isWrite =
+                      analysis.activeWrite?.r === r && analysis.activeWrite?.c === c;
+                    const isRead = srcSet.has(key);
+                    const isOpt = analysis.optimalSet.has(key);
+                    const isHov = isHoveredMatch(structureKey, [r, c]);
 
-      for (let c = 0; c < frame.numCols; c++) {
-        const x = ROW_LABEL_W + GAP + c * (CELL_W + GAP);
-        const isActive = frame.activeCell?.r === r && frame.activeCell?.c === c;
-        const isOpt = frame.optimalSet.has(`${r},${c}`);
-        const isSrc = srcSet.has(`${r},${c}`);
+                    let fill = heatmap
+                      ? heatFill(numVal, analysis.minVal, analysis.maxVal)
+                      : 'var(--bg-elevated)';
+                    let stroke = 'var(--border-subtle)';
+                    let textFill = 'var(--text-primary)';
+                    let strokeW = 1;
 
-        let bg = pal.bgPanel;
-        let border = pal.borderSubtle;
-        let color = pal.textPrimary;
+                    if (isWrite) {
+                      fill = 'rgba(245, 158, 11, 0.22)';
+                      stroke = '#f59e0b';
+                      textFill = '#fde68a';
+                      strokeW = 1.8;
+                    } else if (isRead) {
+                      fill = 'rgba(56, 189, 248, 0.20)';
+                      stroke = '#38bdf8';
+                      textFill = '#bae6fd';
+                      strokeW = 1.6;
+                    } else if (isOpt) {
+                      fill = 'rgba(16, 185, 129, 0.16)';
+                      stroke = '#10b981';
+                      textFill = '#a7f3d0';
+                      strokeW = 1.6;
+                    }
 
-        if (isActive) {
-          bg = 'rgba(246, 112, 112, 0.14)';
-          border = '#F67070';
-          color = '#F67070';
-        } else if (isOpt) {
-          bg = 'rgba(34, 197, 94, 0.14)';
-          border = '#22C55E';
-          color = '#22C55E';
-        } else if (isSrc) {
-          bg = 'rgba(234, 179, 8, 0.12)';
-          border = '#EAB308';
-          color = '#EAB308';
-        }
+                    const displayText = analysis.rawMatrix[r]?.[c] ?? String(numVal);
+                    const clipped =
+                      displayText.length > 7 ? `${displayText.slice(0, 6)}…` : displayText;
 
-        drawRoundedRect(ctx, x, y, CELL_W, CELL_H, 4);
-        ctx.fillStyle = bg;
-        ctx.fill();
-        ctx.lineWidth = isActive || isOpt || isSrc ? 1.25 : 1;
-        ctx.strokeStyle = border;
-        ctx.stroke();
+                    return (
+                      <g
+                        key={key}
+                        data-dp-cell={key}
+                        data-linked-hover={isHov || undefined}
+                        onMouseEnter={() =>
+                          setHoveredEntity({
+                            structureId: structureKey,
+                            indices: [r, c],
+                            range: analysis.isIntervalDp && r <= c ? [r, c] : undefined,
+                          })
+                        }
+                        onMouseLeave={clearHover}
+                        style={{ cursor: 'pointer' }}
+                      >
+                        <title>{`dp[${r}][${c}] = ${displayText}`}</title>
+                        <rect
+                          x={rc.x}
+                          y={rc.y}
+                          width={CELL_W}
+                          height={CELL_H}
+                          rx={4}
+                          fill={fill}
+                          stroke={isHov ? '#38bdf8' : stroke}
+                          strokeWidth={isHov ? 2 : strokeW}
+                        />
+                        <text
+                          x={rc.cx}
+                          y={rc.cy + 4}
+                          textAnchor="middle"
+                          fontSize={11}
+                          fontWeight={isWrite || isRead ? 700 : 500}
+                          fill={textFill}
+                        >
+                          {clipped}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
 
-        ctx.font = '600 12px "Inter", system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = color;
-        ctx.fillText(formatDpCell(frame.matrix[r][c]), x + CELL_W / 2, y + CELL_H / 2 + 0.5);
-      }
-    }
+            {/* Border-anchored dependency arrows: source reads -> active write */}
+            {!heatmap &&
+              analysis.activeWrite &&
+              analysis.sourceReads.map((src, idx) => {
+                if (src.r === analysis.activeWrite!.r && src.c === analysis.activeWrite!.c) {
+                  return null;
+                }
+                const { x1, y1, x2, y2 } = clipArrowToCellBorder(src, analysis.activeWrite!);
+                return (
+                  <line
+                    key={`dep-${idx}`}
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke="#38bdf8"
+                    strokeWidth={1.6}
+                    markerEnd={`url(#${readArrowId})`}
+                    pointerEvents="none"
+                  />
+                );
+              })}
 
-    // Transition arrows
-    if (frame.activeCell) {
-      const p2 = cellCenter(frame.activeCell.r, frame.activeCell.c);
-      for (const src of frame.sourceCells) {
-        const p1 = cellCenter(src.r, src.c);
-        const mx = (p1.x + p2.x) / 2;
-        const my = (p1.y + p2.y) / 2 - 10;
-        ctx.save();
-        ctx.strokeStyle = '#EAB308';
-        ctx.lineWidth = 1.75;
-        ctx.setLineDash([4, 2]);
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
-        ctx.stroke();
-        ctx.restore();
-        const angle = Math.atan2(p2.y - my, p2.x - mx);
-        drawArrowHead(ctx, p2.x, p2.y, angle, '#EAB308');
-      }
-    }
-
-    // Optimal path arrows
-    for (const edge of frame.optimalEdges) {
-      const p1 = cellCenter(edge.from.r, edge.from.c);
-      const p2 = cellCenter(edge.to.r, edge.to.c);
-      ctx.save();
-      ctx.strokeStyle = '#22C55E';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.stroke();
-      ctx.restore();
-      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-      drawArrowHead(ctx, p2.x, p2.y, angle, '#22C55E');
-    }
-
-    ctx.restore();
+            {/* Optimal backtracking arrows */}
+            {analysis.optimalEdges.map((ed, idx) => {
+              const { x1, y1, x2, y2 } = clipArrowToCellBorder(ed.from, ed.to);
+              return (
+                <line
+                  key={`opt-${idx}`}
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  stroke="#10b981"
+                  strokeWidth={1.7}
+                  markerEnd={`url(#${optArrowId})`}
+                  pointerEvents="none"
+                />
+              );
+            })}
+          </g>
+        </svg>
+      </div>
+    );
   };
 
-  useEffect(() => {
-    if (canvasRef.current) {
-      registerCanvasSvgExporter(
-        canvasRef.current,
-        () =>
-          lastFrameRef.current
-            ? buildDpSvg(lastFrameRef.current)
-            : '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"></svg>',
-        () => drawRef.current()
-      );
+  const renderIntervalsLens = () => {
+    if (!analysis) return null;
+    const n = analysis.numRows;
+    const colW = Math.max(28, Math.min(46, Math.floor(440 / Math.max(1, n))));
+    const padL = 44;
+    const items: Array<{ l: number; r: number; val: string; role: 'write' | 'read' | 'idle' }> = [];
+    const readSet = new Set(analysis.sourceReads.map((s) => `${s.r},${s.c}`));
+    for (let len = n; len >= 1 && items.length < 18; len--) {
+      for (let l = 0; l + len - 1 < n && items.length < 18; l++) {
+        const r = l + len - 1;
+        const isW = analysis.activeWrite?.r === l && analysis.activeWrite?.c === r;
+        const isR = readSet.has(`${l},${r}`);
+        if (isW || isR || (analysis.matrix[l]?.[r] ?? 0) !== 0) {
+          items.push({
+            l,
+            r,
+            val: analysis.rawMatrix[l]?.[r] ?? '0',
+            role: isW ? 'write' : isR ? 'read' : 'idle',
+          });
+        }
+      }
     }
+    const barSvgW = padL + n * colW + 16;
+    const barSvgH = Math.max(160, 40 + items.length * 24 + 12);
 
-    let rafId: number | null = null;
-    const scheduleDraw = () => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        drawRef.current();
-      });
-    };
-    scheduleDrawRef.current = scheduleDraw;
+    return (
+      <div className="viz-dot-grid p-3 overflow-auto flex-1 min-h-0">
+        <svg
+          width={barSvgW}
+          height={barSvgH}
+          viewBox={`0 0 ${barSvgW} ${barSvgH}`}
+          className="block max-w-full h-auto font-mono select-none"
+        >
+          {Array.from({ length: n }, (_, i) => (
+            <text
+              key={i}
+              x={padL + i * colW + colW / 2}
+              y={16}
+              textAnchor="middle"
+              fontSize={10}
+              fill="var(--text-muted)"
+            >
+              {i}
+            </text>
+          ))}
+          {items.map((it, idx) => {
+            const y = 26 + idx * 24;
+            const x = padL + it.l * colW + 2;
+            const w = Math.max(colW - 4, (it.r - it.l + 1) * colW - 4);
+            const hovered = isHoveredMatch(structureKey, [it.l, it.r]);
+            const stroke =
+              it.role === 'write' ? '#f59e0b' : it.role === 'read' ? '#38bdf8' : '#64748b';
+            const fill =
+              it.role === 'write'
+                ? 'rgba(245,158,11,0.22)'
+                : it.role === 'read'
+                ? 'rgba(56,189,248,0.2)'
+                : 'var(--bg-elevated)';
+            return (
+              <g
+                key={`${it.l}-${it.r}`}
+                onMouseEnter={() =>
+                  setHoveredEntity({
+                    structureId: structureKey,
+                    indices: [it.l, it.r],
+                    range: [it.l, it.r],
+                  })
+                }
+                onMouseLeave={clearHover}
+                style={{ cursor: 'pointer' }}
+              >
+                <rect
+                  x={x}
+                  y={y}
+                  width={w}
+                  height={18}
+                  rx={3}
+                  fill={fill}
+                  stroke={hovered ? '#38bdf8' : stroke}
+                  strokeWidth={hovered || it.role !== 'idle' ? 1.6 : 1}
+                />
+                <text
+                  x={x + w / 2}
+                  y={y + 12}
+                  textAnchor="middle"
+                  fontSize={9.5}
+                  fill="var(--text-primary)"
+                >
+                  [{it.l},{it.r}]={it.val}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+    );
+  };
 
-    scheduleDraw();
-
-    let prevTrace = useWorkbenchStore.getState().trace;
-    let prevStep = useWorkbenchStore.getState().stepIndex;
-    const unsub = useWorkbenchStore.subscribe((s) => {
-      if (s.trace === prevTrace && s.stepIndex === prevStep) return;
-      prevTrace = s.trace;
-      prevStep = s.stepIndex;
-      scheduleDraw();
-    });
-
-    const ro = new ResizeObserver(scheduleDraw);
-    if (viewportElRef.current) ro.observe(viewportElRef.current);
-
-    return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      unsub();
-      ro.disconnect();
-    };
-  }, [varName, viewportElRef]);
-
-  useEffect(() => {
-    const rafId = requestAnimationFrame(() => drawRef.current());
-    return () => cancelAnimationFrame(rafId);
-  }, [showOptimal, theme, options]);
+  const renderLensBody = (id: string) => {
+    if (id === 'heatmap') return renderGridSvg(true);
+    if (id === 'intervals') return renderIntervalsLens();
+    return renderGridSvg(false);
+  };
 
   return (
     <div
@@ -558,44 +467,61 @@ export default React.memo(function DpTableVisualizer({
     >
       <PanelHeader
         title={`${t(locale, 'viz.dpTitle')} · ${varName}`}
-        meta={`${dims.rows}×${dims.cols}`}
+        meta={analysis ? `${analysis.numRows}×${analysis.maxCols}` : '0×0'}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-1">
+      />
+      <div className="px-2.5 py-1 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <LensToolbar
+          locale={locale}
+          lenses={lenses}
+          activeLensId={primaryLens}
+          onSelectLens={setPrimaryLens}
+          canSplit={canSplit}
+          splitEnabled={splitEnabled}
+          secondaryLensId={secondaryLens}
+          onToggleSplit={toggleSplit}
+          onSelectSecondaryLens={setSecondaryLens}
+          extraActionsSlot={
             <button
               type="button"
               onClick={() => setShowOptimal((s) => !s)}
-              className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+              className={`h-6 px-2 rounded border text-[11px] font-medium transition-colors duration-100 ${
                 showOptimal
-                  ? 'bg-control text-accent-success'
-                  : 'text-secondary hover:text-primary hover:bg-hover'
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                  : 'border-subtle text-secondary hover:text-primary hover:bg-hover'
               }`}
             >
               {t(locale, 'viz.optimalPath')}
             </button>
-            <ZoomControls
-              locale={locale}
-              zoomLabelRef={zoomLabelRef}
-              onZoomOut={() => zoomBy(1 / 1.25)}
-              onZoomIn={() => zoomBy(1.25)}
-              onReset={resetView}
-            />
-          </div>
-        }
-      />
-
-      <div
-        ref={viewportRef}
-        className="viz-dot-grid relative flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing"
-      >
-        <canvas ref={canvasRef} className="block w-full h-full" />
-        {(dims.rows === 0 || dims.cols === 0) && (
-          <div className="absolute inset-0 flex items-center justify-center p-3 text-xs text-muted pointer-events-none">
-            {t(locale, 'viz.stagePlaceholder')}
-          </div>
-        )}
+          }
+        />
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onFit={() => fitToBounds(svgW, svgH)}
+          onReset={resetView}
+        />
       </div>
+
+      {!analysis ? (
+        <div className="viz-dot-grid flex-1 flex items-center justify-center p-3 text-xs text-muted">
+          {t(locale, 'viz.stagePlaceholder')}
+        </div>
+      ) : splitEnabled ? (
+        <div className="flex-1 min-h-0 grid grid-cols-2 divide-x divide-subtle overflow-hidden">
+          <div className="min-w-0 min-h-0 flex flex-col overflow-hidden">
+            {renderLensBody(primaryLens)}
+          </div>
+          <div className="min-w-0 min-h-0 flex flex-col overflow-hidden">
+            {renderLensBody(secondaryLens)}
+          </div>
+        </div>
+      ) : (
+        renderLensBody(primaryLens)
+      )}
     </div>
   );
 });

@@ -10,12 +10,14 @@ export interface TypeSpec {
 export interface ParamDecl {
   typeSpec: TypeSpec;
   name: string;
+  defaultExpr?: ExprNode;
 }
 
 export interface StructFieldDecl {
   typeSpec: TypeSpec;
   name: string;
-  defaultExpr: ExprNode | null;
+  defaultExpr: ExprNode | InitListExpr | null;
+  arraySizes?: Array<ExprNode | null>;
 }
 
 export interface StructMethodDecl {
@@ -25,7 +27,7 @@ export interface StructMethodDecl {
   body: BlockStmt;
   isConst?: boolean;
   isCtor?: boolean;
-  ctorInits?: Array<{ field: string; expr: ExprNode }>;
+  ctorInits?: Array<{ field: string; args: ExprNode[] }>;
   line: number;
   endLine: number;
 }

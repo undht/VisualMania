@@ -1,8 +1,9 @@
 import { saveRun } from '../utils/runHistory';
+import { t } from '../i18n';
 import { create } from 'zustand';
 import { type StateStorage, createJSONStorage, persist } from 'zustand/middleware';
 import { evaluateWatchExpression } from '../analysis/watchEval';
-import { buildPredictionPrompt } from '../components/PredictOverlay';
+import { buildPredictionPrompt } from '../analysis/predictionPrompt';
 import { CPP_PRESETS } from '../presets/cppPresets';
 import { PYTHON_PRESETS } from '../presets/pythonPresets';
 import type {
@@ -12,7 +13,7 @@ import type {
   ThemeMode,
   TracePayload,
 } from '../types/trace';
-import { clearStepCache, getStepLine, resolveStepState } from '../types/traceHelpers';
+import { clearStepCache, getStepLine, isDisplayReady, pinDisplay, prepareDisplay, resolveStepState } from '../types/traceHelpers';
 import { attachTraceZram } from '../types/traceZram';
 import { type TestCaseKind, generateCpTestCase } from '../utils/testCaseGen';
 import { type PyodideStatus, createTraceRunner, workbenchRunner } from '../workers/traceClient';
@@ -43,6 +44,7 @@ function invalidate(prevTrace?: TracePayload | null) {
 
 function markStale(hasTrace: boolean) {
   generation++;
+  stepJumpSeq++;
   workbenchRunner.cancel();
   return {
     isStale: hasTrace,
@@ -299,26 +301,42 @@ export interface WorkbenchState {
 export const useWorkbenchStore = create<WorkbenchState>()(
   persist(
     (set, get) => {
-      const navigateToStep = (target: number) => {
+      let pending: { seq: number; target: number } | null = null;
+      const requestedStep = () => pending?.seq === stepJumpSeq
+        ? pending.target : get().stepIndex;
+
+      const loadFailed = (seq: number, trace: TracePayload) => {
+        if (seq !== stepJumpSeq || get().trace !== trace) return;
+        pending = null;
+        set({ isPlaying: false, pendingPredictionStep: null });
+        get().showToast(t(get().locale, 'timeline.pageError'), 'warn');
+      };
+
+      const navigateToStep = (target: number, play = false) => {
+        // Even a synchronous jump supersedes every outstanding read.
+        const seq = ++stepJumpSeq;
+        pending = null;
         const { trace } = get();
         if (!trace || trace.steps.length === 0) {
           set({ isPlaying: false, pendingPredictionStep: null, stepIndex: 0 });
           return;
         }
         const max = trace.steps.length - 1;
-        const clamped = Math.max(0, Math.min(target, max));
-        if (!trace.zram || trace.zram.isStepHot(clamped)) {
-          trace.zram?.prefetchAround(clamped);
-          set({ isPlaying: false, pendingPredictionStep: null, stepIndex: clamped });
+        const clamped = Math.max(0, Math.min(Math.trunc(target) || 0, max));
+        const commit = (previous: ReturnType<typeof resolveStepState> = null) => {
+          if (seq !== stepJumpSeq || get().trace !== trace) return;
+          if (!trace.steps[clamped]) return loadFailed(seq, trace);
+          pending = null;
+          pinDisplay(trace, clamped, previous);
+          set({ isPlaying: play, pendingPredictionStep: null, stepIndex: clamped });
+        };
+        if (isDisplayReady(trace, clamped)) {
+          commit();
           return;
         }
-        const seq = ++stepJumpSeq;
-        set({ isPlaying: false, pendingPredictionStep: null });
-        void trace.zram.ensureStepHot(clamped).then(() => {
-          if (seq !== stepJumpSeq || get().trace !== trace) return;
-          trace.zram?.prefetchAround(clamped);
-          set({ isPlaying: false, pendingPredictionStep: null, stepIndex: clamped });
-        });
+        pending = { seq, target: clamped };
+        set({ isPlaying: play, pendingPredictionStep: null });
+        void prepareDisplay(trace, clamped).then(commit, () => loadFailed(seq, trace));
       };
 
       return {
@@ -414,6 +432,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         const effectiveStdin = interactiveStdinMode ? interactiveBuffer : stdin;
         if (!get().sharedBackup) saveRun(language, code, effectiveStdin, get().exerciseId);
         const id = ++generation;
+        stepJumpSeq++;
         targetStepIndex ??= sharedStep;
         set({
           isRunning: true,
@@ -454,14 +473,24 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             ? Math.max(0, Math.min(targetStepIndex, maxIdx))
             : 0;
 
-        if (payload.zram && !payload.zram.isStepHot(nextStep)) {
-          await payload.zram.ensureStepHot(nextStep);
+        let previous = null;
+        if (payload.zram && !isDisplayReady(payload, nextStep)) {
+          try {
+            previous = await prepareDisplay(payload, nextStep);
+          } catch {
+            payload.zram.dispose();
+            if (id === generation) {
+              set({ isRunning: false, isStale: true });
+              get().showToast(t(get().locale, 'timeline.pageError'), 'warn');
+            }
+            return;
+          }
           if (id !== generation) {
             payload.zram.dispose();
             return;
           }
         }
-        payload.zram?.prefetchAround(nextStep);
+        pinDisplay(payload, nextStep, previous);
         get().trace?.zram?.dispose();
 
         set((s) => ({
@@ -616,24 +645,26 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       toggleFocusMode: () => set((s) => ({ focusMode: !s.focusMode })),
       setCodeViewMode: (codeViewMode) => set({ codeViewMode }),
       setPlaySpeed: (playSpeed) => set({ playSpeed }),
-      setIsPlaying: (isPlaying) => set({ isPlaying }),
-      togglePlay: () =>
-        set((s) => {
-          const total = s.trace?.steps.length ?? 0;
-          if (total <= 1) return { isPlaying: false };
-          if (!s.isPlaying && s.stepIndex >= total - 1) {
-            if (s.trace?.zram && !s.trace.zram.isStepHot(0)) {
-              void s.trace.zram.ensureStepHot(0);
-            }
-            return { stepIndex: 0, isPlaying: true, pendingPredictionStep: null };
-          }
-          return { isPlaying: !s.isPlaying, pendingPredictionStep: null };
-        }),
+      setIsPlaying: (isPlaying) => {
+        stepJumpSeq++;
+        pending = null;
+        set({ isPlaying, pendingPredictionStep: null });
+      },
+      togglePlay: () => {
+        const s = get();
+        const total = s.trace?.steps.length ?? 0;
+        if (total > 1 && !s.isPlaying && s.stepIndex >= total - 1) {
+          navigateToStep(0, true);
+        } else {
+          s.setIsPlaying(total > 1 && !s.isPlaying);
+        }
+      },
 
       setStepIndex: (index) => navigateToStep(index),
 
       advancePlaybackStep: (breakpoints) => {
         const st = get();
+        if (pending?.seq === stepJumpSeq) return;
         if (!st.isPlaying || !st.trace || st.trace.steps.length === 0) {
           if (st.isPlaying) set({ isPlaying: false });
           return;
@@ -644,22 +675,18 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           return;
         }
         const next = Math.min(max, st.stepIndex + 1);
-        if (st.trace.zram && !st.trace.zram.isStepHot(next)) {
-          void st.trace.zram.ensureStepHot(next);
-          return;
-        }
-        st.trace.zram?.prefetchAround(next);
         const nextLine = getStepLine(st.trace, next);
         const hitBp = Boolean(nextLine && breakpoints.has(nextLine));
-        set({
-          stepIndex: next,
-          isPlaying: next < max && !hitBp,
-        });
+        navigateToStep(next, next < max && !hitBp);
       },
 
       stepForward: () => {
         const { trace, stepIndex, predictMode, pendingPredictionStep, locale } = get();
         const max = Math.max(0, (trace?.steps.length ?? 1) - 1);
+        if (!predictMode) {
+          navigateToStep(requestedStep() + 1);
+          return;
+        }
         if (stepIndex >= max) return;
 
         if (predictMode && pendingPredictionStep !== stepIndex) {
@@ -675,11 +702,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
               } else {
                 navigateToStep(nextIdx);
               }
-            });
+            }, () => loadFailed(seq, trace));
             return;
           }
           const prompt = buildPredictionPrompt(trace, stepIndex, locale);
           if (prompt) {
+            stepJumpSeq++;
             set({ isPlaying: false, pendingPredictionStep: stepIndex });
             return;
           }
@@ -688,7 +716,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         navigateToStep(stepIndex + 1);
       },
 
-      stepBackward: () => navigateToStep(get().stepIndex - 1),
+      stepBackward: () => navigateToStep(requestedStep() - 1),
 
       stepOver: () => {
         const { trace, stepIndex } = get();
@@ -724,7 +752,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             if (seq === stepJumpSeq && get().trace === trace) {
               navigateToStep(trace.steps.length - 1);
             }
-          })();
+          })().catch(() => loadFailed(seq, trace));
         };
 
         const resolved = resolveStepState(trace, stepIndex);
@@ -804,7 +832,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
                 return;
               }
             }
-          })();
+          })().catch(() => loadFailed(seq, trace));
           return true;
         };
 
@@ -855,7 +883,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
               stoppedPlayback = true;
               set({ isPlaying: false, pendingPredictionStep: null });
             }
-            await trace.zram.ensureStepHot(i);
+            try {
+              await trace.zram.ensureStepHot(i);
+            } catch {
+              loadFailed(seq, trace);
+              return null;
+            }
             if (seq !== stepJumpSeq || get().trace !== trace) return null;
           }
           const resolved = resolveStepState(trace, i);
@@ -1095,12 +1128,14 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         if (!get().sharedBackup) void get().runTrace();
       },
 
-      togglePredictMode: () =>
+      togglePredictMode: () => {
+        stepJumpSeq++;
         set((s) => ({
           predictMode: !s.predictMode,
           pendingPredictionStep: null,
           isPlaying: false,
-        })),
+        }));
+      },
 
       clearPendingPrediction: () => {
         const nextIdx = get().stepIndex + 1;

@@ -8,6 +8,7 @@ import { resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
 import { ZoomControls, ZoomableSurface } from './ZoomControls';
 import { useZoomPan } from './useZoomPan';
+import { useWorkbenchSelection } from './WorkbenchSelection';
 
 const CELL_W = 58;
 const CELL_H = 34;
@@ -199,16 +200,17 @@ const NdArrayCanvasView = React.memo(function NdArrayCanvasView({
   viewId,
   varName,
   isMaximized,
+  viewMode,
 }: {
   viewId: string;
   varName: string;
   isMaximized: boolean;
+  viewMode: NdViewMode;
 }) {
   const locale = useWorkbenchStore((s) => s.locale);
   const theme = useWorkbenchStore((s) => s.theme);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
-  const [viewMode, setViewMode] = useState<NdViewMode>('heat');
   const [sliceIdx, setSliceIdx] = useState(0);
   const [metaText, setMetaText] = useState('');
   const [statsBar, setStatsBar] = useState('');
@@ -217,12 +219,10 @@ const NdArrayCanvasView = React.memo(function NdArrayCanvasView({
     label: null,
     truncated: false,
   });
-  const [is1DNumeric, setIs1DNumeric] = useState(false);
 
   const metaRef = useRef('');
   const statsRef = useRef('');
   const sliceKeyRef = useRef('');
-  const is1DRef = useRef(false);
   const viewModeRef = useRef<NdViewMode>(viewMode);
   viewModeRef.current = viewMode;
   const sliceIdxRef = useRef(sliceIdx);
@@ -274,14 +274,6 @@ const NdArrayCanvasView = React.memo(function NdArrayCanvasView({
         typeof frame.val.min === 'number' &&
         typeof frame.val.max === 'number'
     );
-    if (canBars !== is1DRef.current) {
-      is1DRef.current = canBars;
-      setIs1DNumeric(canBars);
-      if (!canBars && viewModeRef.current === 'bars') {
-        setViewMode('heat');
-      }
-    }
-
     let nextStats = '';
     if (frame) {
       const parts: string[] = [];
@@ -580,38 +572,6 @@ const NdArrayCanvasView = React.memo(function NdArrayCanvasView({
                 </button>
               </div>
             )}
-
-            <div className="flex items-center bg-stage border border-subtle rounded p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode('heat')}
-                className={`h-5 px-1.5 rounded-sm text-[10.5px] font-medium ${
-                  viewMode === 'heat' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                {t(locale, 'viz.ndModeHeat')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('plain')}
-                className={`h-5 px-1.5 rounded-sm text-[10.5px] font-medium ${
-                  viewMode === 'plain' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'
-                }`}
-              >
-                {t(locale, 'viz.ndModePlain')}
-              </button>
-              {is1DNumeric && (
-                <button
-                  type="button"
-                  onClick={() => setViewMode('bars')}
-                  className={`h-5 px-1.5 rounded-sm text-[10.5px] font-medium ${
-                    viewMode === 'bars' ? 'bg-control text-primary' : 'text-secondary hover:text-primary'
-                  }`}
-                >
-                  {t(locale, 'viz.ndModeBars')}
-                </button>
-              )}
-            </div>
 
             {sliceMeta.truncated && sliceMeta.count === 1 && (
               <span className="px-1.5 py-0.5 rounded bg-control text-[10.5px] text-secondary">
@@ -1014,6 +974,49 @@ const DataFrameTableView = React.memo(function DataFrameTableView({
   );
 });
 
+type DataLens = NdViewMode | 'schema';
+
+function DataSchema({ value, name }: { value: DataFrameValue | NdArrayValue; name: string }) {
+  const locale = useWorkbenchStore(s => s.locale);
+  const shape = value.kind === 'dataframe' ? [value.totalRows, value.totalCols] : value.shape;
+  const partial = value.kind === 'dataframe'
+    ? value.truncatedRows || value.truncatedCols : value.truncated;
+  const fields = value.kind === 'dataframe'
+    ? value.columns.map((column, i) => ({
+        column, dtype: value.dtypes[i],
+        nulls: value.colStats?.[i]?.nullCount ?? value.rows.filter(row => row[i] === null).length,
+      }))
+    : [{
+        column: name, dtype: value.dtype,
+        nulls: value.nanCount ?? (value.slices ?? [value.values])
+          .reduce((n, slice) => n + slice.filter(cell => cell === null).length, 0),
+      }];
+  return (
+    <div className="flex-1 min-h-0 overflow-auto p-3 text-xs text-primary">
+      <p className="mb-3 font-mono">{name} · shape ({shape.join(', ')}{shape.length === 1 ? ',' : ''})</p>
+      {partial && <p className="mb-2 text-secondary">{t(locale, 'viz.sampleCounts')}</p>}
+      <table className="w-full text-left tabular-nums" aria-label={t(locale, 'viz.schema')}>
+        <thead className="bg-elevated text-secondary">
+          <tr>
+            <th className="p-2">{t(locale, 'viz.field')}</th>
+            <th className="p-2">dtype</th>
+            <th className="p-2 text-right">{t(locale, 'viz.nulls')}</th>
+          </tr>
+        </thead>
+        <tbody className="font-mono">
+          {fields.map(({ column, dtype, nulls }, i) => (
+            <tr key={i} className="border-b border-subtle">
+              <th scope="row" className="p-2 font-medium">{column}</th>
+              <td className="p-2">{dtype}</td>
+              <td className="p-2 text-right">{nulls}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export interface DataFrameVisualizerProps {
   viewId: string;
   varName: string;
@@ -1024,8 +1027,12 @@ export interface DataFrameVisualizerProps {
 export default React.memo(function DataFrameVisualizer({
   viewId,
   varName,
+  options,
   isMaximized = false,
 }: DataFrameVisualizerProps) {
+  const [selection, select] = useState<{ name: string; lens: DataLens }>();
+  const shared = useWorkbenchSelection();
+  const key = String(options?.structureId ?? viewId);
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
@@ -1059,26 +1066,47 @@ export default React.memo(function DataFrameVisualizer({
     );
   }
 
+  if (curVal.kind !== 'ndarray' && curVal.kind !== 'dataframe') return null;
+  const lenses: DataLens[] = ['plain', 'schema'];
   if (curVal.kind === 'ndarray') {
-    return (
-      <NdArrayCanvasView viewId={viewId} varName={varName} isMaximized={isMaximized} />
-    );
+    const numeric = typeof curVal.min === 'number' && typeof curVal.max === 'number';
+    if (numeric || curVal.dtype === 'bool' || /^(u?int|float)/.test(curVal.dtype)) lenses.unshift('heat');
+    if (numeric && curVal.sampleRows === 1 && curVal.sampleCols > 1) lenses.push('bars');
   }
-
-  if (curVal.kind === 'dataframe') {
-    const prevVid = prevResolved?.activeVarVids[varName];
-    const prevRaw = prevVid !== undefined ? trace.valuePool[prevVid] : undefined;
-    const prevVal = prevRaw?.kind === 'dataframe' ? prevRaw : null;
-    return (
-      <DataFrameTableView
-        viewId={viewId}
-        varName={varName}
-        val={curVal}
-        prevVal={prevVal}
-        isMaximized={isMaximized}
-      />
-    );
-  }
-
-  return null;
+  const external = lenses.find(lens => lens === options?.lens);
+  const chosen = shared ? shared.prefs[key]?.primaryLens : selection?.name === varName ? selection.lens : undefined;
+  const active = external ?? lenses.find(lens => lens === chosen) ?? lenses[0];
+  const labels = { plain: 'viz.ndModePlain', heat: 'viz.ndModeHeat', bars: 'viz.ndModeBars', schema: 'viz.schema' };
+  const prevVid = prevResolved?.activeVarVids[varName];
+  const prevRaw = prevVid !== undefined ? trace.valuePool[prevVid] : undefined;
+  return (
+    <div className="h-full min-h-0 flex flex-col bg-panel" data-data-lens={active}>
+      {!external && (
+        <div role="group" aria-label={t(locale, 'viz.lenses')}
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-subtle p-1">
+          {lenses.map(lens => (
+            <button type="button" key={lens} aria-pressed={active === lens}
+              onClick={() => shared
+                ? shared.changePrefs(key, { primaryLens: lens, secondaryLens: 'schema', splitEnabled: false })
+                : select({ name: varName, lens })}
+              className="shrink-0 rounded px-2 py-1 text-[11px] font-medium text-secondary hover:text-primary aria-pressed:bg-control aria-pressed:text-primary">
+              {t(locale, labels[lens])}
+            </button>
+          ))}
+        </div>
+      )}
+      {active === 'schema' ? (
+        <>
+          <PanelHeader title={curVal.typeName} isMaximized={isMaximized}
+            onToggleMaximize={() => toggleMaximize(viewId)} />
+          <DataSchema value={curVal} name={varName} />
+        </>
+      ) : curVal.kind === 'ndarray' ? (
+        <NdArrayCanvasView viewId={viewId} varName={varName} isMaximized={isMaximized} viewMode={active} />
+      ) : (
+        <DataFrameTableView viewId={viewId} varName={varName} val={curVal}
+          prevVal={prevRaw?.kind === 'dataframe' ? prevRaw : null} isMaximized={isMaximized} />
+      )}
+    </div>
+  );
 });

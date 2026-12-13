@@ -8,6 +8,9 @@ const TYPE_MAP: Record<string, ViewType> = {
   bsearch: 'binary_search',
   bars: 'monotonic_bars',
   dp: 'dp_table',
+  sparse: 'sparse_table',
+  sparse_table: 'sparse_table',
+  sparsetable: 'sparse_table',
   segtree: 'segment_tree',
   bit: 'segment_tree',
   fenwick: 'segment_tree',
@@ -75,6 +78,7 @@ export function parseVizDirectives(sourceCode: string): VizDirective[] {
       const eqIdx = parts[i].indexOf('=');
       if (eqIdx === -1) continue;
       const key = parts[i].slice(0, eqIdx).trim();
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
       const val = parts[i].slice(eqIdx + 1).trim();
 
       if (val.startsWith('[') && val.endsWith(']')) {
@@ -94,7 +98,7 @@ export function parseVizDirectives(sourceCode: string): VizDirective[] {
       }
     }
 
-    let resolvedType: ViewType = TYPE_MAP[rawKind] || 'array_pointers';
+    let resolvedType: ViewType = Object.hasOwn(TYPE_MAP, rawKind) ? TYPE_MAP[rawKind] : 'array_pointers';
     if (rawKind === 'array' && options.style === 'bars') {
       resolvedType = 'monotonic_bars';
     } else if (rawKind === 'bit' || rawKind === 'fenwick') {

@@ -32,6 +32,7 @@ flowchart LR
     v372 --> v380["v3.8.0 Shared editions, local judging and comparison tools"]
     v380 --> v381["v3.8.1 · C++ numeric fixes, native OIE answers and Versus stress tests"]
     v381 --> v3811["v3.8.1.1 · OIE navigation label"]
+    v3811 --> v400["v4.0.0 - Isolation, playback, structure focus and lenses"]
 ```
 
 ---
@@ -41,12 +42,12 @@ flowchart LR
 | Version | Date / Time (`+01:00`) | Primary Source(s) | Git Commit(s) | Key Milestone |
 |---|---|---|---|---|
 | **v0.1** | Pre-`2026-12-06` (exported `2026-12-07 14:49`) | Gemini Web Chats (`bd11ed68dc56d220`, `4339b49ccd6cf789`) | — | Recursion call-stack visualization idea (*Python Tutor* alternative for CP graphs, recursion trees, DP & STL). |
-| **v1.0** | Pre-`2026-12-06 22:29` | Uploaded monolith [media_1796592622724_ad480896.ts](file:///home/linuxbetter/.gemini/antigravity/brain/2e355009-7c5b-43c7-ae8c-280935178c42/.user_uploaded/media_1796592622724_ad480896.ts) *(user notes Google Sites era)* | — | 4,659-line single-file C++ React prototype (`schemaVersion: '1.0.0'`), 5 presets, `// @viz` directives, 3 visualizers, indigo/slate Tailwind UI. |
-| **v2.0** | `2026-12-06 22:29 – 23:37` | Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (Pasos 1–4) | `e6b918e` | Modular 63-file Vite/TS/Zustand/CodeMirror 6 rewrite; C++ Web Worker + Python 3 (Pyodide `v0.27.5`); `TracePayload`; 10 visualizers; 26 presets; 4 didactic tools; URL share & SVG/GIF export. |
-| **v2.1** | `2026-12-06 23:37 – 23:59` | Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) | `2414859`, `1b4a0f1` | Pushed to GitHub (`undht/VisualMania`); removed GitHub Pages workflow for Vercel (`2414859`); Vercel signup blocked by verification check; deployed on **Cloudflare Workers Static Assets** (`wrangler.jsonc`, `1b4a0f1`). |
+| **v1.0** | Pre-`2026-12-06 22:29` | Uploaded monolith media_1796592622724_ad480896.ts *(user notes Google Sites era)* | — | 4,659-line single-file C++ React prototype (`schemaVersion: '1.0.0'`), 5 presets, `// @viz` directives, 3 visualizers, indigo/slate Tailwind UI. |
+| **v2.0** | `2026-12-06 22:29 – 23:37` | Antigravity VisualMania Phase 1 Implementation (Pasos 1–4) | `e6b918e` | Modular 63-file Vite/TS/Zustand/CodeMirror 6 rewrite; C++ Web Worker + Python 3 (Pyodide `v0.27.5`); `TracePayload`; 10 visualizers; 26 presets; 4 didactic tools; URL share & SVG/GIF export. |
+| **v2.1** | `2026-12-06 23:37 – 23:59` | Antigravity VisualMania Phase 1 Implementation | `2414859`, `1b4a0f1` | Pushed to GitHub (`undht/VisualMania`); removed GitHub Pages workflow for Vercel (`2414859`); Vercel signup blocked by verification check; deployed on **Cloudflare Workers Static Assets** (`wrangler.jsonc`, `1b4a0f1`). |
 | **v3.0** | `2026-12-07 11:15 – 11:50` | Gemini Chat (`9da943ab4d12cce1`, Turn 1) + Antigravity `2e355009` | `551efa8` | LeetCode-style 3-tier neutral UI debloat (zero neon/dot-grid/pill clutter) + deep CPU/RAM overhaul (zero-re-render playback, HiDPI `<canvas>` visualizers, 32-element chunked CoW, transferable `ArrayBuffer`s, idle Pyodide reclaim). |
 | **v3.0.1 / v3.0.2** | `2026-12-07 12:00 – 12:21` | Gemini Chat (`9da943ab4d12cce1`, Turn 2) + Antigravity `2e355009` | `2186fe2`, `dd46913` | Final anti-AI-slop polish (`2186fe2`: disabled code ligatures, muted CTA green, fixed `Entrada` truncation, slimmed narration/footer) + restored blue/red `VisualMania` wordmark (`dd46913`) + RAM benchmark vs. `pythontutor.org`. |
-| **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) + [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md) | `7fba104` | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
+| **v3.1** | `2026-12-07 13:47 – 14:37` | Antigravity Zip File Code Brute-Forcer + alicante_visualmania_report.md | `7fba104` | Tested 20 real Olympiad `.cpp` problems (`Alicante 3.0`), lifting live execution from `2/20` to **`20/20`** (`17/17` deterministic stdout exact match vs. `g++`) and live visualization from `0/20` to **`20/20`**; added `StateConsoleVisualizer`. |
 | **v3.2** | `2026-12-07 16:19 – 18:13` | [PR #1](https://github.com/undht/VisualMania/pull/1) (`DavidFB-13`) + Antigravity `2e355009` (`undht`) | `a921237`, `81ed16b`, `4045eda`, `11a9d5b`, `cabbcd6` | Configurable per-browser limits & trace reliability audit; strict Worker CSP & Python allowlist sandbox; reusable warm workers; **3 new visualizers** (2D Grid, Binary Tree/Linked List, Trie — **14 total**, **32 presets**); Watch Expressions & conditional breakpoints; batch test runner; Versus visual compare; off-thread GIF + WebM export; PWA offline caching; global **Inter** typography & node-border edge clipping. |
 | **v3.2.1** | `2026-12-07 19:32 – 21:23` | [Python loading fix](https://github.com/undht/VisualMania/commit/2ff45c7) (`DavidFB-13`) | `2ff45c7`, `43e994b` | VisualMania serves Pyodide `0.27.5` directly from the same origin (`prepare-python.mjs`), splits document vs. worker CSPs in `public/_headers`, and refreshes the app cache (`vm-app-v3`). |
 | **v3.2.2** | `2026-12-07 19:31` *(rebased `19:38`)* | Antigravity `2e355009` (`undht`) | `75ecb9c` | Auto-detects `vector<string>`, `vector<vector<char>>`, and Python `list[str]`/`list[list[str]]` character matrices as 2D grids; upgrades `GridVisualizer` (`pair<int, int>` coords, semantic fire/tree/empty/maze colors, non-destructive focus rings) and switches `public/sw.js` HTML navigations to network-first. |
@@ -63,6 +64,7 @@ flowchart LR
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
 | **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
 | **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
+| **v4.0.0** | 2026-12-13 | Workbench and reliability | [Integration](https://github.com/undht/VisualMania/commit/ba32710d15b8d928756cd4e0bf1a35854a69727d) | Focus and pin structures, inspect data schemas, synchronize playback across compressed pages and isolate caches |
 
 ---
 
@@ -85,7 +87,7 @@ flowchart LR
 
 ### v1.0 — Pre-Antigravity Monolithic Prototype
 
-- **Artifact:** [media_1796592622724_ad480896.ts](file:///home/linuxbetter/.gemini/antigravity/brain/2e355009-7c5b-43c7-ae8c-280935178c42/.user_uploaded/media_1796592622724_ad480896.ts) (`4,659` lines, uploaded `2026-12-06 22:30 +01:00`; `schemaVersion: '1.0.0'`, `document.title = 'VisualMania'`).
+- **Artifact:** media_1796592622724_ad480896.ts (`4,659` lines, uploaded `2026-12-06 22:30 +01:00`; `schemaVersion: '1.0.0'`, `document.title = 'VisualMania'`).
 - **Architecture & Capabilities:**
   - Single-file React/TypeScript application running C++ tracing (`CppParser`) synchronously in the main browser thread (**no Python support**, **no Web Workers**, **no lazy code splitting**).
   - Contained **5 built-in C++ presets** (`fib_memo`, `sliding_window`, `binary_search`, `monotonic_stack`, `stl_showcase`).
@@ -99,7 +101,7 @@ flowchart LR
 ### v2.0 — Modular Workbench, Dual C++ & Python 3, 10 Visualizers & Didactic Tools
 
 - **Date/Time:** `2026-12-06 22:29 – 23:37 +01:00`
-- **Source:** Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42)
+- **Source:** Antigravity VisualMania Phase 1 Implementation
 - **Git Commit:** `e6b918eb6f0ff69bc02a2ce49a22b2e144f67501` — *"Initial VisualMania release"* (`63 files changed, 19,593 insertions(+)`)
 
 Built sequentially across four specification phases (*Pasos 1–4*) plus an intermediate performance optimization pass:
@@ -131,15 +133,15 @@ Built sequentially across four specification phases (*Pasos 1–4*) plus an inte
 ### v2.1 — Public Hosting Migration: GitHub -> Vercel Attempt -> Cloudflare Workers
 
 - **Date/Time:** `2026-12-06 23:37 – 23:59 +01:00`
-- **Source:** Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42)
+- **Source:** Antigravity VisualMania Phase 1 Implementation
 - **Git Commits:**
   - `24148596b94155df814f861f34fc5f74da716859` (`23:45:05 +01:00`) — *"Remove GitHub Pages workflow (using Vercel)"* (`1 file, 50 deletions(-)`)
-  - `1b4a0f1a37372351c88ba5f0a32142b2e39b7173` (`23:59:02 +01:00`) — *"Add Cloudflare Worker static assets config"* ([wrangler.jsonc](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/wrangler.jsonc), `7 insertions(+)`)
+  - `1b4a0f1a37372351c88ba5f0a32142b2e39b7173` (`23:59:02 +01:00`) — *"Add Cloudflare Worker static assets config"* ([wrangler.jsonc](./wrangler.jsonc), `7 insertions(+)`)
 - **Details:**
   - Pushed initial release `e6b918e` to `https://github.com/undht/VisualMania`.
   - GitHub Actions built the 312 KB bundle, but failed at deploy because GitHub Pages was not enabled in repository settings; removed `.github/workflows/deploy.yml` in `2414859` to deploy on Vercel instead.
   - Vercel blocked login/onboarding with an automated account verification prompt (`vercel.com/accountrecovery`).
-  - Switched hosting to **Cloudflare Workers Static Assets**: committed [wrangler.jsonc](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/wrangler.jsonc) (`"name": "visualmania"`, `"compatibility_date": "2026-12-06"`, `"assets": { "directory": "./dist" }`) in `1b4a0f1` and configured Cloudflare CI/CD (`npm run build` -> `npx wrangler deploy`).
+  - Switched hosting to **Cloudflare Workers Static Assets**: committed [wrangler.jsonc](./wrangler.jsonc) (`"name": "visualmania"`, `"compatibility_date": "2026-12-06"`, `"assets": { "directory": "./dist" }`) in `1b4a0f1` and configured Cloudflare CI/CD (`npm run build` -> `npx wrangler deploy`).
 
 ---
 
@@ -148,7 +150,7 @@ Built sequentially across four specification phases (*Pasos 1–4*) plus an inte
 - **Date/Time:** `2026-12-07 11:15 – 11:50 +01:00`
 - **Sources:**
   - Gemini Chat Turn 1: [Optimizing VisualMania UI/RAM](https://gemini.google.com/app/9da943ab4d12cce1)
-  - Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42)
+  - Antigravity VisualMania Phase 1 Implementation
 - **Git Commit:** `551efa8deb4318482e9559f2c58e2717bf3279cb` — *"Apply LeetCode-style card UI and CPU/RAM optimizations"* (`37 files changed, 2,844 insertions(+), 1,480 deletions(-)`)
 
 After discussing VisualMania's 100% client-side execution model (`11:15–11:26`), you brought a screenshot and architecture description into Gemini to remove "AI-generated" UI traits and eliminate hidden browser CPU/RAM bottlenecks:
@@ -168,10 +170,10 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - **Date/Time:** `2026-12-07 12:00 – 12:21 +01:00`
 - **Sources:**
   - Gemini Chat Turn 2: [Optimizing VisualMania UI/RAM](https://gemini.google.com/app/9da943ab4d12cce1)
-  - Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42)
+  - Antigravity VisualMania Phase 1 Implementation
 - **Git Commits:**
   - `2186fe2b7cf9fb1a3593b7ceadac80fb359e560e` (`12:05:58 +01:00`) — *"Polish brand mark, disable code ligatures, and streamline headers/footer"* (`9 files changed, 98 insertions(+), 55 deletions(-)`)
-  - `dd469132b602c95c27507ccf7a01323db5668b18` (`12:12:42 +01:00`) — *"Restore VisualMania colored wordmark without header graph icon"* ([TopBar.tsx](file:///home/linuxbetter/.gemini/antigravity/scratch/VisualMania/src/components/TopBar.tsx), `25 insertions/deletions`)
+  - `dd469132b602c95c27507ccf7a01323db5668b18` (`12:12:42 +01:00`) — *"Restore VisualMania colored wordmark without header graph icon"* ([TopBar.tsx](./src/components/TopBar.tsx), `25 insertions/deletions`)
 - **Details:**
   - Gemini reviewed the v3.0 screenshot (*"Honestly, no—it no longer looks like AI slop"*) and flagged 5 remaining micro-details, all fixed in `2186fe2`: disabled font ligatures (`font-variant-ligatures: none` so `!=` and `==` do not merge), muted `--accent-run` (`#249650` dark / `#1E8E49` light), fixed `Entr...` header truncation in `StdinPanel` (`0/19` + compact shuffle generator button), slimmed `NarrationBar` to `32px` while moving `Paso X / N` imperatively into `TimelineBar`, moved shortcut hints into button tooltips, and temporarily tested a 3-node SVG logo icon.
   - In `dd46913`, at your request, removed the header graph icon and restored the standalone blue (`#3B82F6`) + red (`#F67070`) **`VisualMania`** wordmark while keeping the `VM` browser tab favicon.
@@ -183,10 +185,10 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 - **Date/Time:** `2026-12-07 13:47 – 14:37 +01:00`
 - **Sources:**
-  - Antigravity [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1)
-  - Full Verification Matrix: [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md)
+  - Antigravity Zip File Code Brute-Forcer
+  - Full Verification Matrix: alicante_visualmania_report.md
 - **Git Commit:** `7fba104ac8c6d22788c0cbdf90567eefa8dcbed6` (`14:37:16 +01:00`) — *"Upgrade C++ engine and add State & Output visualizer"* (`11 files changed, 1,488 insertions(+), 253 deletions(-)`)
-- **Problem Identified:** Testing all 20 real student/Olympiad `.cpp` programs from [Alicante 3.0](file:///home/linuxbetter/.gemini/antigravity/scratch/Alicante%203.0) (`I`–`VI Olimpiada`) against VisualMania and native `g++ -std=c++17` showed that initially only **`2 / 20`** programs executed (`Binary_Search.cpp`, `Kengurus.cpp`) and **`0 / 20`** produced a visual representation on the website.
+- **Problem Identified:** Testing all 20 real student/Olympiad `.cpp` programs from Alicante 3.0 (`I`–`VI Olimpiada`) against VisualMania and native `g++ -std=c++17` showed that initially only **`2 / 20`** programs executed (`Binary_Search.cpp`, `Kengurus.cpp`) and **`0 / 20`** produced a visual representation on the website.
 - **Engine & Visualizer Upgrades Implemented:**
   - **Lexer & AST (`lexer.ts`, `ast.ts`):** Added `size_t`, fixed-width integer types (`int32_t`, `int64_t`, `uint32_t`, `uint64_t`, `ptrdiff_t`), `<sstream>` types (`stringstream`, `istringstream`, `ostringstream`), `<random>` types (`random_device`, `mt19937`, `mt19937_64`, `uniform_int_distribution`, `uniform_real_distribution`), and `arraySizes` on `DeclaratorItem` for multi-dimensional C-style arrays.
   - **Parser (`parser.ts`):** Guarded `parseUnary()` and operator/punctuation checks with strict token-type checks so string/char literals like `"*"` are not misparsed as operators; added multi-dimensional `[size1][size2]` declarator parsing and guarded `isTypeStart()`.
@@ -204,7 +206,7 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - **Date/Time:** `2026-12-07 16:19 – 18:13 +01:00`
 - **Sources:**
   - [PR #1](https://github.com/undht/VisualMania/pull/1) (`codex/visualmania-reliability`, `DavidFB-13`)
-  - Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`undht`)
+  - Antigravity VisualMania Phase 1 Implementation (`undht`)
 - **Git Commits:**
   - `a92123747eea6b93cfadd115eb41753d513ff33d` (`16:19:36 +01:00`, `DavidFB-13`) — *"Add per-browser trace budgets and fix execution, sharing and visualization errors"* (`43 files changed, 1,164 insertions(+), 888 deletions(-)`)
   - `320b437d7b9fc83a354f5c44a9cd89b54fd9e0ad` (`16:24:09 +01:00`, `DavidFB-13`) — *"Document execution limits and audit fixes in the changelog"*
@@ -257,7 +259,7 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 ### v3.2.2 — Automatic 2D String/Char Grid Detection & `GridVisualizer` Upgrade
 
 - **Date/Time:** `2026-12-07 19:31 +01:00` *(rebased onto `2ff45c7` at `19:38 +01:00`)*
-- **Source:** Antigravity [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`undht`)
+- **Source:** Antigravity VisualMania Phase 1 Implementation (`undht`)
 - **Git Commit:** [`75ecb9c087b3b25343282d4441e95931e11f1a25`](https://github.com/undht/VisualMania/commit/75ecb9c) — *"Auto-detect string/char matrices as 2D grids and upgrade GridVisualizer"* (`8 files changed, 509 insertions(+), 63 deletions(-)`)
 - **Details:**
   - **Automatic 2D character grid detection (`views.ts`, `tracer.ts`, `tracer.py`):** Auto-detects 2D character grids stored as `vector<string>`, `string[N]`, `vector<vector<char>>`, `char[N][M]`, and Python `list[str]` / `list[list[str]]` (both named grids like `tablero`, `bosque`, `mapa`, `grid`, `maze`, `board` and unnamed rectangular grids mutated at `[r][c]` or using grid alphabets) as `grid_maze`, while preserving ordinary word lists (`words`) as 1D arrays and numeric 2D `grid` matrices as DP tables.
@@ -423,6 +425,40 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### 4.0.0 - 2026-12-13
+
+- Select a visible structure from Variables. Hover over a cell in a vector or DP table to highlight the corresponding element across the inspector and supported views. Clear highlights on step changes and keep lens choices while maximizing and restoring a panel.
+- Resolve maximized views from the current step, including structures inside functions. When the automatic target is hidden, show an available structure instead of an empty slot.
+
+- Integrate the C++ engine updates, automatic structure focus, pinned views and algorithm lenses. Include NumPy arrays and Pandas tables in the structure tray so their data views remain visible after execution, with full dimensions even for sampled values.
+
+- Jump to the last step or seek with the keyboard. Rapid navigation now honors the latest request, waits for compressed steps before displaying them and preserves the previous snapshot for changes across page boundaries.
+- Mark the next unread input token and show pending input and available output on their tabs. The example selector identifies edited programs as custom code.
+- Show the source line and a suggested fix with expandable technical details. Explain unsupported interpreter operations separately from common code errors.
+- Switch between data tables and schemas for Pandas and NumPy. Inspect shapes, dtypes and missing values, with a sample notice for truncated data. Numeric arrays also offer heatmaps and eligible vectors retain bar charts.
+
+- Preserve the original ZRAM page size error when cancelling decompression also closes the writer. Tests check both truncated and oversized pages and verify that a valid retry restores the step.
+
+- On narrow screens the playback controls wrap, the editor keeps its height and the run button uses an icon with an accessible label.
+
+- Standard now places the editor and I/O on the left and a larger canvas on the right. Expand Variables or Watch below the canvas without leaving the visualization. Narration stays above playback controls.
+- Group examples by topic. The More menu contains comparison, prediction, memory history, console, sharing, exports, limits, assistant, guide and example navigation. Prediction UI and Standard limit settings load on demand.
+- Expand vectors, matrices, strings, pairs, structures and STL containers in the inspector. Large tables page through rows and columns in groups of 24. OIE starts with its assistant collapsed unless a saved preference overrides it. Escape hides the assistant.
+
+- Check Python messages and package metadata before accepting runs. Stop expanding oversized shared links early and reject inherited directive types.
+- Exported presentations display diagrams as images and keep each array index with its value when rows wrap.
+
+- Watch and OIE expressions now ignore inherited variables. Watches accept up to 4,096 characters after trimming.
+
+- Each installation now manages its own offline cache. Activating VisualMania leaves other applications' caches intact.
+- Validate the Python sandbox parent origin and port count. Run the browser smoke test on Windows with Chrome and CRLF headers.
+- Check decompressed trace sizes and page metadata before restoring steps. See the [ongoing security review](./docs/SECURITY_AUDIT_V4.md).
+
+- Removed the tracked 90 MiB concatenation of project files, builds and dependency binaries. The existing ignore rule covers future copies.
+- Replaced developer-local links with repository links or plain references. Documented the noncommercial license and the [verification baseline](./docs/V4_BASELINE.md).
+
+---
+
 ## Sources & Traceability
 
 - **Regular Gemini Web Chats (Exported PDFs provided in this session):**
@@ -433,12 +469,12 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
   - [PR #1 — `codex/visualmania-reliability`](https://github.com/undht/VisualMania/pull/1) (`2026-12-07`, `DavidFB-13`)
   - Shared cross-agent context & coding rules: [AGENTS.md](./AGENTS.md)
 - **Antigravity Conversations:**
-  - [VisualMania Phase 1 Implementation](conversation://2e355009-7c5b-43c7-ae8c-280935178c42) (`2026-12-06T22:29 +01:00` – `2026-12-08T09:42 +01:00`)
-  - [Zip File Code Brute-Forcer](conversation://fdc11a8c-fdba-4616-926b-16413a1e5da1) (`2026-12-07T13:47 +01:00` – `2026-12-07T15:43 +01:00`)
+  - VisualMania Phase 1 Implementation (`2026-12-06T22:29 +01:00` – `2026-12-08T09:42 +01:00`)
+  - Zip File Code Brute-Forcer (`2026-12-07T13:47 +01:00` – `2026-12-07T15:43 +01:00`)
 - **Local Artifacts, Prototype & Configuration Files:**
-  - Pre-Antigravity monolith: [media_1796592622724_ad480896.ts](file:///home/linuxbetter/.gemini/antigravity/brain/2e355009-7c5b-43c7-ae8c-280935178c42/.user_uploaded/media_1796592622724_ad480896.ts)
+  - Pre-Antigravity monolith: media_1796592622724_ad480896.ts
   - Project manifest & hosting config: [package.json](./package.json), [wrangler.jsonc](./wrangler.jsonc), [README.md](./README.md), [AGENTS.md](./AGENTS.md)
-  - v3.1 compatibility report: [alicante_visualmania_report.md](file:///home/linuxbetter/.gemini/antigravity/brain/fdc11a8c-fdba-4616-926b-16413a1e5da1/alicante_visualmania_report.md)
+  - v3.1 compatibility report: alicante_visualmania_report.md
 - **Git Commits in [VisualMania](https://github.com/undht/VisualMania) (`git log --reverse`):**
   - `e6b918e` (`2026-12-06 23:37:34 +0100`, `undht`) — *Initial VisualMania release*
   - `2414859` (`2026-12-06 23:45:05 +0100`, `undht`) — *Remove GitHub Pages workflow (using Vercel)*

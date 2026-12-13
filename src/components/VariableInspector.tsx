@@ -18,6 +18,10 @@ import {
   XIcon,
 } from './Icons';
 import { PanelHeader } from './PanelHeader';
+import { hasTable, StructureTable } from './StructureTable';
+import { useWorkbenchSelection } from '../visualizers/WorkbenchSelection';
+import { useHoverEntity } from '../visualizers/lenses/HoverContext';
+import { extractStructureCandidates } from '../visualizers/structures/extractor';
 
 const MAX_GROUP_ROWS = 50;
 
@@ -28,6 +32,8 @@ interface VarEntry {
 }
 
 interface VariableRowProps {
+  structureId?: string;
+  pool: readonly TraceValue[];
   name: string;
   val: TraceValue;
   formattedValue: string;
@@ -43,6 +49,8 @@ interface VariableRowProps {
 }
 
 const VariableRow = React.memo(function VariableRow({
+  structureId,
+  pool,
   name,
   val,
   formattedValue,
@@ -57,23 +65,44 @@ const VariableRow = React.memo(function VariableRow({
   onJumpWrite,
 }: VariableRowProps) {
   const typeLabel = val.typeName;
+  const [open, setOpen] = useState(false);
+  const expandable = hasTable(val);
+  const shared = useWorkbenchSelection();
+  const { hoveredEntity, setHoveredEntity, clearHover } = useHoverEntity();
+  const linked = structureId && shared && !isHidden;
+  const highlighted = structureId && hoveredEntity?.structureId === structureId;
 
   return (
+    <>
     <div
+      data-linked-hover={highlighted || undefined}
+      onMouseEnter={() => linked && setHoveredEntity({ structureId })}
+      onMouseLeave={clearHover}
       className="group h-7 px-2.5 border-b border-subtle flex items-center justify-between gap-2 text-xs transition-colors duration-100"
       style={
-        mutation
-          ? { backgroundColor: 'rgba(246, 112, 112, 0.08)' }
+        highlighted ? { boxShadow: 'inset 3px 0 var(--accent-primary)', background: 'var(--bg-control)' } : mutation
+          ? { backgroundColor: 'rgba(245, 158, 11, 0.08)' }
           : undefined
       }
     >
       <div className="flex items-center gap-2 min-w-0">
-        <code
+        {expandable && <button type="button" className="text-secondary hover:text-primary px-1" aria-expanded={open}
+          aria-label={t(locale, 'inspector.table') + ' · ' + name} title={t(locale, 'inspector.table')}
+          onClick={() => setOpen(!open)}>{open ? '▾' : '▸'}</button>}
+        {linked ? <button type="button"
+          title={t(locale, 'inspector.showCanvas')}
+          aria-label={t(locale, 'inspector.showCanvas') + ' · ' + name}
+          className="font-mono font-semibold text-primary hover:underline hover:text-accent-primary truncate"
+          onClick={() => {
+            shared.update({ ...shared.selection, mode: 'manual', primaryId: structureId });
+            const state = useWorkbenchStore.getState();
+            if (state.maximizedPanel === 'inspector') state.toggleMaximize('inspector');
+          }}>{name}</button> : <code
           className={`font-mono font-semibold shrink-0 ${mutation ? '' : 'text-primary'}`}
-          style={mutation ? { color: '#F67070' } : undefined}
+          style={mutation ? { color: 'var(--accent-warn)' } : undefined}
         >
           {name}
-        </code>
+        </code>}
         <span className="text-[10px] font-mono text-muted truncate">{typeLabel}</span>
       </div>
 
@@ -88,7 +117,7 @@ const VariableRow = React.memo(function VariableRow({
         )}
         <code
           className="font-mono text-[11px] font-medium tabular-nums max-w-[130px] truncate"
-          style={{ color: mutation ? '#F67070' : 'var(--text-primary)' }}
+          style={{ color: mutation ? 'var(--accent-warn)' : 'var(--text-primary)' }}
           title={formattedValue}
         >
           {formattedValue}
@@ -158,6 +187,8 @@ const VariableRow = React.memo(function VariableRow({
         )}
       </div>
     </div>
+    {open && expandable && <StructureTable name={name} structureId={structureId} locale={locale} pool={pool} value={val} />}
+    </>
   );
 });
 
@@ -309,6 +340,19 @@ export const VariableInspector = React.memo(function VariableInspector({
     }
   };
 
+  const structureIds = useMemo(() => {
+    const ids = new Map<string, string>();
+    if (!trace || !resolved) return ids;
+    const top = resolved.callStack.at(-1);
+    for (const candidate of extractStructureCandidates(trace, stepIndex, resolved)) {
+      const path = candidate.varPath;
+      const local = top && (Object.hasOwn(top.args, path) || Object.hasOwn(top.locals, path));
+      if (candidate.frameId === (local ? top.frameId : 'global') &&
+          candidate.valueId === resolved.activeVarVids[path]) ids.set(path, candidate.id);
+    }
+    return ids;
+  }, [trace, stepIndex, resolved]);
+
   const grouped = useMemo(() => {
     if (!resolved || !trace) {
       return { pinned: [], structures: [], locals: [], loopCounters: [], total: 0 };
@@ -384,6 +428,8 @@ export const VariableInspector = React.memo(function VariableInspector({
             {visibleItems.map(({ name, vid, val }) => (
               <VariableRow
                 key={name}
+                structureId={structureIds.get(name)}
+                pool={trace.valuePool}
                 name={name}
                 val={val}
                 formattedValue={formatTraceValueShort(trace.valuePool, vid)}

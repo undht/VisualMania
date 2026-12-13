@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 
-const chrome = [process.env.CHROME_BIN, 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
+const chrome = process.platform === 'win32'
+  ? [process.env.CHROME_BIN, join(process.env.ProgramFiles || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe')]
+    .find((path): path is string => !!path && existsSync(path))
+  : [process.env.CHROME_BIN, 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
   .filter((name): name is string => Boolean(name))
   .find(name => spawnSync(name, ['--version'], { stdio: 'ignore' }).status === 0);
 
@@ -18,7 +22,7 @@ test('browser: opaque Pyodide sandbox executes Python/NumPy/Pandas and rejects c
 }, async () => {
   const prepared = spawnSync(process.execPath, ['prepare-python.mjs'], { encoding: 'utf8', timeout: 90_000 });
   assert.equal(prepared.status, 0, prepared.stderr || String(prepared.error ?? ''));
-  const headers = await readFile('public/_headers', 'utf8');
+  const headers = (await readFile('public/_headers', 'utf8')).replace(/\r\n/g, '\n');
   const sandboxHeaders = headers.split('/py-sandbox.html\n')[1]?.split('\n\n')[0];
   const csp = sandboxHeaders?.match(/Content-Security-Policy: (.+)/)?.[1];
   assert.ok(csp, 'Missing production sandbox CSP');
@@ -60,6 +64,9 @@ try {
   const run = (sourceCode, requestId) => client.run({ sourceCode, requestId, stdin: '', maxSteps: 500, memoryMiB: 64 });
   const first = await run('print(6*7)', 1);
   if (first.status !== 'ok' || first.fullStdout !== '42\\n') throw Error('Python: ' + JSON.stringify({ status: first.status, stdout: first.fullStdout, error: first.runtimeError }));
+  if ((await run('if :', 11)).status !== 'compile_error') throw Error('Expected Python syntax error');
+  if ((await run('print(1 / 0)', 12)).status !== 'runtime_error') throw Error('Expected Python runtime error');
+  if ((await run('for i in range(600): print(i)', 13)).status !== 'step_limit_exceeded') throw Error('Expected step limit');
   const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
   if (!iframe || iframe.contentDocument !== null) throw Error('Expected inaccessible opaque-origin iframe');
   const second = await run('import numpy as np\\nprint(int(np.array([1,2,3]).sum()))', 2);
@@ -91,7 +98,7 @@ try {
     const address = server.httpServer?.address();
     assert.ok(address && typeof address !== 'string');
     browser = spawn(chrome!, [
-      '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+      '--headless=new', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--disable-gpu', '--disable-dev-shm-usage',
       '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile,
       `http://127.0.0.1:${address.port}/__sandbox_smoke`,
     ], { stdio: ['ignore', 'ignore', 'pipe'] });

@@ -74,11 +74,19 @@ export class CppParser {
     const tok = this.peek(offset);
     if (tok.type !== 'KEYWORD' && tok.type !== 'IDENT') return false;
     const val = String(tok.value);
-    return (
+    if (
       BASE_TYPE_TOKENS.has(val) ||
       this.typeAliases.has(val) ||
       this.structTypes.has(val)
-    );
+    ) {
+      return true;
+    }
+    // Qualified nested struct name: Outer::Inner
+    if (this.peek(offset + 1).value === '::') {
+      const qual = `${val}::${String(this.peek(offset + 2).value)}`;
+      return this.structTypes.has(qual) || this.typeAliases.has(qual);
+    }
+    return false;
   }
 
   private formatType(base: string, args: TypeSpec[], sizeArg?: number): string {
@@ -96,17 +104,41 @@ export class CppParser {
       this.pos++;
     }
 
-    const implicitInt = sign && !['int','long','short','char'].includes(String(this.peek().value));
-    const baseName = implicitInt ? 'int' : String(this.consume().value);
+    const nextStr = String(this.peek().value);
+    const nextIsAlias = this.typeAliases.has(nextStr);
+    const implicitInt =
+      Boolean(sign) &&
+      !['int', 'long', 'short', 'char'].includes(nextStr) &&
+      !nextIsAlias;
+    let baseName = implicitInt ? 'int' : String(this.consume().value);
+
+    // Qualified nested type e.g. Outer::Inner
+    while (this.peek().value === '::') {
+      this.consume('::');
+      baseName = `${baseName}::${String(this.consume().value)}`;
+    }
 
     if (this.typeAliases.has(baseName)) {
       const aliased = this.typeAliases.get(baseName)!;
+      let resolvedBase = aliased.base;
+      let resolvedCpp = aliased.cppType;
+      if (sign === 'unsigned' && !resolvedBase.startsWith('unsigned ')) {
+        resolvedBase = `unsigned ${resolvedBase}`;
+        resolvedCpp = resolvedBase;
+      }
+      while (this.match('const')) isConst = true;
       let isRef = false;
       if (this.peek().value === '&' || this.peek().value === '&&') {
         this.pos++;
         isRef = true;
       }
-      return { ...aliased, isRef, isConst: isConst || aliased.isConst };
+      return {
+        ...aliased,
+        base: resolvedBase,
+        cppType: resolvedCpp,
+        isRef,
+        isConst: isConst || aliased.isConst,
+      };
     }
 
     let base = baseName;
@@ -136,6 +168,9 @@ export class CppParser {
       }
       this.consumeClosingAngle();
     }
+
+    // East-const e.g. string const &s
+    while (this.match('const')) isConst = true;
 
     let isRef = false;
     if (this.peek().value === '&' || this.peek().value === '&&') {
@@ -189,6 +224,19 @@ export class CppParser {
       if (this.peek().value === 'struct' || this.peek().value === 'class') {
         const sDecl = this.parseStructDecl();
         structs.push(sDecl);
+        if (this.peek().value !== ';' && this.peek().type === 'IDENT') {
+          const tSpec: TypeSpec = {
+            base: sDecl.name,
+            args: [],
+            isRef: false,
+            isConst: false,
+            cppType: sDecl.name,
+          };
+          const firstVar = String(this.consume().value);
+          globals.push(this.parseVarDeclRest(tSpec, firstVar, sDecl.line, true));
+        } else {
+          this.match(';');
+        }
         continue;
       }
 
@@ -233,10 +281,11 @@ export class CppParser {
       if (this.peek().value !== ',' && this.peek().value !== ')' && this.peek().value !== '=') {
         pName = String(this.consume().value);
       }
+      let defaultExpr: ExprNode | undefined;
       if (this.match('=')) {
-        this.parseExpression();
+        defaultExpr = this.parseExpression();
       }
-      params.push({ typeSpec: pType, name: pName });
+      params.push({ typeSpec: pType, name: pName, ...(defaultExpr ? { defaultExpr } : {}) });
       idx++;
       if (!this.match(',')) break;
     }
@@ -244,11 +293,13 @@ export class CppParser {
     return params;
   }
 
-  private parseStructDecl(): StructDecl {
+  private parseStructDecl(outerPrefix?: string): StructDecl {
     const line = this.peek().line;
     this.consume(); // 'struct' or 'class'
-    const name = String(this.consume().value);
-    if (this.match(';')) {
+    const rawName = String(this.consume().value);
+    const name = outerPrefix ? `${outerPrefix}::${rawName}` : rawName;
+    if (this.peek().value === ';') {
+      this.consume(';');
       if (!this.structTypes.has(name)) {
         this.structTypes.set(name, []);
       }
@@ -259,6 +310,9 @@ export class CppParser {
     const methods: StructMethodDecl[] = [];
     // Register early so self-referential method parameters (e.g. const Node &o) recognize the struct type.
     this.structTypes.set(name, fields);
+    if (outerPrefix && !this.structTypes.has(rawName)) {
+      this.structTypes.set(rawName, fields);
+    }
 
     this.consume('{');
     while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
@@ -278,22 +332,97 @@ export class CppParser {
 
       const memberLine = this.peek().line;
 
-      // Constructor: Node(...) [: field(expr), ...] { ... }
-      if (String(this.peek().value) === name && this.peek(1).value === '(') {
-        this.consume(name);
+      if (this.peek().value === 'using') {
+        this.consume('using');
+        const aliasName = String(this.consume().value);
+        if (this.match('=')) {
+          const targetType = this.parseType();
+          this.typeAliases.set(aliasName, targetType);
+        }
+        while (this.peek().value !== ';' && this.peek().type !== 'EOF') this.pos++;
+        this.match(';');
+        continue;
+      }
+
+      if (this.peek().value === 'typedef') {
+        this.consume('typedef');
+        const targetType = this.parseType();
+        const aliasName = String(this.consume().value);
+        this.typeAliases.set(aliasName, targetType);
+        this.match(';');
+        continue;
+      }
+
+      if (this.peek().value === 'struct' || this.peek().value === 'class') {
+        const nested = this.parseStructDecl(name);
+        this.localStructs.push(nested);
+        if (this.peek().value !== ';' && this.peek().type === 'IDENT') {
+          const nestedType: TypeSpec = {
+            base: nested.name,
+            args: [],
+            isRef: false,
+            isConst: false,
+            cppType: nested.name,
+          };
+          const fName = String(this.consume().value);
+          const arraySizes: Array<ExprNode | null> = [];
+          while (this.match('[')) {
+            const sz = this.peek().value === ']' ? null : this.parseExpression();
+            this.consume(']');
+            arraySizes.push(sz);
+          }
+          fields.push({
+            typeSpec: nestedType,
+            name: fName,
+            defaultExpr: null,
+            ...(arraySizes.length > 0 ? { arraySizes } : {}),
+          });
+          while (this.match(',')) {
+            const nextField = String(this.consume().value);
+            const nextArr: Array<ExprNode | null> = [];
+            while (this.match('[')) {
+              const sz = this.peek().value === ']' ? null : this.parseExpression();
+              this.consume(']');
+              nextArr.push(sz);
+            }
+            fields.push({
+              typeSpec: nestedType,
+              name: nextField,
+              defaultExpr: null,
+              ...(nextArr.length > 0 ? { arraySizes: nextArr } : {}),
+            });
+          }
+          this.consume(';');
+        } else {
+          this.match(';');
+        }
+        continue;
+      }
+
+      // Constructor: Node(...) [: field(expr, ...), ...] { ... }
+      if ((String(this.peek().value) === rawName || String(this.peek().value) === name) && this.peek(1).value === '(') {
+        this.consume();
         const params = this.parseParamList();
-        const ctorInits: Array<{ field: string; expr: ExprNode }> = [];
+        const ctorInits: Array<{ field: string; args: ExprNode[] }> = [];
         if (this.match(':')) {
           do {
             const fName = String(this.consume().value);
             if (this.match('(')) {
-              const initExpr = this.peek().value === ')' ? null : this.parseExpression();
+              const args: ExprNode[] = [];
+              while (this.peek().value !== ')' && this.peek().type !== 'EOF') {
+                args.push(this.parseCallArg());
+                if (!this.match(',')) break;
+              }
               this.consume(')');
-              if (initExpr) ctorInits.push({ field: fName, expr: initExpr });
+              ctorInits.push({ field: fName, args });
             } else if (this.match('{')) {
-              const initExpr = this.peek().value === '}' ? null : this.parseExpression();
+              const args: ExprNode[] = [];
+              while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+                args.push(this.parseCallArg());
+                if (!this.match(',')) break;
+              }
               this.consume('}');
-              if (initExpr) ctorInits.push({ field: fName, expr: initExpr });
+              ctorInits.push({ field: fName, args });
             }
           } while (this.match(','));
         }
@@ -397,19 +526,38 @@ export class CppParser {
         continue;
       }
 
-      let defExpr: ExprNode | null = null;
-      if (this.match('=')) defExpr = this.parseExpression();
-      fields.push({ typeSpec: fType, name: firstMember, defaultExpr: defExpr });
+      const parseFieldOne = (fieldName: string) => {
+        const arraySizes: Array<ExprNode | null> = [];
+        while (this.match('[')) {
+          const sz = this.peek().value === ']' ? null : this.parseExpression();
+          this.consume(']');
+          arraySizes.push(sz);
+        }
+        let defExpr: ExprNode | InitListExpr | null = null;
+        if (this.match('=')) {
+          defExpr = this.peek().value === '{' ? this.parseInitList() : this.parseExpression();
+        } else if (this.peek().value === '{') {
+          defExpr = this.parseInitList();
+        }
+        fields.push({
+          typeSpec: fType,
+          name: fieldName,
+          defaultExpr: defExpr,
+          ...(arraySizes.length > 0 ? { arraySizes } : {}),
+        });
+      };
+
+      parseFieldOne(firstMember);
       while (this.match(',')) {
         const nextField = String(this.consume().value);
-        let nextDef: ExprNode | null = null;
-        if (this.match('=')) nextDef = this.parseExpression();
-        fields.push({ typeSpec: fType, name: nextField, defaultExpr: nextDef });
+        parseFieldOne(nextField);
       }
       this.consume(';');
     }
     this.consume('}');
-    this.match(';');
+    if (!outerPrefix) {
+      // Top-level or block callers handle optional ';' or trailing declarators.
+    }
     return { kind: 'StructDecl', name, fields, methods, line };
   }
 
@@ -564,7 +712,20 @@ export class CppParser {
     }
 
     if (tok.value === 'struct' || tok.value === 'class') {
-      this.localStructs.push(this.parseStructDecl());
+      const sDecl = this.parseStructDecl();
+      this.localStructs.push(sDecl);
+      if (this.peek().value !== ';' && this.peek().type === 'IDENT') {
+        const tSpec: TypeSpec = {
+          base: sDecl.name,
+          args: [],
+          isRef: false,
+          isConst: false,
+          cppType: sDecl.name,
+        };
+        const firstVar = String(this.consume().value);
+        return this.parseVarDeclRest(tSpec, firstVar, sDecl.line, true);
+      }
+      this.match(';');
       return { kind: 'EmptyStmt', line: tok.line };
     }
 
@@ -789,7 +950,7 @@ export class CppParser {
     if (this.peek().type === 'OP' && this.match('?')) {
       const thenExpr = this.parseCommaExpression();
       this.consume(':');
-      const elseExpr = this.parseTernary();
+      const elseExpr = this.parseAssignment();
       return { kind: 'TernaryExpr', cond, thenExpr, elseExpr, line: cond.line };
     }
     return cond;
@@ -1059,7 +1220,7 @@ export class CppParser {
     // Type constructor expression: vector<int>(m, 0), pair<int, int>(a, b), Node{1, 2}
     if (
       this.isTypeStart() &&
-      ['(', '<', '{'].includes(String(this.peek(1).value))
+      ['(', '<', '{', '::'].includes(String(this.peek(1).value))
     ) {
       const typeSpec = this.parseType();
       let args: ExprNode[] | null = null;

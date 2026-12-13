@@ -34,13 +34,13 @@ function readAtom(raw: string, vars: Record<string, number>, pool: readonly Trac
   if (/^'(?:\\.|[^'])'$/.test(t)) return t.slice(1, -1);
   if (/^"[^"]*"$/.test(t)) return t.slice(1, -1);
   const sz = t.match(/^(?:\(int\)\s*)?([a-zA-Z_]\w*)\.size\(\)$/);
-  if (sz) {
+  if (sz && Object.hasOwn(vars, sz[1])) {
     const v = pool[vars[sz[1]]];
     if (v?.kind === 'array') return getArrayLength(v);
     if (v?.kind === 'primitive' && typeof v.value === 'string') return v.value.length;
   }
   const idx = t.match(/^([a-zA-Z_]\w*)\[([^\]]+)\]$/);
-  if (idx) {
+  if (idx && Object.hasOwn(vars, idx[1])) {
     const arr = pool[vars[idx[1]]];
     const iVal = evalSimpleMath(idx[2], vars, pool);
     if (typeof iVal === 'number' && Number.isInteger(iVal)) {
@@ -52,6 +52,7 @@ function readAtom(raw: string, vars: Record<string, number>, pool: readonly Trac
       }
     }
   }
+  if (!Object.hasOwn(vars, t)) return null;
   const v = pool[vars[t]];
   return v?.kind === 'primitive' ? v.value : null;
 }

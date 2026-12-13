@@ -336,7 +336,7 @@ test('exportPresentation computes dynamic recursion camera, progressive active-f
   assert.ok(snap.codeLines.some((l) => l.isCurrent));
 
   const html = buildInteractivePresentationHtml({
-    slides: [{ ...snap, svgMarkup: '<svg viewBox="0 0 100 100"></svg>', svgWidth: 100, svgHeight: 100 }],
+    slides: [{ ...snap, narration: '<datos> con & y </script>', svgMarkup: '<svg viewBox="0 0 100 100"></svg>', svgWidth: 100, svgHeight: 100 }],
     title: 'fib_memo',
     locale: 'es',
     theme: 'dark',
@@ -350,4 +350,8 @@ test('exportPresentation computes dynamic recursion camera, progressive active-f
   assert.ok(html.includes('data-style="manim"'));
   assert.ok(html.includes('VisualMania'));
   assert.ok(html.includes('0.25x'));
+  assert.equal(html.includes('<datos>'), false);
+  assert.equal(html.includes('innerHTML'), false);
+  assert.equal(html.match(/<\/script>/gi)?.length, 1);
+  assert.ok(html.includes('data:image/svg+xml'));
 });

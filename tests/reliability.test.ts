@@ -8,6 +8,88 @@ import { extraInputs } from '../src/oie/caseInputs';
 import bank from '../src/oie/nativeCases.json';
 import { VERSUS_PRESETS } from '../src/components/VersusWorkbench';
 import { CPP_PRESETS } from '../src/presets/cppPresets';
+import { attachTraceZram } from '../src/types/traceZram';
+import { parseVizDirectives } from '../src/engines/directives';
+import { decodeShareHash, encodeShareHash } from '../src/utils/urlShare';
+import { createTraceRunner } from '../src/workers/traceClient';
+import lz from 'lz-string';
+
+test('share codec preserves legacy links across dictionary widths and rejects oversized decoded text', async () => {
+  const sample = { l: 'cpp' as const, c: 'á😀\n', i: '123', s: 7, p: 'demo' };
+  const legacy = (value: unknown) => '#vm=' + lz.compressToEncodedURIComponent(JSON.stringify(value));
+  for (const n of [1, 15, 127, 1024, 4096]) {
+    const c = Array.from({ length: n }, (_, i) => String.fromCharCode((i * 197 + i * i) % 512)).join('');
+    const item = { ...sample, c: sample.c + c };
+    assert.deepEqual(await decodeShareHash(legacy(item)), item);
+  }
+  const big = { ...sample, c: 'a'.repeat(200001) };
+  assert.ok(legacy(big).length < 12004);
+  assert.equal(await decodeShareHash(legacy(big)), null);
+  await assert.rejects(encodeShareHash(big), /too large/);
+  assert.equal(await decodeShareHash(legacy({ ...sample, i: [] })), null);
+  assert.equal(await decodeShareHash(legacy(sample).slice(0, -4)), null);
+});
+
+test('directive names and options cannot select inherited properties', () => {
+  const [directive] = parseVizDirectives('// @viz constructor(a, __proto__=[x], constructor=y, left=i)');
+  assert.equal(directive.type, 'array_pointers');
+  assert.deepEqual(directive.options, { left: 'i' });
+});
+
+test('a timeout terminates the C++ or fast Python worker and a new run gets a fresh worker', async (t) => {
+  const original = globalThis.Worker;
+  const terminated: number[] = [];
+  let created = 0;
+  Object.assign(globalThis, { Worker: class {
+    id = ++created;
+    postMessage() {}
+    terminate() { terminated.push(this.id); }
+  } });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const runner = createTraceRunner();
+  try {
+    for (const language of ['cpp', 'python'] as const) {
+      const request = runner.run(language, language === 'cpp' ? 'int main(){}' : 'print(1)', '', { maxSteps: 10, memoryMiB: 1 });
+      t.mock.timers.tick(15000);
+      assert.equal((await request).status, 'timeout');
+      const next = runner.run(language, '', '', { maxSteps: 10, memoryMiB: 1 });
+      runner.cancel();
+      assert.equal((await next).status, 'aborted');
+    }
+    assert.deepEqual(terminated, [1, 2, 3, 4]);
+  } finally {
+    runner.dispose();
+    globalThis.Worker = original;
+  }
+});
+
+test('ZRAM rejects invalid page lengths before restoring steps and can retry', async () => {
+  const trace = executeCppTrace('int main(){for(int i=0;i<60;i++){cout<<i;}}');
+  const zram = attachTraceZram(trace, { minSteps: 1, pageSize: 32, autoCompress: false });
+  assert.ok(zram);
+  const original = globalThis.DecompressionStream;
+  const expected = trace.steps[40];
+  await zram.compressAllCold(0, 1);
+  try {
+    for (const length of [1, 1024 * 1024]) {
+      globalThis.DecompressionStream = class extends TransformStream {
+        constructor() {
+          super({ transform(_, controller) { controller.enqueue(new Uint8Array(length)); } });
+        }
+      } as unknown as typeof DecompressionStream;
+      await assert.rejects(zram.ensureStepHot(40), {
+        message: length === 1 ? 'Truncated ZRAM page' : 'ZRAM page exceeds original size',
+      });
+      assert.equal(trace.steps[40], undefined);
+      assert.equal(zram.isStepHot(40), false);
+    }
+  } finally {
+    globalThis.DecompressionStream = original;
+  }
+  await zram.ensureStepHot(40);
+  assert.deepEqual(trace.steps[40], JSON.parse(JSON.stringify(expected)));
+  zram.dispose();
+});
 
 test('unsigned comparisons, assignments, sizes and decimal rounding in both overflow modes', () => {
   for (const strictIntOverflow of [true,false]) {

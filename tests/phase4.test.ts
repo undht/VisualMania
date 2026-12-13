@@ -23,7 +23,7 @@ test('Service worker is subpath-safe and resilient when py-sandbox.html is omitt
   const sw = readFileSync('public/sw.js', 'utf8');
   assert.equal(sw.includes("parsed.pathname.startsWith('/assets/')"), false);
   assert.equal(sw.includes('ASSETS_PREFIX'), true);
-  assert.equal(sw.includes("cache.add('./py-sandbox.html')"), true);
+  assert.ok(sw.includes("'./py-sandbox.html'") && sw.includes('Promise.allSettled'));
 });
 
 test('wrangler.oie.jsonc and OIE self-hosting guide are configured cleanly', () => {

@@ -1,5 +1,5 @@
 import type { ArrayValue, CallGraphNode, DetectedView, VizDirective } from '../../types/trace';
-import { readArrayElements, type ValuePoolBuilder } from '../../types/traceHelpers';
+import { getArrayLength, readArrayElements, type ValuePoolBuilder } from '../../types/traceHelpers';
 
 const GRID_VAR_NAME_RE =
   /^(maze|board|tablero|bosque|forest|mapa|map|cuadricula|grid|campo|field|laberinto|lab|matriz|matrix|mat|terreno|ciudad|city|isla|island|plano|canvas|mundo|world|sala|room|nivel|level|arena|juego|game)$/i;
@@ -162,12 +162,51 @@ export function detectVisualizationViews(
     }
   }
 
+  const expandedStructFields: Array<[string, number]> = [];
   for (const [name, vid] of seenVarVids.entries()) {
     if (usedTargets.has(name)) continue;
     const val = pool.get(vid);
-    if (!val) continue;
+    if (!val || val.kind !== 'struct') continue;
+    const stack: Array<{ prefix: string; structVid: number; depth: number }> = [{ prefix: name, structVid: vid, depth: 0 }];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur.depth >= 4) continue;
+      const stVal = pool.get(cur.structVid);
+      if (!stVal || stVal.kind !== 'struct') continue;
+      for (const [field, fieldVid] of Object.entries(stVal.fields)) {
+        const fullFieldName = `${cur.prefix}.${field}`;
+        expandedStructFields.push([fullFieldName, fieldVid]);
+        const fv = pool.get(fieldVid);
+        if (fv && fv.kind === 'struct') {
+          stack.push({ prefix: fullFieldName, structVid: fieldVid, depth: cur.depth + 1 });
+        }
+      }
+    }
+  }
+  for (const [fullFieldName, fieldVid] of expandedStructFields) {
+    const existingVid = seenVarVids.get(fullFieldName);
+    if (existingVid === undefined) {
+      seenVarVids.set(fullFieldName, fieldVid);
+    } else {
+      const existingVal = pool.get(existingVid);
+      const nextVal = pool.get(fieldVid);
+      if (
+        existingVal?.kind === 'array' &&
+        nextVal?.kind === 'array' &&
+        getArrayLength(nextVal) > getArrayLength(existingVal)
+      ) {
+        seenVarVids.set(fullFieldName, fieldVid);
+      }
+    }
+  }
+
+  for (const [name, vid] of seenVarVids.entries()) {
+    if (usedTargets.has(name)) continue;
+    const val = pool.get(vid);
+    if (!val || val.kind === 'struct') continue;
+    const leafName = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name;
     if (val.kind === 'array') {
-      if (val.is2D && /^(trie)$/i.test(name)) {
+      if (val.is2D && /^(trie)$/i.test(leafName)) {
         views.push({
           id: `auto_trie_${name}`,
           type: 'trie',
@@ -177,8 +216,8 @@ export function detectVisualizationViews(
           title: name,
         });
       } else if (
-        isCharGridArray(name, val, pool, mutated2DVars) ||
-        (val.is2D && NUMERIC_MAZE_NAME_RE.test(name))
+        isCharGridArray(leafName, val, pool, mutated2DVars) ||
+        (val.is2D && NUMERIC_MAZE_NAME_RE.test(leafName))
       ) {
         views.push({
           id: `auto_grid_${name}`,
@@ -188,7 +227,7 @@ export function detectVisualizationViews(
           options: {},
           title: name,
         });
-      } else if (val.is2D && /^(dp|lcs|grid)$/i.test(name)) {
+      } else if (val.is2D && /^(dp|lcs|grid)$/i.test(leafName)) {
         views.push({
           id: `auto_dp_${name}`,
           type: 'dp_table',
@@ -197,7 +236,7 @@ export function detectVisualizationViews(
           options: {},
           title: name,
         });
-      } else if (val.is2D && /^(adj|graph|g)$/i.test(name)) {
+      } else if (val.is2D && /^(adj|graph|g)$/i.test(leafName)) {
         views.push({
           id: `auto_graph_${name}`,
           type: 'graph',
@@ -206,7 +245,7 @@ export function detectVisualizationViews(
           options: {},
           title: name,
         });
-      } else if (!val.is2D && /^(parent|par|dsu)$/i.test(name)) {
+      } else if (!val.is2D && /^(parent|par|dsu)$/i.test(leafName)) {
         views.push({
           id: `auto_ufds_${name}`,
           type: 'ufds',
@@ -215,7 +254,7 @@ export function detectVisualizationViews(
           options: {},
           title: name,
         });
-      } else if (!val.is2D && /^(bit|fenwick)$/i.test(name)) {
+      } else if (!val.is2D && /^(bit|fenwick)$/i.test(leafName)) {
         views.push({
           id: `auto_bit_${name}`,
           type: 'segment_tree',
@@ -224,7 +263,7 @@ export function detectVisualizationViews(
           options: { mode: 'fenwick' },
           title: name,
         });
-      } else if (!val.is2D && /^(is_prime|sieve|criba|primes?|primos?)$/i.test(name)) {
+      } else if (!val.is2D && /^(is_prime|sieve|criba|primes?|primos?)$/i.test(leafName)) {
         views.push({
           id: `auto_sieve_${name}`,
           type: 'math_sieve',
@@ -244,7 +283,7 @@ export function detectVisualizationViews(
         });
       }
       usedTargets.add(name);
-    } else if (val.kind === 'primitive' && /^(mask|bitmask)$/i.test(name)) {
+    } else if (val.kind === 'primitive' && /^(mask|bitmask)$/i.test(leafName)) {
       views.push({
         id: `auto_mask_${name}`,
         type: 'bitmask',

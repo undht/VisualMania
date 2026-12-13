@@ -23,8 +23,8 @@ export const PanelHeader = React.memo(function PanelHeader({
   const locale = useWorkbenchStore((s) => s.locale);
 
   return (
-    <div className="h-9 shrink-0 bg-elevated border-b border-subtle px-2.5 flex items-center justify-between gap-2 select-none">
-      <div className="flex items-center gap-1.5 min-w-0">
+    <div className="min-h-9 shrink-0 bg-elevated border-b border-subtle px-2.5 py-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 select-none">
+      <div className="flex items-center gap-1.5 min-w-0 max-w-full">
         {icon && (
           <span className="shrink-0 flex items-center" style={{ color: 'var(--accent-run)' }}>
             {icon}
@@ -38,7 +38,7 @@ export const PanelHeader = React.memo(function PanelHeader({
         )}
       </div>
 
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1 min-w-0 max-w-full overflow-x-auto">
         {rightSlot}
         {onToggleMaximize && (
           <button

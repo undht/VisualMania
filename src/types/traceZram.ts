@@ -47,7 +47,8 @@ export function hasNativeCompressionStream(): boolean {
 
 async function runByteStream(
   input: Uint8Array,
-  transform: TransformStream<Uint8Array, Uint8Array>
+  transform: TransformStream<Uint8Array, Uint8Array>,
+  expectedBytes?: number
 ): Promise<Uint8Array> {
   const writer = transform.writable.getWriter();
   const reader = transform.readable.getReader();
@@ -65,13 +66,25 @@ async function runByteStream(
       const { value, done } = await reader.read();
       if (done) break;
       if (value && value.byteLength > 0) {
+        if (expectedBytes !== undefined && totalLen + value.byteLength > expectedBytes) {
+          const error = new Error('ZRAM page exceeds original size');
+          await reader.cancel(error).catch(() => {});
+          throw error;
+        }
         chunks.push(value);
         totalLen += value.byteLength;
       }
     }
   })();
 
-  await Promise.all([writePromise, readPromise]);
+  // Cancelling an oversized read can also reject writer.close(). Let both
+  // sides settle so that the secondary close error cannot mask the cause.
+  const [read, write] = await Promise.allSettled([readPromise, writePromise]);
+  if (read.status === 'rejected') throw read.reason;
+  if (write.status === 'rejected') throw write.reason;
+  if (expectedBytes !== undefined && totalLen !== expectedBytes) {
+    throw new Error('Truncated ZRAM page');
+  }
 
   const out = new Uint8Array(totalLen);
   let offset = 0;
@@ -103,12 +116,12 @@ async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
   return runByteStream(input, stream);
 }
 
-async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
+async function inflateBytes(input: Uint8Array, expectedBytes: number): Promise<Uint8Array> {
   const stream = new DecompressionStream(getZramFormat()) as unknown as TransformStream<
     Uint8Array,
     Uint8Array
   >;
-  return runByteStream(input, stream);
+  return runByteStream(input, stream, expectedBytes);
 }
 
 function encodeMilestone(m: TraceStep['milestone']): number {
@@ -146,7 +159,10 @@ export function attachTraceZram(
     return trace.zram;
   }
 
-  const pageSize = Math.max(16, options?.pageSize ?? ZRAM_PAGE_SIZE);
+  // Page-local replay needs its initial keyframe even if the previous page is cold.
+  const interval = Math.max(1, trace.keyframeInterval || 1);
+  const requestedSize = Math.max(16, options?.pageSize ?? ZRAM_PAGE_SIZE);
+  const pageSize = Math.ceil(requestedSize / interval) * interval;
   const maxHotPages = Math.max(1, options?.maxHotPages ?? ZRAM_DEFAULT_MAX_HOT_PAGES);
   const totalPages = Math.ceil(n / pageSize);
 
@@ -244,7 +260,7 @@ export function attachTraceZram(
     }
   };
 
-  const evictColdPages = (keepStepIndex: number, limit = maxHotPages): void => {
+  const evictColdPages = (keepStepIndex: number, limit = maxHotPages, loadingPage = -1): void => {
     if (disposed) return;
     const clamped = Math.max(0, Math.min(n - 1, keepStepIndex));
     const keepPage = Math.floor(clamped / pageSize);
@@ -255,7 +271,7 @@ export function attachTraceZram(
     if (hotPages.length <= cap) return;
 
     const candidates = hotPages
-      .filter((p) => p.index !== keepPage)
+      .filter((p) => p.index !== keepPage && p.index !== loadingPage)
       .sort((a, b) => a.lastUsed - b.lastUsed);
 
     let excess = hotPages.length - cap;
@@ -278,7 +294,7 @@ export function attachTraceZram(
     }
   };
 
-  const ensureStepHot = async (stepIndex: number): Promise<void> => {
+  const ensureStepHot = async (stepIndex: number, speculative = false): Promise<void> => {
     if (disposed || n === 0) return;
     const clamped = Math.max(0, Math.min(n - 1, stepIndex));
     const pageIdx = Math.floor(clamped / pageSize);
@@ -286,8 +302,6 @@ export function attachTraceZram(
     if (!page) return;
 
     page.lastUsed = ++tick;
-    pinnedPageIdx = pageIdx;
-
     if (page.hot) return;
     if (page.hydrating) {
       await page.hydrating;
@@ -296,9 +310,19 @@ export function attachTraceZram(
 
     const work = (async () => {
       if (disposed || !page.compressed) return;
-      const raw = await inflateBytes(page.compressed);
+      const raw = await inflateBytes(page.compressed, page.rawBytes);
       if (disposed) return;
       const parsed = JSON.parse(textDecoder.decode(raw)) as SerializedZramPage;
+      // Check the whole page against resident metadata before restoring any step.
+      if (!Array.isArray(parsed?.s) || parsed.s.length !== page.end - page.start ||
+          !Array.isArray(parsed.k) || parsed.k.length !== page.keyframeIndices.length ||
+          parsed.s.some((step, i) => !Array.isArray(step?.mutations) ||
+            step.line !== stepLines[page.start + i] || step.io?.stdoutLen !== stdoutLens[page.start + i]) ||
+          parsed.k.some((pair, i) => !Array.isArray(pair) || pair.length !== 2 ||
+            pair[0] !== page.keyframeIndices[i] || pair[1]?.stepIndex !== pair[0] ||
+            !Array.isArray(pair[1].callStack))) {
+        throw new Error('Invalid ZRAM page');
+      }
       for (let i = 0; i < parsed.s.length; i++) {
         trace.steps[page.start + i] = parsed.s[i];
       }
@@ -314,7 +338,9 @@ export function attachTraceZram(
     page.hydrating = work;
     await work;
     if (!disposed) {
-      evictColdPages(clamped);
+      // Reading a page for a search, export or pending jump does not select it.
+      // Keep the displayed page until the store commits its new position.
+      evictColdPages(pinnedPageIdx * pageSize, maxHotPages, speculative ? -1 : pageIdx);
     }
   };
 
@@ -326,23 +352,24 @@ export function attachTraceZram(
     if (!page) return;
 
     page.lastUsed = ++tick;
-    pinnedPageIdx = pageIdx;
+    if (pinnedPageIdx !== pageIdx) evictColdPages(clamped);
+    if (maxHotPages <= 1) return;
 
     const offset = clamped - page.start;
     if (offset >= pageSize / 2 && pageIdx + 1 < pages.length && !pages[pageIdx + 1].hot) {
-      void ensureStepHot((pageIdx + 1) * pageSize);
+      void ensureStepHot((pageIdx + 1) * pageSize, true).catch(() => {});
     } else if (offset < pageSize / 2 && pageIdx - 1 >= 0 && !pages[pageIdx - 1].hot) {
-      void ensureStepHot((pageIdx - 1) * pageSize);
+      void ensureStepHot((pageIdx - 1) * pageSize, true).catch(() => {});
     }
   };
 
   const compressAllCold = (keepStepIndex: number, limit = maxHotPages): Promise<void> => {
+    pinnedPageIdx = Math.floor(Math.max(0, Math.min(n - 1, keepStepIndex)) / pageSize);
     activeCompressionPass = activeCompressionPass.then(async () => {
       if (disposed || n === 0) return;
       const clampedKeep = Math.max(0, Math.min(n - 1, keepStepIndex));
       const center = Math.floor(clampedKeep / pageSize);
       const effectiveMaxHot = Math.max(1, limit);
-      pinnedPageIdx = center;
 
       const keptSet = new Set<number>([center]);
       if (effectiveMaxHot >= 2 && center + 1 < totalPages) keptSet.add(center + 1);
@@ -374,7 +401,7 @@ export function attachTraceZram(
       }
 
       if (!disposed) {
-        evictColdPages(clampedKeep, effectiveMaxHot);
+        evictColdPages(pinnedPageIdx * pageSize, effectiveMaxHot);
       }
     });
     return activeCompressionPass;

@@ -21,6 +21,22 @@ export function translateError(
   const msg = rawMessage.trim();
   const en = locale === 'en';
 
+  if (/^Unsupported (?:integer operator|operator|method|function|statement|expression|feature|syntax)\b/i.test(msg)) {
+    const operation = msg.match(/'([^']+)'/)?.[1];
+    return {
+      headline: (en ? 'Interpreter limitation' : 'Limitación del intérprete') +
+        (operation ? ' · ' + operation : ''),
+      explanation: en
+        ? 'VisualMania cannot trace this operation. It may still be valid in your compiler.'
+        : 'VisualMania no puede visualizar esta operación. Puede ser válida en tu compilador.',
+      fixHint: en
+        ? 'Try an equivalent expression or run the original code in your compiler.'
+        : 'Prueba una expresión equivalente o ejecuta el código original en tu compilador.',
+      line,
+      raw: msg,
+    };
+  }
+
   if (kind === 'step_limit') {
     return {
       headline: en

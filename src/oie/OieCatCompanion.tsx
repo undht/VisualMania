@@ -57,7 +57,7 @@ export const OieCatCompanion = React.memo(function OieCatCompanion({
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
-      return window.localStorage.getItem(COLLAPSED_KEY) === '1';
+      return window.localStorage.getItem(COLLAPSED_KEY) !== '0';
     } catch {
       return false;
     }

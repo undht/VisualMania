@@ -141,6 +141,11 @@ export type TraceValue =
   | NdArrayValue
   | DataFrameValue;
 
+export interface FrameAliasTarget {
+  frameId?: string;
+  path: string[];
+}
+
 export interface CompactCallFrame {
   frameId: string;
   functionName: string;
@@ -148,12 +153,23 @@ export interface CompactCallFrame {
   args: Record<string, number>;
   locals: Record<string, number>;
   returnValueVid?: number;
+  selfOwner?: FrameAliasTarget;
+  refAliases?: Record<string, FrameAliasTarget>;
 }
 
 export interface KeyframeSnapshot {
   stepIndex: number;
   globals: Record<string, number>;
   callStack: CompactCallFrame[];
+}
+
+export interface FrameStateUpdate {
+  frameIndex: number;
+  removedLocals?: string[];
+  removedArgs?: string[];
+  argUpdates?: Record<string, number>;
+  localUpdates?: Record<string, number>;
+  returnValueVid?: number;
 }
 
 export interface StepStateDiff {
@@ -166,6 +182,7 @@ export interface StepStateDiff {
   topFrameArgUpdates?: Record<string, number>;
   topFrameLocalUpdates?: Record<string, number>;
   topFrameReturnVid?: number;
+  frameUpdates?: FrameStateUpdate[];
 }
 
 export interface MutationRecord {
@@ -195,6 +212,17 @@ export type StepEventType =
   | 'io_read'
   | 'io_write';
 
+export type AccessOperation = 'read' | 'write' | 'return' | 'output';
+
+export interface TraceAccessEvent {
+  target: string;
+  frameId?: string;
+  op: AccessOperation;
+  indices?: number[];
+  range?: [number, number];
+  valueSummary?: string;
+}
+
 export interface TraceStep {
   stepIndex: number;
   line: number;
@@ -202,6 +230,7 @@ export interface TraceStep {
   eventType: StepEventType;
   diff: StepStateDiff;
   mutations: MutationRecord[];
+  accesses?: TraceAccessEvent[];
   io: IoSnapshot;
   narration: NarrationEvent;
   milestone?: 'call' | 'return' | 'output';
@@ -237,7 +266,8 @@ export type ViewType =
   | 'grid_maze'
   | 'tree_list'
   | 'trie'
-  | 'dataframe';
+  | 'dataframe'
+  | 'sparse_table';
 
 export interface InteractiveExchange {
   stepIndex: number;
