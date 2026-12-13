@@ -10,6 +10,7 @@ import type {
   TraceValue,
 } from '../types/trace';
 import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
+import { resolveStructureVid } from './structures/extractor';
 import { ZoomControls, ZoomableSurface } from './ZoomControls';
 import { useZoomPan } from './useZoomPan';
 
@@ -60,9 +61,12 @@ const HeapTreeView = React.memo(function HeapTreeView({
   }
   const nodes = allNodes.slice(0, MAX_HEAP_NODES);
   const hiddenCount = allNodes.length - nodes.length;
+  const labels = nodes.map((vid) => formatTraceValueShort(valuePool, vid));
+  const maxLabelLen = Math.max(2, ...labels.map((s) => s.length));
+  const minSlotW = maxLabelLen > 5 ? 90 : 70;
 
   const depth = Math.floor(Math.log2(nodes.length)) + 1;
-  const svgW = Math.max(280, Math.pow(2, depth - 1) * 70);
+  const svgW = Math.max(280, Math.pow(2, depth - 1) * minSlotW);
   const svgH = depth * 58 + 20;
 
   const coords = nodes.map((_, idx) => {
@@ -86,46 +90,56 @@ const HeapTreeView = React.memo(function HeapTreeView({
       {nodes.map((_, idx) => {
         if (idx === 0) return null;
         const p = Math.floor((idx - 1) / 2);
-        const R = 18;
-        const dx = coords[idx].x - coords[p].x;
-        const dy = coords[idx].y - coords[p].y;
-        const dist = Math.hypot(dx, dy) || 1;
-        if (dist <= R * 2) return null;
-        const ux = dx / dist;
-        const uy = dy / dist;
         return (
           <line
             key={`e_${idx}`}
-            x1={coords[p].x + ux * R}
-            y1={coords[p].y + uy * R}
-            x2={coords[idx].x - ux * R}
-            y2={coords[idx].y - uy * R}
+            x1={coords[p].x}
+            y1={coords[p].y}
+            x2={coords[idx].x}
+            y2={coords[idx].y}
             stroke="var(--border-active)"
             strokeWidth="1.5"
           />
         );
       })}
-      {nodes.map((vid, idx) => (
-        <g key={`n_${idx}`} transform={`translate(${coords[idx].x}, ${coords[idx].y})`}>
-          <circle r={18} fill="var(--bg-panel)" />
-          <circle
-            r={18}
-            fill={idx === 0 ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-panel)'}
-            stroke={idx === 0 ? '#3B82F6' : 'var(--border-subtle)'}
-            strokeWidth={idx === 0 ? 2 : 1.5}
-          />
-          <text
-            textAnchor="middle"
-            dy="4"
-            fontSize="11"
-            fontFamily="Inter, system-ui, sans-serif"
-            fontWeight="600"
-            fill="var(--text-primary)"
-          >
-            {formatTraceValueShort(valuePool, vid)}
-          </text>
-        </g>
-      ))}
+      {nodes.map((_, idx) => {
+        const full = labels[idx];
+        const text = full.length > 11 ? `${full.slice(0, 10)}…` : full;
+        const pillW = Math.max(36, Math.min(88, text.length * 7 + 14));
+        return (
+          <g key={`n_${idx}`} transform={`translate(${coords[idx].x}, ${coords[idx].y})`}>
+            <title>{full}</title>
+            <rect
+              x={-pillW / 2}
+              y={-15}
+              width={pillW}
+              height={30}
+              rx={14}
+              fill="var(--bg-panel)"
+            />
+            <rect
+              x={-pillW / 2}
+              y={-15}
+              width={pillW}
+              height={30}
+              rx={14}
+              fill={idx === 0 ? 'rgba(59, 130, 246, 0.14)' : 'var(--bg-panel)'}
+              stroke={idx === 0 ? '#3B82F6' : 'var(--border-subtle)'}
+              strokeWidth={idx === 0 ? 2 : 1.5}
+            />
+            <text
+              textAnchor="middle"
+              dy="4"
+              fontSize="11"
+              fontFamily="Inter, system-ui, sans-serif"
+              fontWeight="600"
+              fill="var(--text-primary)"
+            >
+              {text}
+            </text>
+          </g>
+        );
+      })}
       </svg>
     </div>
   );
@@ -155,19 +169,21 @@ const LinearContainerView = React.memo(function LinearContainerView({
       <div className="flex flex-col-reverse items-center gap-1 py-1">
         {elems.map((vid, idx) => {
           const isTop = idx === elems.length - 1;
+          const label = formatTraceValueShort(valuePool, vid);
           return (
             <div
               key={idx}
-              className="w-28 h-7 px-2.5 rounded border font-mono text-xs font-semibold tabular-nums flex items-center justify-between"
+              title={label}
+              className="min-w-[7rem] max-w-[14rem] h-7 px-2.5 rounded border font-mono text-xs font-semibold tabular-nums flex items-center justify-between gap-2 overflow-hidden"
               style={{
                 backgroundColor: isTop ? 'rgba(59, 130, 246, 0.12)' : 'var(--bg-panel)',
                 borderColor: isTop ? '#3B82F6' : 'var(--border-subtle)',
                 color: 'var(--text-primary)',
               }}
             >
-              <span>{formatTraceValueShort(valuePool, vid)}</span>
+              <span className="truncate">{label}</span>
               {isTop && (
-                <span className="text-[9px] uppercase" style={{ color: '#3B82F6' }}>
+                <span className="text-[9px] uppercase shrink-0" style={{ color: '#3B82F6' }}>
                   TOP
                 </span>
               )}
@@ -283,12 +299,14 @@ const BitsetView = React.memo(function BitsetView({ val }: { val: BitsetValue })
 export interface StlContainerVisualizerProps {
   viewId: string;
   varName: string;
+  options?: Record<string, string | number | boolean | string[]>;
   isMaximized?: boolean;
 }
 
 export default React.memo(function StlContainerVisualizer({
   viewId,
   varName,
+  options = {},
   isMaximized = false,
 }: StlContainerVisualizerProps) {
   const locale = useWorkbenchStore((s) => s.locale);
@@ -305,24 +323,32 @@ export default React.memo(function StlContainerVisualizer({
         contentRef.current.style.transform = `translate3d(${s.tx}px, ${s.ty}px, 0) scale(${s.scale})`;
       }
     }, []),
-    resetKey: varName,
+    resetKey: viewId,
   });
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
-  const vid = resolved?.activeVarVids[varName];
+  const ownerFrameId = options.ownerFrameId as string | number | undefined;
+  const vid = resolveStructureVid(trace, resolved, varName, ownerFrameId);
   const val = vid !== undefined && trace ? trace.valuePool[vid] : undefined;
 
-  if (!trace || !resolved || !val) return null;
+  const matchesAccessTarget = (target: string): boolean =>
+    target === varName || target.endsWith(`.${varName}`) || varName.endsWith(`.${target}`);
+  const isWrite = Boolean(
+    resolved?.step.mutations.some((m) => matchesAccessTarget(m.variableName)) ||
+      resolved?.step.accesses?.some((a) => matchesAccessTarget(a.target) && a.op === 'write')
+  );
+  const isRead = Boolean(
+    resolved?.step.accesses?.some((a) => matchesAccessTarget(a.target) && a.op === 'read')
+  );
 
-  const isMutated = resolved.step.mutations.some((m) => m.variableName === varName);
-  const containerName = 'container' in val ? val.container : val.typeName;
+  const containerName = val ? ('container' in val ? val.container : val.typeName) : 'container';
   const emptyLabel = t(locale, 'viz.emptyContainer', { container: containerName });
   const headerTitle =
-    trace.language === 'python'
+    trace?.language === 'python'
       ? `${t(locale, 'viz.pyContainerTitle', { container: containerName })} · ${varName}`
       : `${t(locale, 'viz.stlTitle', { container: containerName })} · ${varName}`;
   const heapMeta =
-    val.kind === 'stl_heap'
+    val?.kind === 'stl_heap'
       ? extractHeapSubtitle(val.typeName, val.isMinHeap, t(locale, 'viz.customHeap'))
       : undefined;
 
@@ -331,39 +357,53 @@ export default React.memo(function StlContainerVisualizer({
       className={`h-full min-h-0 flex flex-col bg-panel overflow-hidden ${
         isMaximized ? 'rounded-lg border border-subtle' : ''
       }`}
-      style={isMutated ? { boxShadow: 'inset 0 0 0 1px #F67070' } : undefined}
+      style={
+        isWrite
+          ? { boxShadow: 'inset 0 0 0 1px #F59E0B' }
+          : isRead
+          ? { boxShadow: 'inset 0 0 0 1px #3B82F6' }
+          : undefined
+      }
     >
       <PanelHeader
         title={headerTitle}
         meta={heapMeta}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <ZoomControls
-            locale={locale}
-            zoomLabelRef={zoomLabelRef}
-            onZoomOut={() => zoomBy(1 / 1.25)}
-            onZoomIn={() => zoomBy(1.25)}
-            onReset={resetView}
-          />
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onReset={resetView}
+        />
+      </div>
 
       <ZoomableSurface viewportRef={viewportRef} contentRef={contentRef} className="p-2.5">
-        {val.kind === 'stl_heap' && (
-          <HeapTreeView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
+        {!trace || !resolved || !val ? (
+          <div className="h-full flex items-center justify-center text-xs font-mono text-muted py-6">
+            {t(locale, 'viz.stagePlaceholder')}
+          </div>
+        ) : (
+          <>
+            {val.kind === 'stl_heap' && (
+              <HeapTreeView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
+            )}
+            {val.kind === 'stl_linear' && (
+              <LinearContainerView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
+            )}
+            {val.kind === 'stl_associative' && (
+              <AssociativeContainerView
+                val={val}
+                valuePool={trace.valuePool}
+                emptyLabel={emptyLabel}
+              />
+            )}
+            {val.kind === 'bitset' && <BitsetView val={val} />}
+          </>
         )}
-        {val.kind === 'stl_linear' && (
-          <LinearContainerView val={val} valuePool={trace.valuePool} emptyLabel={emptyLabel} />
-        )}
-        {val.kind === 'stl_associative' && (
-          <AssociativeContainerView
-            val={val}
-            valuePool={trace.valuePool}
-            emptyLabel={emptyLabel}
-          />
-        )}
-        {val.kind === 'bitset' && <BitsetView val={val} />}
       </ZoomableSurface>
     </div>
   );

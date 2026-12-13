@@ -2,6 +2,7 @@ import type { TraceBudget } from '../engines/limits';
 import type {
   ArrayValue,
   CompactCallFrame,
+  FrameStateUpdate,
   KeyframeSnapshot,
   PrimitiveRole,
   PrimitiveValue,
@@ -421,6 +422,24 @@ export function cloneFrame(frame: CompactCallFrame): CompactCallFrame {
     args: { ...frame.args },
     locals: { ...frame.locals },
     returnValueVid: frame.returnValueVid,
+    ...(frame.selfOwner
+      ? {
+          selfOwner: {
+            ...(frame.selfOwner.frameId !== undefined ? { frameId: frame.selfOwner.frameId } : {}),
+            path: [...frame.selfOwner.path],
+          },
+        }
+      : {}),
+    ...(frame.refAliases
+      ? {
+          refAliases: Object.fromEntries(
+            Object.entries(frame.refAliases).map(([k, v]) => [
+              k,
+              { ...(v.frameId !== undefined ? { frameId: v.frameId } : {}), path: [...v.path] },
+            ])
+          ),
+        }
+      : {}),
   };
 }
 
@@ -464,35 +483,63 @@ export function computeStepDiff(
     diff.stackPushedFrames = nextStack.slice(commonLen).map(cloneFrame);
   }
 
-  if (nextStack.length > 0 && nextStack.length === commonLen) {
-    const prevTop = prevStack[commonLen - 1];
-    const nextTop = nextStack[commonLen - 1];
+  const frameUpdates: FrameStateUpdate[] = [];
+  for (let fi = 0; fi < commonLen; fi++) {
+    const prevF = prevStack[fi];
+    const nextF = nextStack[fi];
 
-    const removedLocals = Object.keys(prevTop.locals).filter(k => !(k in nextTop.locals));
-    if (removedLocals.length) diff.removedLocals = removedLocals;
+    const removedLocals = Object.keys(prevF.locals).filter((k) => !(k in nextF.locals));
+    const removedArgs = Object.keys(prevF.args).filter((k) => !(k in nextF.args));
+
     const argUpdates: Record<string, number> = {};
     let hasArgUpdates = false;
-    for (const k of Object.keys(nextTop.args)) {
-      if (prevTop.args[k] !== nextTop.args[k]) {
-        argUpdates[k] = nextTop.args[k];
+    for (const k of Object.keys(nextF.args)) {
+      if (prevF.args[k] !== nextF.args[k]) {
+        argUpdates[k] = nextF.args[k];
         hasArgUpdates = true;
       }
     }
-    if (hasArgUpdates) diff.topFrameArgUpdates = argUpdates;
 
     const localUpdates: Record<string, number> = {};
     let hasLocalUpdates = false;
-    for (const k of Object.keys(nextTop.locals)) {
-      if (prevTop.locals[k] !== nextTop.locals[k]) {
-        localUpdates[k] = nextTop.locals[k];
+    for (const k of Object.keys(nextF.locals)) {
+      if (prevF.locals[k] !== nextF.locals[k]) {
+        localUpdates[k] = nextF.locals[k];
         hasLocalUpdates = true;
       }
     }
-    if (hasLocalUpdates) diff.topFrameLocalUpdates = localUpdates;
 
-    if (prevTop.returnValueVid !== nextTop.returnValueVid && nextTop.returnValueVid !== undefined) {
-      diff.topFrameReturnVid = nextTop.returnValueVid;
+    const retChanged =
+      prevF.returnValueVid !== nextF.returnValueVid && nextF.returnValueVid !== undefined;
+
+    if (
+      removedLocals.length === 0 &&
+      removedArgs.length === 0 &&
+      !hasArgUpdates &&
+      !hasLocalUpdates &&
+      !retChanged
+    ) {
+      continue;
     }
+
+    if (nextStack.length > 0 && nextStack.length === commonLen && fi === commonLen - 1) {
+      if (removedLocals.length) diff.removedLocals = removedLocals;
+      if (removedArgs.length) diff.removedArgs = removedArgs;
+      if (hasArgUpdates) diff.topFrameArgUpdates = argUpdates;
+      if (hasLocalUpdates) diff.topFrameLocalUpdates = localUpdates;
+      if (retChanged) diff.topFrameReturnVid = nextF.returnValueVid;
+    } else {
+      const fu: FrameStateUpdate = { frameIndex: fi };
+      if (removedLocals.length) fu.removedLocals = removedLocals;
+      if (removedArgs.length) fu.removedArgs = removedArgs;
+      if (hasArgUpdates) fu.argUpdates = argUpdates;
+      if (hasLocalUpdates) fu.localUpdates = localUpdates;
+      if (retChanged) fu.returnValueVid = nextF.returnValueVid;
+      frameUpdates.push(fu);
+    }
+  }
+  if (frameUpdates.length > 0) {
+    diff.frameUpdates = frameUpdates;
   }
 
   return diff;
@@ -517,6 +564,28 @@ export function applyStepDiff(
   if (diff.stackPushedFrames && diff.stackPushedFrames.length > 0) {
     for (const frame of diff.stackPushedFrames) {
       callStack.push(cloneFrame(frame));
+    }
+  }
+
+  if (diff.frameUpdates) {
+    for (const fu of diff.frameUpdates) {
+      const target = callStack[fu.frameIndex];
+      if (!target) continue;
+      for (const k of fu.removedLocals ?? []) delete target.locals[k];
+      for (const k of fu.removedArgs ?? []) delete target.args[k];
+      if (fu.argUpdates) {
+        for (const [k, vid] of Object.entries(fu.argUpdates)) {
+          target.args[k] = vid;
+        }
+      }
+      if (fu.localUpdates) {
+        for (const [k, vid] of Object.entries(fu.localUpdates)) {
+          target.locals[k] = vid;
+        }
+      }
+      if (fu.returnValueVid !== undefined) {
+        target.returnValueVid = fu.returnValueVid;
+      }
     }
   }
 
@@ -810,4 +879,63 @@ export function formatTraceValueShort(
     case 'dataframe':
       return `${val.typeName}(${val.totalRows}×${val.totalCols})`;
   }
+}
+
+export function resolvePathVid(
+  valuePool: readonly TraceValue[],
+  rootVids: Record<string, number>,
+  dottedPath: string
+): number | undefined {
+  if (!dottedPath) return undefined;
+  if (Object.prototype.hasOwnProperty.call(rootVids, dottedPath)) {
+    return rootVids[dottedPath];
+  }
+  const parts = dottedPath.split('.');
+  let vid: number | undefined = Object.prototype.hasOwnProperty.call(rootVids, parts[0])
+    ? rootVids[parts[0]]
+    : undefined;
+  for (let i = 1; i < parts.length && vid !== undefined; i++) {
+    const val = valuePool[vid];
+    if (!val) return undefined;
+    const key = parts[i];
+    if (val.kind === 'struct' && Object.prototype.hasOwnProperty.call(val.fields, key)) {
+      vid = val.fields[key];
+    } else if (val.kind === 'pair' && (key === 'first' || key === 'second')) {
+      vid = key === 'first' ? val.firstVid : val.secondVid;
+    } else {
+      return undefined;
+    }
+  }
+  return vid;
+}
+
+export function resolveScopedPathVid(
+  trace: TracePayload | null,
+  resolved: ResolvedStepState | null,
+  dottedPath: string,
+  ownerFrameId?: string
+): number | undefined {
+  if (!trace || !resolved || !dottedPath) return undefined;
+  if (ownerFrameId === 'global') {
+    return resolvePathVid(trace.valuePool, resolved.globals, dottedPath);
+  }
+  if (ownerFrameId) {
+    const frame = resolved.callStack.find((f) => f.frameId === ownerFrameId);
+    if (frame) {
+      const fromLocals = resolvePathVid(trace.valuePool, frame.locals, dottedPath);
+      if (fromLocals !== undefined) return fromLocals;
+      const fromArgs = resolvePathVid(trace.valuePool, frame.args, dottedPath);
+      if (fromArgs !== undefined) return fromArgs;
+    }
+  }
+  const fromActive = resolvePathVid(trace.valuePool, resolved.activeVarVids, dottedPath);
+  if (fromActive !== undefined) return fromActive;
+  for (let i = resolved.callStack.length - 1; i >= 0; i--) {
+    const f = resolved.callStack[i];
+    const v =
+      resolvePathVid(trace.valuePool, f.locals, dottedPath) ??
+      resolvePathVid(trace.valuePool, f.args, dottedPath);
+    if (v !== undefined) return v;
+  }
+  return resolvePathVid(trace.valuePool, resolved.globals, dottedPath);
 }

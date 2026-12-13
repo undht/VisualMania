@@ -6,6 +6,7 @@ import type { TracePayload, TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
 import { ZoomControls } from './ZoomControls';
+import { resolveStructureVid } from './structures/extractor';
 import { useZoomPan } from './useZoomPan';
 
 const MAX_GRID_DIM = 32;
@@ -94,7 +95,9 @@ function computeGridFrame(
   const resolved = resolveStepState(trace, stepIndex);
   if (!resolved) return null;
   const pool = trace.valuePool;
-  const target = pool[resolved.activeVarVids[varName]];
+  const ownerFrameId = options.ownerFrameId as string | number | undefined;
+  const targetVid = resolveStructureVid(trace, resolved, varName, ownerFrameId);
+  const target = targetVid !== undefined ? pool[targetVid] : undefined;
   if (!target || target.kind !== 'array') return null;
 
   const rowVids = readArrayElements(target).slice(0, MAX_GRID_DIM);
@@ -131,8 +134,8 @@ function computeGridFrame(
       : typeof options.vis === 'string'
       ? options.vis
       : 'vis';
-  const dist = parse2DMatrix(pool, resolved.activeVarVids[distName]);
-  const rawVis = parse2DMatrix(pool, resolved.activeVarVids[visName]);
+  const dist = parse2DMatrix(pool, resolveStructureVid(trace, resolved, distName, ownerFrameId));
+  const rawVis = parse2DMatrix(pool, resolveStructureVid(trace, resolved, visName, ownerFrameId));
   const visited = rawVis ? rawVis.map((r) => r.map((v) => v !== null && v !== 0)) : null;
 
   const inBounds = (r: number | null, c: number | null) => {
@@ -145,13 +148,14 @@ function computeGridFrame(
 
   const getCoord = (a: string, b: string) =>
     inBounds(
-      parseTraceNumber(pool[resolved.activeVarVids[a]]),
-      parseTraceNumber(pool[resolved.activeVarVids[b]])
+      parseTraceNumber(pool[resolveStructureVid(trace, resolved, a, ownerFrameId) ?? -1]),
+      parseTraceNumber(pool[resolveStructureVid(trace, resolved, b, ownerFrameId) ?? -1])
     );
 
   const getPairCoord = (names: readonly string[]) => {
     for (const nm of names) {
-      const tv = pool[resolved.activeVarVids[nm]];
+      const pVid = resolveStructureVid(trace, resolved, nm, ownerFrameId);
+      const tv = pVid !== undefined ? pool[pVid] : undefined;
       if (!tv) continue;
       if (tv.kind === 'pair') {
         const hit = inBounds(parseTraceNumber(pool[tv.firstVid]), parseTraceNumber(pool[tv.secondVid]));
@@ -341,10 +345,18 @@ function buildGridSvg(frame: GridFrame | null): string {
       const stroke = st.ringStroke ?? st.stroke;
       const strokeW = st.ringStroke ? st.ringWidth : 1.2;
       const dash = st.ringDashed ? ' stroke-dasharray="4 2"' : '';
+      const hasBadge = (st.isStart || st.isEnd) && st.dVal !== null && st.dVal >= 0 && st.dVal < 1e8;
+      const shown = st.label.length > 5 ? `${st.label.slice(0, 4)}…` : st.label;
+      const fSize = shown.length > 3 ? 9.5 : 12;
       parts.push(
         `<rect x="${x}" y="${y}" width="${CELL}" height="${CELL}" rx="4" fill="${st.fill}" stroke="${stroke}" stroke-width="${strokeW}"${dash}/>`,
-        `<text x="${x + CELL / 2}" y="${y + CELL / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${st.text}">${escapeXml(st.label)}</text>`
+        `<text x="${x + CELL / 2}" y="${y + CELL / 2 + (hasBadge ? 0.5 : 4)}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="${fSize}" font-weight="600" fill="${st.text}">${escapeXml(shown)}</text>`
       );
+      if (hasBadge) {
+        parts.push(
+          `<text x="${x + CELL - 4}" y="${y + CELL - 4}" text-anchor="end" font-family="Inter, system-ui, sans-serif" font-size="8" font-weight="600" fill="${pal.textSecondary}">${st.dVal}</text>`
+        );
+      }
     }
   }
   parts.push('</svg>');
@@ -384,7 +396,7 @@ export default React.memo(function GridVisualizer({
     minScale: 0.3,
     maxScale: 5,
     onTransform: useCallback(() => scheduleDrawRef.current(), []),
-    resetKey: varName,
+    resetKey: viewId,
   });
 
   drawRef.current = () => {
@@ -414,7 +426,14 @@ export default React.memo(function GridVisualizer({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = pal.bgStage;
     ctx.fillRect(0, 0, cssW, cssH);
-    if (!frame) return;
+    if (!frame) {
+      ctx.font = '500 12px "Inter", system-ui, sans-serif';
+      ctx.fillStyle = pal.textMuted;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(varName, cssW / 2, cssH / 2);
+      return;
+    }
 
     if (frame.cols === 0) {
       ctx.font = '500 12px "Inter", system-ui, sans-serif';
@@ -466,15 +485,17 @@ export default React.memo(function GridVisualizer({
         ctx.stroke();
         if (cs.ringDashed) ctx.setLineDash([]);
 
+        const hasBadge = (cs.isStart || cs.isEnd) && cs.dVal !== null && cs.dVal >= 0 && cs.dVal < 1e8;
         if (cs.label) {
-          ctx.font = '600 12px "Inter", system-ui, sans-serif';
+          const shown = cs.label.length > 5 ? `${cs.label.slice(0, 4)}…` : cs.label;
+          ctx.font = `600 ${shown.length > 3 ? 9.5 : 12}px "Inter", system-ui, sans-serif`;
           ctx.fillStyle = cs.text;
-          ctx.fillText(cs.label, x + CELL / 2, y + CELL / 2 + 0.5);
+          ctx.fillText(shown, x + CELL / 2, y + CELL / 2 + (hasBadge ? -3.5 : 0.5));
         }
-        if ((cs.isStart || cs.isEnd) && cs.dVal !== null && cs.dVal >= 0 && cs.dVal < 1e8) {
+        if (hasBadge) {
           ctx.font = '600 8px "Inter", system-ui, sans-serif';
           ctx.fillStyle = pal.textSecondary;
-          ctx.fillText(String(cs.dVal), x + CELL - 8, y + CELL - 7);
+          ctx.fillText(String(cs.dVal), x + CELL - 8, y + CELL - 6);
         }
       }
     }
@@ -528,16 +549,16 @@ export default React.memo(function GridVisualizer({
         meta={meta}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <ZoomControls
-            locale={locale}
-            zoomLabelRef={zoomLabelRef}
-            onZoomOut={() => zoomBy(1 / 1.25)}
-            onZoomIn={() => zoomBy(1.25)}
-            onReset={resetView}
-          />
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onReset={resetView}
+        />
+      </div>
       <div
         ref={viewportRef}
         className="viz-dot-grid flex-1 min-h-0 relative overflow-hidden touch-none cursor-grab active:cursor-grabbing"

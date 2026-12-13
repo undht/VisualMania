@@ -7,9 +7,13 @@ import {
   formatTraceValueShort,
   parseTraceNumber,
   readArrayElements,
+  resolveScopedPathVid,
   resolveStepState,
 } from '../types/traceHelpers';
 import { escapeXml, registerCanvasSvgExporter } from '../utils/exportVisualizer';
+import { useStructureLens } from './lenses/HoverContext';
+import { LensToolbar } from './lenses/LensToolbar';
+import type { LensDefinition } from './lenses/types';
 import { ZoomControls } from './ZoomControls';
 import { useZoomPan } from './useZoomPan';
 
@@ -37,6 +41,7 @@ interface ArrayCellItem {
   numVal: number;
   pointers: string[];
   isChanged: boolean;
+  isRead: boolean;
   inRange: boolean;
   isEliminated: boolean;
 }
@@ -117,7 +122,11 @@ function computeArrayFrame(
   if (!resolved) return null;
 
   const pool = trace.valuePool;
-  const arrayVid = resolved.activeVarVids[varName];
+  const ownerFrameId =
+    typeof options.ownerFrameId === 'string' ? options.ownerFrameId : undefined;
+  const arrayVid =
+    resolveScopedPathVid(trace, resolved, varName, ownerFrameId) ??
+    resolved.activeVarVids[varName];
   const rawVal = arrayVid !== undefined ? pool[arrayVid] : undefined;
   const isStringTarget = rawVal?.kind === 'primitive' && rawVal.typeName === 'string';
   const arrayVal = rawVal?.kind === 'array' ? (rawVal as ArrayValue) : undefined;
@@ -266,9 +275,18 @@ function computeArrayFrame(
 
   const mutatedIndices = new Set(
     resolved.step.mutations
-      .filter((m) => m.variableName === varName)
+      .filter((m) => m.variableName === varName || m.variableName.endsWith(`.${varName}`))
       .flatMap((m) => m.indices)
   );
+  const readIndices = new Set<number>();
+  for (const ev of resolved.step.accesses ?? []) {
+    if (ev.target !== varName && !ev.target.endsWith(`.${varName}`)) continue;
+    if (ownerFrameId && ev.frameId && ev.frameId !== ownerFrameId) continue;
+    if (ev.indices && ev.indices.length === 1) {
+      if (ev.op === 'write') mutatedIndices.add(ev.indices[0]);
+      else readIndices.add(ev.indices[0]);
+    }
+  }
   const wholeVarMutated =
     isStringTarget &&
     resolved.step.mutations.some((m) => m.variableName === varName && m.indices.length === 0);
@@ -308,6 +326,7 @@ function computeArrayFrame(
       : parseTraceNumber(pool[elementVids[idx]]) ?? 0;
     const ptrs = pointersByIndex[idx] || [];
     const isChanged = mutatedIndices.has(idx) || wholeVarMutated;
+    const isRead = !isChanged && readIndices.has(idx);
     const inRange =
       rangeStart !== null && rangeEnd !== null && idx >= rangeStart && idx <= rangeEnd;
     const isEliminated =
@@ -326,6 +345,7 @@ function computeArrayFrame(
       numVal,
       pointers: ptrs,
       isChanged,
+      isRead,
       inRange,
       isEliminated,
     };
@@ -419,17 +439,23 @@ function buildArraySvg(frame: ArrayFrameData | null): string {
       const x = padX + idx * (barW + barGap);
       const barH = Math.max(14, Math.round((Math.abs(it.numVal) / maxAbs) * maxBarH));
       const y = baseY - barH;
-      const fill = it.isChanged ? '#F67070' : it.pointers.length > 0 ? '#3B82F6' : pal.borderActive;
+      const fill = it.isChanged
+        ? '#f59e0b'
+        : it.isRead
+        ? '#38bdf8'
+        : it.pointers.length > 0
+        ? '#3B82F6'
+        : pal.borderActive;
       parts.push(
         `<text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" font-weight="600" fill="${pal.textPrimary}">${escapeXml(it.text)}</text>`,
         `<rect x="${x}" y="${y}" width="${barW}" height="${barH}" rx="2" fill="${fill}"/>`,
         `<text x="${x + barW / 2}" y="${baseY + 14}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${pal.textMuted}">[${it.idx}]</text>`
       );
-      if (it.pointers.length > 0) {
+      it.pointers.forEach((p, ptrIdx) => {
         parts.push(
-          `<text x="${x + barW / 2}" y="${baseY + 29}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700" fill="${POINTER_COLOR_MAP[it.pointers[0]] ?? '#3B82F6'}">${escapeXml(it.pointers.join(','))}</text>`
+          `<text x="${x + barW / 2}" y="${baseY + 29 + ptrIdx * 13}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700" fill="${POINTER_COLOR_MAP[p] ?? '#38bdf8'}">${escapeXml(p)}</text>`
         );
-      }
+      });
     });
     parts.push('</svg>');
     return parts.join('');
@@ -447,23 +473,23 @@ function buildArraySvg(frame: ArrayFrameData | null): string {
     const y = 30;
     const op = it.isEliminated ? ' opacity="0.35"' : '';
     const fill = it.isChanged
-      ? 'rgba(246,112,112,0.14)'
-      : it.inRange
-      ? 'rgba(59,130,246,0.12)'
+      ? 'rgba(245,158,11,0.18)'
+      : it.isRead || it.inRange
+      ? 'rgba(56,189,248,0.14)'
       : pal.bgPanel;
-    const stroke = it.isChanged ? '#F67070' : it.inRange ? '#3B82F6' : pal.borderSubtle;
-    const color = it.isChanged ? '#F67070' : pal.textPrimary;
+    const stroke = it.isChanged ? '#f59e0b' : it.isRead || it.inRange ? '#38bdf8' : pal.borderSubtle;
+    const color = it.isChanged ? '#fbbf24' : it.isRead ? '#7dd3fc' : pal.textPrimary;
     parts.push(
       `<g${op}>`,
       `<text x="${x + cellW / 2}" y="20" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" fill="${pal.textMuted}">[${it.idx}]</text>`,
       `<rect x="${x}" y="${y}" width="${cellW}" height="${cellH}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`,
       `<text x="${x + cellW / 2}" y="${y + cellH / 2 + 4}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600" fill="${color}">${escapeXml(it.text)}</text>`
     );
-    if (it.pointers.length > 0) {
+    it.pointers.forEach((p, ptrIdx) => {
       parts.push(
-        `<text x="${x + cellW / 2}" y="${y + cellH + 16}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700" fill="${POINTER_COLOR_MAP[it.pointers[0]] ?? '#3B82F6'}">${escapeXml(it.pointers.join(','))}</text>`
+        `<text x="${x + cellW / 2}" y="${y + cellH + 15 + ptrIdx * 13}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="700" fill="${POINTER_COLOR_MAP[p] ?? '#38bdf8'}">${escapeXml(p)}</text>`
       );
-    }
+    });
     parts.push('</g>');
   });
   parts.push('</svg>');
@@ -549,17 +575,43 @@ export default React.memo(function ArrayPointersVisualizer({
   const isMaximizedRef = useRef(isMaximized);
   isMaximizedRef.current = isMaximized;
 
+  const structureKey =
+    typeof options.structureId === 'string' ? options.structureId : viewId;
+  const ARRAY_LENSES: readonly LensDefinition[] = useMemo(
+    () => [
+      { id: 'array_pointers', labelKey: 'viz.cells', fallbackLabel: 'Cells' },
+      { id: 'monotonic_bars', labelKey: 'viz.bars', fallbackLabel: 'Bars' },
+    ],
+    []
+  );
+  const { primaryLens, setPrimaryLens } = useStructureLens(
+    structureKey,
+    ['array_pointers', 'monotonic_bars'],
+    mode === 'monotonic_bars' || options.style === 'bars' ? 'monotonic_bars' : 'array_pointers',
+    'monotonic_bars'
+  );
+  const [followActive, setFollowActive] = useState(true);
+  const followActiveRef = useRef(followActive);
+  followActiveRef.current = followActive;
+
   const metaSigRef = useRef('');
   const scheduleDrawRef = useRef<() => void>(() => {});
 
-  const effectiveMode = viewOverrides[varName] || mode;
-  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
+  const effectiveMode = viewOverrides[varName] || (primaryLens === 'monotonic_bars' ? 'monotonic_bars' : mode);
+  const effectiveOverrides = useMemo(
+    () => (viewOverrides[varName] ? viewOverrides : { ...viewOverrides, [varName]: effectiveMode }),
+    [viewOverrides, varName, effectiveMode]
+  );
+  const effectiveOverridesRef = useRef(effectiveOverrides);
+  effectiveOverridesRef.current = effectiveOverrides;
+
+  const { viewportRef, viewportElRef, zoomLabelRef, getState, zoomBy, fitToBounds, resetView } = useZoomPan({
     minScale: 0.2,
     maxScale: 6,
     onTransform: useCallback(() => {
       scheduleDrawRef.current();
     }, []),
-    resetKey: `${varName}:${effectiveMode}`,
+    resetKey: viewId,
   });
 
   drawRef.current = () => {
@@ -574,7 +626,7 @@ export default React.memo(function ArrayPointersVisualizer({
       varName,
       modeRef.current,
       optionsRef.current,
-      st.viewOverrides,
+      st.viewOverrides[varName] ? st.viewOverrides : effectiveOverridesRef.current,
       manualStartRef.current,
       localeRef.current
     );
@@ -797,8 +849,10 @@ export default React.memo(function ArrayPointersVisualizer({
       const baseScale = frame.totalCount > 28 ? Math.max(0.65, rawFit) : Math.max(0.4, rawFit);
       const focusX = frame.focusLocalIdx * stride + barW / 2;
       const baseOffX =
-        logicalW * baseScale > cssW - 24
+        followActiveRef.current && logicalW * baseScale > cssW - 24
           ? Math.min(12, Math.max(cssW - 12 - logicalW * baseScale, cssW / 2 - focusX * baseScale))
+          : logicalW * baseScale > cssW - 24
+          ? 12
           : Math.max(12, (cssW - logicalW * baseScale) / 2);
       const baseOffY = Math.max(10, (cssH - logicalH * baseScale) / 2);
 
@@ -833,52 +887,70 @@ export default React.memo(function ArrayPointersVisualizer({
       const iStart = Math.max(0, Math.floor(worldLeft / stride) - 1);
       const iEnd = Math.min(items.length - 1, Math.ceil(worldRight / stride) + 1);
 
-      const maxAbsVal = items.reduce((m, it) => Math.max(m, Math.abs(it.numVal)), 1);
+      const minSignedVal = items.reduce((m, it) => Math.min(m, it.numVal), 0);
+      const maxSignedVal = items.reduce((m, it) => Math.max(m, it.numVal), 0);
+      const hasNeg = minSignedVal < 0;
+      const maxPos = Math.max(1, maxSignedVal);
+      const maxNeg = Math.max(0, -minSignedVal);
+      const valSpan = hasNeg ? maxPos + maxNeg : items.reduce((m, it) => Math.max(m, Math.abs(it.numVal)), 1);
+      const zeroY = hasNeg
+        ? topOffset + Math.round((maxPos / Math.max(1, valSpan)) * maxBarH)
+        : topOffset + maxBarH;
       const baseY = topOffset + maxBarH;
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
+      if (hasNeg) {
+        ctx.strokeStyle = pal.borderSubtle;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, zeroY);
+        ctx.lineTo(logicalW, zeroY);
+        ctx.stroke();
+      }
+
       for (let i = iStart; i <= iEnd; i++) {
         const it = items[i];
         const x = i * stride;
-        const barH = Math.max(16, Math.round((Math.abs(it.numVal) / maxAbsVal) * maxBarH));
-        const y = baseY - barH;
+        const barH = Math.max(8, Math.round((Math.abs(it.numVal) / Math.max(1, valSpan)) * maxBarH));
+        const y = it.numVal < 0 ? zeroY : zeroY - barH;
+        const valLabelY = it.numVal < 0 ? zeroY + barH + 9 : y - 9;
         const fill = it.isChanged
-          ? '#F67070'
+          ? '#f59e0b'
+          : it.isRead
+          ? '#38bdf8'
+          : it.numVal < 0
+          ? '#fb7185'
           : it.pointers.length > 0
           ? '#3B82F6'
           : pal.borderActive;
 
         ctx.font = '600 11px "Inter", system-ui, sans-serif';
         ctx.fillStyle = pal.textPrimary;
-        ctx.fillText(fitCanvasText(ctx, it.text, stride - 2), x + barW / 2, y - 9);
+        ctx.fillText(fitCanvasText(ctx, it.text, stride - 2), x + barW / 2, valLabelY);
 
         ctx.beginPath();
-        ctx.roundRect(x, y, barW, barH, [3, 3, 0, 0]);
+        ctx.roundRect(x, y, barW, barH, it.numVal < 0 ? [0, 0, 3, 3] : [3, 3, 0, 0]);
         ctx.fillStyle = fill;
         ctx.fill();
 
         ctx.font = '500 10px "Inter", system-ui, sans-serif';
         ctx.fillStyle = pal.textMuted;
-        ctx.fillText(`[${it.idx}]`, x + barW / 2, baseY + 12);
+        ctx.fillText(`[${it.idx}]`, x + barW / 2, baseY + 14);
 
-        if (it.pointers.length > 0) {
-          let px = x + barW / 2;
-          const totalPtrW = it.pointers.reduce((acc, p) => acc + Math.max(14, p.length * 6.5 + 6), 0) + (it.pointers.length - 1) * 3;
-          px -= totalPtrW / 2;
-          for (const p of it.pointers) {
-            const pw = Math.max(14, p.length * 6.5 + 6);
-            ctx.beginPath();
-            ctx.roundRect(px, baseY + 21, pw, 14, 2);
-            ctx.fillStyle = POINTER_COLOR_MAP[p] ?? '#525766';
-            ctx.fill();
-            ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillText(p, px + pw / 2, baseY + 28.5);
-            px += pw + 3;
-          }
-        }
+        it.pointers.forEach((p, ptrIdx) => {
+          const pw = Math.max(16, p.length * 6.5 + 8);
+          const px = x + barW / 2 - pw / 2;
+          const py = baseY + 22 + ptrIdx * 16;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, 14, 2);
+          ctx.fillStyle = POINTER_COLOR_MAP[p] ?? '#525766';
+          ctx.fill();
+          ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(p, x + barW / 2, py + 7.5);
+        });
       }
 
       ctx.restore();
@@ -886,7 +958,7 @@ export default React.memo(function ArrayPointersVisualizer({
     }
 
     // 1D Cells Mode
-    const cellW = Math.max(46, Math.min(84, frame.maxTextLen * 7.4 + 14));
+    const cellW = Math.max(46, Math.min(96, frame.maxTextLen * 7.4 + 14));
     const cellH = 36;
     const gap = 6;
     const stride = cellW + gap;
@@ -901,8 +973,10 @@ export default React.memo(function ArrayPointersVisualizer({
     const baseScale = frame.totalCount > 28 ? Math.max(0.65, rawFit) : Math.max(0.45, rawFit);
     const focusX = frame.focusLocalIdx * stride + cellW / 2;
     const baseOffX =
-      logicalW * baseScale > cssW - 24
+      followActiveRef.current && logicalW * baseScale > cssW - 24
         ? Math.min(12, Math.max(cssW - 12 - logicalW * baseScale, cssW / 2 - focusX * baseScale))
+        : logicalW * baseScale > cssW - 24
+        ? 12
         : Math.max(12, (cssW - logicalW * baseScale) / 2);
     const baseOffY = Math.max(10, (cssH - logicalH * baseScale) / 2);
 
@@ -948,12 +1022,12 @@ export default React.memo(function ArrayPointersVisualizer({
       let color = pal.textPrimary;
 
       if (it.isChanged) {
-        bg = 'rgba(246, 112, 112, 0.14)';
-        border = '#F67070';
-        color = '#F67070';
-      } else if (it.inRange) {
-        bg = 'rgba(59, 130, 246, 0.12)';
-        border = '#3B82F6';
+        bg = 'rgba(245, 158, 11, 0.18)';
+        border = '#f59e0b';
+        color = '#fde68a';
+      } else if (it.isRead || it.inRange) {
+        bg = 'rgba(56, 189, 248, 0.14)';
+        border = '#38bdf8';
       }
 
       ctx.save();
@@ -967,7 +1041,7 @@ export default React.memo(function ArrayPointersVisualizer({
       ctx.roundRect(x, cellTop, cellW, cellH, 4);
       ctx.fillStyle = bg;
       ctx.fill();
-      ctx.lineWidth = it.isChanged || it.inRange ? 1.5 : 1;
+      ctx.lineWidth = it.isChanged || it.isRead || it.inRange ? 1.5 : 1;
       ctx.strokeStyle = border;
       ctx.stroke();
 
@@ -979,24 +1053,18 @@ export default React.memo(function ArrayPointersVisualizer({
         cellTop + cellH / 2 + 0.5
       );
 
-      if (it.pointers.length > 0) {
-        let px = x + cellW / 2;
-        const totalPtrW =
-          it.pointers.reduce((acc, p) => acc + Math.max(14, p.length * 6.5 + 6), 0) +
-          (it.pointers.length - 1) * 3;
-        px -= totalPtrW / 2;
-        for (const p of it.pointers) {
-          const pw = Math.max(14, p.length * 6.5 + 6);
-          ctx.beginPath();
-          ctx.roundRect(px, cellTop + cellH + 6, pw, 14, 2);
-          ctx.fillStyle = POINTER_COLOR_MAP[p] ?? '#525766';
-          ctx.fill();
-          ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillText(p, px + pw / 2, cellTop + cellH + 13.5);
-          px += pw + 3;
-        }
-      }
+      it.pointers.forEach((p, ptrIdx) => {
+        const pw = Math.max(16, p.length * 6.5 + 8);
+        const px = x + cellW / 2 - pw / 2;
+        const py = cellTop + cellH + 5 + ptrIdx * 16;
+        ctx.beginPath();
+        ctx.roundRect(px, py, pw, 14, 2);
+        ctx.fillStyle = POINTER_COLOR_MAP[p] ?? '#525766';
+        ctx.fill();
+        ctx.font = '600 9.5px "Inter", system-ui, sans-serif';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(p, x + cellW / 2, py + 7.5);
+      });
 
       ctx.restore();
     }
@@ -1052,7 +1120,7 @@ export default React.memo(function ArrayPointersVisualizer({
   useEffect(() => {
     const rafId = requestAnimationFrame(() => drawRef.current());
     return () => cancelAnimationFrame(rafId);
-  }, [theme, locale, mode, options, manualStart, isMaximized]);
+  }, [theme, locale, mode, primaryLens, followActive, options, manualStart, isMaximized]);
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1138,34 +1206,43 @@ export default React.memo(function ArrayPointersVisualizer({
         meta={headerMeta || undefined}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-1">
-            {rangeBadge && (
-              <span className="text-[11px] font-medium tabular-nums px-1.5 py-0.5 rounded bg-control text-primary hidden sm:inline">
-                {rangeBadge}
-              </span>
-            )}
-            {frameFlags.hasData && !frameFlags.isMatrix && !frameFlags.isStringTarget && (
-              <button
-                type="button"
-                onClick={() =>
-                  setViewOverride(varName, frameFlags.isBars ? 'array_pointers' : 'monotonic_bars')
-                }
-                className="h-6 px-2 rounded text-[11px] font-medium text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
-              >
-                {frameFlags.isBars ? t(locale, 'viz.cells') : t(locale, 'viz.bars')}
-              </button>
-            )}
-            <ZoomControls
-              locale={locale}
-              zoomLabelRef={zoomLabelRef}
-              onZoomOut={() => zoomBy(1 / 1.25)}
-              onZoomIn={() => zoomBy(1.25)}
-              onReset={resetView}
-            />
-          </div>
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {rangeBadge && (
+            <span className="text-[11px] font-medium tabular-nums px-1.5 py-0.5 rounded bg-control text-primary">
+              {rangeBadge}
+            </span>
+          )}
+          {frameFlags.hasData && !frameFlags.isMatrix && !frameFlags.isStringTarget && (
+            <LensToolbar
+              locale={locale}
+              lenses={ARRAY_LENSES}
+              activeLensId={primaryLens}
+              onSelectLens={(id) => {
+                setPrimaryLens(id);
+                if (viewOverrides[varName]) {
+                  setViewOverride(varName, id);
+                }
+              }}
+            />
+          )}
+        </div>
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onFit={() => {
+            const fr = lastFrameRef.current;
+            const count = Math.max(1, fr?.items.length ?? 8);
+            fitToBounds(count * 58, 130, 16);
+          }}
+          followActive={followActive}
+          onToggleFollowActive={() => setFollowActive((f) => !f)}
+          onReset={resetView}
+        />
+      </div>
 
       {windowBounds && (
         <div className="flex items-center gap-2 px-3 py-1 text-xs border-b border-subtle bg-elevated/40 shrink-0">

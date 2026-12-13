@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useId, useMemo, useRef } from 'react';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
 import { useWorkbenchStore } from '../store/useWorkbenchStore';
@@ -10,6 +10,7 @@ import {
   resolveStepState,
 } from '../types/traceHelpers';
 import { ZoomControls } from './ZoomControls';
+import { resolveStructureVid } from './structures/extractor';
 import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 const MAX_TREE_NODES = 127;
@@ -51,6 +52,8 @@ export default React.memo(function TreeListVisualizer({
 
   const transformRef = useRef<SVGGElement | null>(null);
   const viewBoxRef = useRef({ width: 480, height: 200 });
+  const arrowMarkerId = useId();
+  const ownerFrameId = options.ownerFrameId as string | number | undefined;
 
   const { viewportRef, zoomLabelRef, getState, zoomBy, resetView } = useZoomPan({
     minScale: 0.25,
@@ -62,7 +65,7 @@ export default React.memo(function TreeListVisualizer({
         `translate(${s.tx}, ${s.ty}) scale(${s.scale})`
       );
     }, []),
-    resetKey: varName,
+    resetKey: viewId,
   });
 
   const resolved = useMemo(() => resolveStepState(trace, stepIndex), [trace, stepIndex]);
@@ -72,7 +75,7 @@ export default React.memo(function TreeListVisualizer({
       return { mode: 'tree' as const, treeNodes: [] as TreeNode[], listNodes: [] as ListNode[], rootId: 0 };
     }
     const pool = trace.valuePool;
-    const vid = resolved.activeVarVids[varName];
+    const vid = resolveStructureVid(trace, resolved, varName, ownerFrameId);
     const target = vid !== undefined ? pool[vid] : undefined;
     if (!target || target.kind !== 'array') {
       return { mode: 'tree' as const, treeNodes: [] as TreeNode[], listNodes: [] as ListNode[], rootId: 0 };
@@ -88,7 +91,10 @@ export default React.memo(function TreeListVisualizer({
       (first?.kind === 'struct' && 'next' in first.fields && !('left' in first.fields));
 
     if (isList) {
-      const nextArrVid = typeof options.next === 'string' ? resolved.activeVarVids[options.next] : undefined;
+      const nextArrVid =
+        typeof options.next === 'string'
+          ? resolveStructureVid(trace, resolved, options.next, ownerFrameId)
+          : undefined;
       const nextArr = nextArrVid !== undefined && pool[nextArrVid]?.kind === 'array'
         ? readArrayElements(pool[nextArrVid] as Extract<TraceValue, { kind: 'array' }>)
         : null;
@@ -114,8 +120,14 @@ export default React.memo(function TreeListVisualizer({
     }
 
     // Binary tree: struct { val, left, right } OR separate left/right arrays OR heap-indexed array
-    const leftArrVid = typeof options.left === 'string' ? resolved.activeVarVids[options.left] : undefined;
-    const rightArrVid = typeof options.right === 'string' ? resolved.activeVarVids[options.right] : undefined;
+    const leftArrVid =
+      typeof options.left === 'string'
+        ? resolveStructureVid(trace, resolved, options.left, ownerFrameId)
+        : undefined;
+    const rightArrVid =
+      typeof options.right === 'string'
+        ? resolveStructureVid(trace, resolved, options.right, ownerFrameId)
+        : undefined;
     const leftArr = leftArrVid !== undefined && pool[leftArrVid]?.kind === 'array'
       ? readArrayElements(pool[leftArrVid] as Extract<TraceValue, { kind: 'array' }>)
       : null;
@@ -174,23 +186,32 @@ export default React.memo(function TreeListVisualizer({
 
     const rootOpt = typeof options.root === 'number' ? options.root : treeNodes[0]?.id ?? 0;
     return { mode: 'tree' as const, treeNodes, listNodes: [] as ListNode[], rootId: rootOpt };
-  }, [trace, resolved, varName, options.mode, options.left, options.right, options.next, options.root]);
+  }, [trace, resolved, varName, ownerFrameId, options.mode, options.left, options.right, options.next, options.root]);
 
   const activeNodeId = useMemo(() => {
     if (!trace || !resolved) return null;
     for (const key of ['u', 'cur', 'curr', 'node', 'idx', 'root']) {
-      const n = readNum(trace.valuePool, resolved.activeVarVids[key]);
+      const vid = resolveStructureVid(trace, resolved, key, ownerFrameId);
+      const n = readNum(trace.valuePool, vid);
       if (n !== null && n >= 0) return Math.trunc(n);
     }
     return null;
-  }, [trace, resolved]);
+  }, [trace, resolved, ownerFrameId]);
 
-  const mutatedIds = useMemo(() => {
-    const s = new Set<number>();
+  const { mutatedIds, readIds } = useMemo(() => {
+    const writes = new Set<number>();
+    const reads = new Set<number>();
+    const matchesTarget = (name: string) =>
+      name === varName || name.endsWith(`.${varName}`) || varName.endsWith(`.${name}`);
     for (const m of resolved?.step.mutations ?? []) {
-      if (m.variableName === varName && m.indices.length > 0) s.add(m.indices[0]);
+      if (matchesTarget(m.variableName) && m.indices.length > 0) writes.add(m.indices[0]);
     }
-    return s;
+    for (const acc of resolved?.step.accesses ?? []) {
+      if (!matchesTarget(acc.target) || !acc.indices?.length) continue;
+      if (acc.op === 'write') writes.add(acc.indices[0]);
+      else if (acc.op === 'read') reads.add(acc.indices[0]);
+    }
+    return { mutatedIds: writes, readIds: reads };
   }, [resolved, varName]);
 
   const treeLayout = useMemo(() => {
@@ -233,7 +254,7 @@ export default React.memo(function TreeListVisualizer({
   const listW = Math.max(420, parsed.listNodes.length * 108 + 60);
   viewBoxRef.current =
     parsed.mode === 'list'
-      ? { width: listW, height: 140 }
+      ? { width: listW, height: 180 }
       : { width: treeLayout.svgW, height: treeLayout.svgH };
   const cam = getState();
 
@@ -248,16 +269,16 @@ export default React.memo(function TreeListVisualizer({
         meta={t(locale, 'viz.nodesCount', { count })}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <ZoomControls
-            locale={locale}
-            zoomLabelRef={zoomLabelRef}
-            onZoomOut={() => zoomBy(1 / 1.25)}
-            onZoomIn={() => zoomBy(1.25)}
-            onReset={resetView}
-          />
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onReset={resetView}
+        />
+      </div>
 
       <div
         ref={viewportRef}
@@ -267,47 +288,89 @@ export default React.memo(function TreeListVisualizer({
           <div className="text-xs text-muted">{t(locale, 'viz.stagePlaceholder')}</div>
         ) : parsed.mode === 'list' ? (
           <svg
-            viewBox={`0 0 ${listW} 140`}
+            viewBox={`0 0 ${listW} 180`}
             className="w-full h-full select-none"
           >
             <defs>
-              <marker id="tl-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <marker id={arrowMarkerId} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--border-active)" />
               </marker>
             </defs>
             <g ref={transformRef} transform={`translate(${cam.tx}, ${cam.ty}) scale(${cam.scale})`}>
               {parsed.listNodes.map((nd, idx) => {
                 const x = 32 + idx * 108;
-                const y = 52;
-                const isAct = activeNodeId === nd.id;
+                const y = 70;
+                const isAct = activeNodeId === nd.id || readIds.has(nd.id);
                 const isMut = mutatedIds.has(nd.id);
-                const stroke = isMut ? '#F67070' : isAct ? '#3B82F6' : 'var(--border-subtle)';
+                const stroke = isMut ? '#F59E0B' : isAct ? '#3B82F6' : 'var(--border-subtle)';
                 const fill = isMut
-                  ? 'rgba(246,112,112,0.14)'
+                  ? 'rgba(245,158,11,0.14)'
                   : isAct
                   ? 'rgba(59,130,246,0.14)'
                   : 'var(--bg-panel)';
+                const shortLabel = nd.label.length > 8 ? `${nd.label.slice(0, 7)}…` : nd.label;
                 return (
                   <g key={nd.id}>
+                    <title>{nd.label}</title>
                     <rect x={x} y={y} width={68} height={34} rx={5} fill={fill} stroke={stroke} strokeWidth={isAct || isMut ? 2 : 1.5} />
                     <text x={x + 34} y={y + 21} textAnchor="middle" fontSize="12" fontFamily="Inter, system-ui, sans-serif" fontWeight="600" fill="var(--text-primary)">
-                      {nd.label}
+                      {shortLabel}
                     </text>
                     <text x={x + 34} y={y - 8} textAnchor="middle" fontSize="9" fontFamily="Inter, system-ui, sans-serif" fill="var(--text-muted)">
                       [{nd.id}]
                     </text>
-                    {nd.next !== null && (
-                      <line
-                        x1={x + 68}
-                        y1={y + 17}
-                        x2={32 + nd.next * 108 - 4}
-                        y2={y + 17}
-                        stroke="var(--border-active)"
-                        strokeWidth={1.5}
-                        markerEnd="url(#tl-arrow)"
-                      />
-                    )}
                   </g>
+                );
+              })}
+              {parsed.listNodes.map((nd, idx) => {
+                if (nd.next === null) return null;
+                const x = 32 + idx * 108;
+                const y = 70;
+                const targetX = 32 + nd.next * 108;
+                if (nd.next === idx + 1) {
+                  return (
+                    <line
+                      key={`edge_${nd.id}`}
+                      x1={x + 68}
+                      y1={y + 17}
+                      x2={targetX - 4}
+                      y2={y + 17}
+                      stroke="var(--border-active)"
+                      strokeWidth={1.5}
+                      markerEnd={`url(#${arrowMarkerId})`}
+                    />
+                  );
+                }
+                if (nd.next === idx) {
+                  const cx = x + 34;
+                  return (
+                    <path
+                      key={`edge_${nd.id}`}
+                      d={`M ${cx + 14} ${y} C ${cx + 22} ${y - 28}, ${cx - 22} ${y - 28}, ${cx - 14} ${y - 3}`}
+                      fill="none"
+                      stroke="var(--border-active)"
+                      strokeWidth={1.5}
+                      markerEnd={`url(#${arrowMarkerId})`}
+                    />
+                  );
+                }
+                const forward = nd.next > idx;
+                const sx = x + 34;
+                const ex = targetX + 34;
+                const span = Math.abs(nd.next - idx);
+                const arch = Math.min(54, 24 + span * 10);
+                const ctrlY = forward ? y - arch : y + 34 + arch;
+                const sy = forward ? y : y + 34;
+                const ey = forward ? y - 3 : y + 37;
+                return (
+                  <path
+                    key={`edge_${nd.id}`}
+                    d={`M ${sx} ${sy} Q ${(sx + ex) / 2} ${ctrlY} ${ex} ${ey}`}
+                    fill="none"
+                    stroke="var(--border-active)"
+                    strokeWidth={1.5}
+                    markerEnd={`url(#${arrowMarkerId})`}
+                  />
                 );
               })}
             </g>
@@ -350,20 +413,22 @@ export default React.memo(function TreeListVisualizer({
               {parsed.treeNodes.map((nd) => {
                 const p = treeLayout.coords.get(nd.id);
                 if (!p) return null;
-                const isAct = activeNodeId === nd.id;
+                const isAct = activeNodeId === nd.id || readIds.has(nd.id);
                 const isMut = mutatedIds.has(nd.id);
-                const stroke = isMut ? '#F67070' : isAct ? '#3B82F6' : 'var(--border-subtle)';
+                const stroke = isMut ? '#F59E0B' : isAct ? '#3B82F6' : 'var(--border-subtle)';
                 const fill = isMut
-                  ? 'rgba(246,112,112,0.16)'
+                  ? 'rgba(245,158,11,0.16)'
                   : isAct
                   ? 'rgba(59,130,246,0.16)'
                   : 'var(--bg-panel)';
+                const shortLabel = nd.label.length > 5 ? `${nd.label.slice(0, 4)}…` : nd.label;
                 return (
                   <g key={`n_${nd.id}`} transform={`translate(${p.x}, ${p.y})`}>
+                    <title>{nd.label}</title>
                     <circle r={19} fill="var(--bg-panel)" />
                     <circle r={19} fill={fill} stroke={stroke} strokeWidth={isAct || isMut ? 2 : 1.5} />
-                    <text textAnchor="middle" dy="4" fontSize="11.5" fontFamily="Inter, system-ui, sans-serif" fontWeight="600" fill="var(--text-primary)">
-                      {nd.label}
+                    <text textAnchor="middle" dy="4" fontSize="11" fontFamily="Inter, system-ui, sans-serif" fontWeight="600" fill="var(--text-primary)">
+                      {shortLabel}
                     </text>
                   </g>
                 );

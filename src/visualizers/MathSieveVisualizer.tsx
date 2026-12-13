@@ -6,6 +6,7 @@ import type { TracePayload, TraceValue } from '../types/trace';
 import { parseTraceNumber, readArrayElements, resolveStepState } from '../types/traceHelpers';
 import { registerCanvasSvgExporter } from '../utils/exportVisualizer';
 import { ZoomControls } from './ZoomControls';
+import { resolveStructureVid } from './structures/extractor';
 import { useZoomPan } from './useZoomPan';
 
 function getNum(pool: readonly TraceValue[], vid: number | undefined): number | null {
@@ -19,6 +20,7 @@ interface MathSieveFrame {
   rawNum: number;
   rem: number;
   elements: number[];
+  totalCount: number;
   mutatedIndices: Set<number>;
   activeP: number | null;
   activeIdx: number | null;
@@ -36,7 +38,9 @@ function computeMathSieveFrame(
   const resolved = resolveStepState(trace, stepIndex);
   if (!resolved) return null;
 
-  const targetVal = trace.valuePool[resolved.activeVarVids[varName]];
+  const ownerFrameId = options.ownerFrameId as string | number | undefined;
+  const targetVid = resolveStructureVid(trace, resolved, varName, ownerFrameId);
+  const targetVal = targetVid !== undefined ? trace.valuePool[targetVid] : undefined;
   if (!targetVal) return null;
 
   const modeRaw = String(options.mode || 'sieve');
@@ -44,8 +48,10 @@ function computeMathSieveFrame(
     modeRaw === 'math' ? 'math' : modeRaw === 'constructive' ? 'constructive' : 'sieve';
 
   const mutatedIndices = new Set<number>();
+  const matchesTarget = (name: string) =>
+    name === varName || name.endsWith(`.${varName}`) || varName.endsWith(`.${name}`);
   for (const m of resolved.step.mutations) {
-    if (m.variableName === varName && m.indices.length > 0) {
+    if (matchesTarget(m.variableName) && m.indices.length > 0) {
       mutatedIndices.add(m.indices[0]);
     }
   }
@@ -53,7 +59,7 @@ function computeMathSieveFrame(
   if (mode === 'math') {
     const rawMod = Number(options.mod ?? 12);
     const mod = Number.isFinite(rawMod) && rawMod >= 2 ? Math.min(60, Math.trunc(rawMod)) : 12;
-    const rawNum = getNum(trace.valuePool, resolved.activeVarVids[varName]) ?? 0;
+    const rawNum = getNum(trace.valuePool, targetVid) ?? 0;
     const rem = ((rawNum % mod) + mod) % mod;
     return {
       mode,
@@ -61,6 +67,7 @@ function computeMathSieveFrame(
       rawNum,
       rem,
       elements: [],
+      totalCount: 0,
       mutatedIndices,
       activeP: null,
       activeIdx: null,
@@ -75,8 +82,8 @@ function computeMathSieveFrame(
 
   if (mode === 'constructive') {
     const activeIdx =
-      getNum(trace.valuePool, resolved.activeVarVids['i']) ??
-      getNum(trace.valuePool, resolved.activeVarVids['idx']);
+      getNum(trace.valuePool, resolveStructureVid(trace, resolved, 'i', ownerFrameId)) ??
+      getNum(trace.valuePool, resolveStructureVid(trace, resolved, 'idx', ownerFrameId));
     const sum = elements.reduce((a, b) => a + b, 0);
     return {
       mode,
@@ -84,6 +91,7 @@ function computeMathSieveFrame(
       rawNum: 0,
       rem: 0,
       elements,
+      totalCount: allElems.length,
       mutatedIndices,
       activeP: null,
       activeIdx,
@@ -93,8 +101,8 @@ function computeMathSieveFrame(
   }
 
   const activeP =
-    getNum(trace.valuePool, resolved.activeVarVids['p']) ??
-    getNum(trace.valuePool, resolved.activeVarVids['i']);
+    getNum(trace.valuePool, resolveStructureVid(trace, resolved, 'p', ownerFrameId)) ??
+    getNum(trace.valuePool, resolveStructureVid(trace, resolved, 'i', ownerFrameId));
   const primeCount = elements.slice(2).filter((v) => v !== 0).length;
 
   return {
@@ -103,6 +111,7 @@ function computeMathSieveFrame(
     rawNum: 0,
     rem: 0,
     elements,
+    totalCount: allElems.length,
     mutatedIndices,
     activeP,
     activeIdx: null,
@@ -138,19 +147,25 @@ function buildMathSieveSvg(frame: MathSieveFrame | null): string {
       `<rect width="100%" height="100%" fill="${pal.bgStage}"/>`,
       `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="${pal.bgPanel}" stroke="${pal.borderSubtle}" stroke-width="1.5"/>`,
     ];
+    const labelStep = frame.mod > 24 ? Math.ceil(frame.mod / 24) : 1;
     for (let k = 0; k < frame.mod; k++) {
       const angle = (2 * Math.PI * k) / frame.mod - Math.PI / 2;
       const x = cx + (radius - 16) * Math.cos(angle);
       const y = cy + (radius - 16) * Math.sin(angle);
       const isSel = k === frame.rem;
+      const showLabel = isSel || k % labelStep === 0;
       if (isSel) {
         parts.push(
           `<circle cx="${x}" cy="${y}" r="11" fill="rgba(59,130,246,0.16)" stroke="#3B82F6" stroke-width="1.5"/>`
         );
+      } else if (!showLabel) {
+        parts.push(`<circle cx="${x}" cy="${y}" r="1.5" fill="${pal.textMuted}"/>`);
       }
-      parts.push(
-        `<text x="${x}" y="${y + 3.5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? '#3B82F6' : pal.textSecondary}">${k}</text>`
-      );
+      if (showLabel) {
+        parts.push(
+          `<text x="${x}" y="${y + 3.5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="10" font-weight="${isSel ? '700' : '500'}" fill="${isSel ? '#3B82F6' : pal.textSecondary}">${k}</text>`
+        );
+      }
     }
     parts.push(
       `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700" fill="#3B82F6">${frame.rem}</text>`,
@@ -268,7 +283,8 @@ export default React.memo(function MathSieveVisualizer({
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
   const modeRaw = String(options.mode || 'sieve');
-  const modOpt = Number(options.mod ?? 12);
+  const rawModOpt = Number(options.mod ?? 12);
+  const modOpt = Number.isFinite(rawModOpt) && rawModOpt >= 2 ? Math.min(60, Math.trunc(rawModOpt)) : 12;
 
   const [metaText, setMetaText] = useState<string>('');
   const metaRef = useRef(metaText);
@@ -288,7 +304,7 @@ export default React.memo(function MathSieveVisualizer({
     minScale: 0.3,
     maxScale: 5,
     onTransform: useCallback(() => scheduleDrawRef.current(), []),
-    resetKey: `${varName}:${modeRaw}`,
+    resetKey: viewId,
   });
 
   drawRef.current = () => {
@@ -302,12 +318,16 @@ export default React.memo(function MathSieveVisualizer({
 
     let nextMeta = '';
     if (frame) {
+      const truncSuffix =
+        frame.totalCount > frame.elements.length
+          ? ` (+${frame.totalCount - frame.elements.length})`
+          : '';
       if (frame.mode === 'math') {
         nextMeta = `${frame.rawNum} ≡ ${frame.rem} (mod ${frame.mod})`;
       } else if (frame.mode === 'constructive') {
-        nextMeta = `len=${frame.elements.length} sum=${frame.sum}`;
+        nextMeta = `len=${frame.elements.length} sum=${frame.sum}${truncSuffix}`;
       } else {
-        nextMeta = t(localeRef.current, 'viz.primesCount', { count: frame.primeCount });
+        nextMeta = `${t(localeRef.current, 'viz.primesCount', { count: frame.primeCount })}${truncSuffix}`;
       }
     }
     if (nextMeta !== metaRef.current) {
@@ -332,7 +352,14 @@ export default React.memo(function MathSieveVisualizer({
     ctx.fillStyle = pal.bgStage;
     ctx.fillRect(0, 0, cssW, cssH);
 
-    if (!frame) return;
+    if (!frame) {
+      ctx.font = '500 12px "Inter", system-ui, sans-serif';
+      ctx.fillStyle = pal.textMuted;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(varName, cssW / 2, cssH / 2);
+      return;
+    }
     const cam = getState();
 
     if (frame.mode === 'math') {
@@ -360,11 +387,13 @@ export default React.memo(function MathSieveVisualizer({
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      const labelStep = frame.mod > 24 ? Math.ceil(frame.mod / 24) : 1;
       for (let k = 0; k < frame.mod; k++) {
         const angle = (2 * Math.PI * k) / frame.mod - Math.PI / 2;
         const x = cx + (radius - 16) * Math.cos(angle);
         const y = cy + (radius - 16) * Math.sin(angle);
         const isSel = k === frame.rem;
+        const showLabel = isSel || k % labelStep === 0;
         if (isSel) {
           ctx.beginPath();
           ctx.arc(x, y, 11, 0, Math.PI * 2);
@@ -373,10 +402,17 @@ export default React.memo(function MathSieveVisualizer({
           ctx.strokeStyle = '#3B82F6';
           ctx.lineWidth = 1.5;
           ctx.stroke();
+        } else if (!showLabel) {
+          ctx.beginPath();
+          ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+          ctx.fillStyle = pal.textMuted;
+          ctx.fill();
         }
-        ctx.font = `${isSel ? '700' : '500'} 10px "Inter", system-ui, sans-serif`;
-        ctx.fillStyle = isSel ? '#3B82F6' : pal.textSecondary;
-        ctx.fillText(String(k), x, y);
+        if (showLabel) {
+          ctx.font = `${isSel ? '700' : '500'} 10px "Inter", system-ui, sans-serif`;
+          ctx.fillStyle = isSel ? '#3B82F6' : pal.textSecondary;
+          ctx.fillText(String(k), x, y);
+        }
       }
 
       ctx.font = '700 15px "Inter", system-ui, sans-serif';
@@ -430,9 +466,11 @@ export default React.memo(function MathSieveVisualizer({
         ctx.strokeStyle = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.borderSubtle;
         ctx.stroke();
 
-        ctx.font = '600 12px "Inter", system-ui, sans-serif';
-        ctx.fillStyle = isMut ? '#F67070' : isCur ? '#3B82F6' : pal.textPrimary;
-        ctx.fillText(String(val), x + cellW / 2, y + 14 + cellH / 2 + 0.5);
+        const valStr = String(val);
+        const shown = valStr.length > 5 ? `${valStr.slice(0, 4)}…` : valStr;
+        ctx.font = `600 ${shown.length > 3 ? 10 : 12}px "Inter", system-ui, sans-serif`;
+        ctx.fillStyle = isMut ? '#F59E0B' : isCur ? '#3B82F6' : pal.textPrimary;
+        ctx.fillText(shown, x + cellW / 2, y + 14 + cellH / 2 + 0.5);
       });
       ctx.restore();
       return;
@@ -503,7 +541,9 @@ export default React.memo(function MathSieveVisualizer({
       ctx.stroke();
 
       ctx.fillStyle = color;
-      ctx.fillText(String(num), x + cellW / 2, y + cellH / 2 + 0.5);
+      const numStr = String(num);
+      ctx.font = `600 ${numStr.length > 3 ? 10 : 12}px "Inter", system-ui, sans-serif`;
+      ctx.fillText(numStr, x + cellW / 2, y + cellH / 2 + 0.5);
       ctx.restore();
     }
 
@@ -573,16 +613,16 @@ export default React.memo(function MathSieveVisualizer({
         meta={metaText}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <ZoomControls
-            locale={locale}
-            zoomLabelRef={zoomLabelRef}
-            onZoomOut={() => zoomBy(1 / 1.25)}
-            onZoomIn={() => zoomBy(1.25)}
-            onReset={resetView}
-          />
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onReset={resetView}
+        />
+      </div>
 
       <div
         ref={viewportRef}

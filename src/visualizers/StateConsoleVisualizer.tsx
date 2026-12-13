@@ -173,31 +173,35 @@ export default React.memo(function StateConsoleVisualizer({
                 return (
                   <div
                     key={name}
-                    className="px-2.5 py-1.5 rounded border flex flex-col gap-0.5 min-w-[84px] transition-colors duration-100"
+                    title={`${name}: ${displayVal}`}
+                    className="px-2.5 py-1.5 rounded border flex flex-col gap-0.5 min-w-[84px] max-w-[220px] transition-colors duration-100"
                     style={{
-                      backgroundColor: isMut ? 'rgba(246, 112, 112, 0.12)' : 'var(--bg-panel)',
-                      borderColor: isMut ? '#F67070' : 'var(--border-subtle)',
+                      backgroundColor: isMut ? 'rgba(245, 158, 11, 0.12)' : 'var(--bg-panel)',
+                      borderColor: isMut ? '#F59E0B' : 'var(--border-subtle)',
                     }}
                   >
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
                       <span
-                        className="font-semibold"
-                        style={{ color: isMut ? '#F67070' : '#3B82F6' }}
+                        className="font-semibold truncate"
+                        style={{ color: isMut ? '#F59E0B' : '#3B82F6' }}
                       >
                         {name}
                       </span>
-                      <span className="text-muted">{val.typeName}</span>
+                      <span className="text-muted shrink-0">{val.typeName}</span>
                     </div>
-                    <div className="flex items-baseline gap-1 font-mono text-xs font-semibold tabular-nums">
+                    <div className="flex items-baseline gap-1 font-mono text-xs font-semibold tabular-nums overflow-hidden">
                       {mut?.oldSummary && (
                         <>
-                          <span className="text-[10px] text-muted line-through">
+                          <span className="text-[10px] text-muted line-through truncate max-w-[70px]">
                             {mut.oldSummary}
                           </span>
-                          <span className="text-[10px] text-muted">→</span>
+                          <span className="text-[10px] text-muted shrink-0">→</span>
                         </>
                       )}
-                      <span style={{ color: isMut ? '#F67070' : 'var(--text-primary)' }}>
+                      <span
+                        className="truncate"
+                        style={{ color: isMut ? '#F59E0B' : 'var(--text-primary)' }}
+                      >
                         {displayVal}
                       </span>
                     </div>
