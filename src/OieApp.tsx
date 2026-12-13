@@ -260,7 +260,13 @@ export default function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      if (
+        e.defaultPrevented ||
+        document.querySelector('dialog[open]') ||
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
+      }
       if (e.key === 'Escape' && maximizedPanel) {
         e.preventDefault();
         toggleMaximize(null);
@@ -272,21 +278,28 @@ export default function App() {
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (
+      const isTextControl = Boolean(
         target &&
-        (['TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) ||
-          target.isContentEditable ||
-          target.closest('.cm-editor'))
-      ) {
-        return;
+          (['TEXTAREA', 'INPUT', 'SELECT'].includes(target.tagName) ||
+            target.isContentEditable ||
+            target.closest('.cm-editor'))
+      );
+      if (isTextControl) return;
+
+      if (!e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+          e.preventDefault();
+          stepForward();
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          stepBackward();
+          return;
+        }
       }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        stepForward();
-      } else if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        stepBackward();
-      } else if (e.key === ' ') {
+      if (e.key === ' ') {
+        if (target && ['BUTTON', 'A'].includes(target.tagName)) return;
         e.preventDefault();
         togglePlay();
       }

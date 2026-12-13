@@ -98,3 +98,12 @@ test('buildCodeFilename formats .cpp and .py exports and OIE exposes visible Asi
   const oieTopBar = readFileSync('src/components/OieTopBar.tsx', 'utf8');
   assert.ok(oieTopBar.includes('>Asistente</span>'), 'OieTopBar should display visible Asistente button');
 });
+
+test('arrow keys are not blocked by focused buttons in Standard or OIE', () => {
+  for (const file of ['src/App.tsx', 'src/OieApp.tsx']) {
+    const src = readFileSync(file, 'utf8');
+    assert.equal(src.includes("['TEXTAREA', 'INPUT', 'SELECT', 'BUTTON', 'A']"), false, file);
+    assert.ok(src.includes("e.key === 'ArrowRight' || e.key === 'PageDown'"), file);
+    assert.ok(src.includes("e.key === 'ArrowLeft' || e.key === 'PageUp'"), file);
+  }
+});
