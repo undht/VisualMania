@@ -13,8 +13,8 @@ The C++ interpreter supports a subset of the language and standard library. Chec
 ![Segment tree shown as a tree and an array](docs/v4-segment.png)
 
 # Credits
-Founder and Lead Developer: Cristian Opait (undht).
-Co-Founder: David Fuertes Blanco (DavidFB-13), who made a lot of important security patches.
+Founder: Cristian Opait (undht).
+Co-Founder: David Fuertes Blanco (DavidFB-13).
 Everyone who has tried, shared or contributed to this project.
 ## Español
 
