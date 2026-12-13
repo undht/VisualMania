@@ -47,7 +47,8 @@ export function hasNativeCompressionStream(): boolean {
 
 async function runByteStream(
   input: Uint8Array,
-  transform: TransformStream<Uint8Array, Uint8Array>
+  transform: TransformStream<Uint8Array, Uint8Array>,
+  expectedBytes?: number
 ): Promise<Uint8Array> {
   const writer = transform.writable.getWriter();
   const reader = transform.readable.getReader();
@@ -65,6 +66,11 @@ async function runByteStream(
       const { value, done } = await reader.read();
       if (done) break;
       if (value && value.byteLength > 0) {
+        if (expectedBytes !== undefined && totalLen + value.byteLength > expectedBytes) {
+          const error = new Error('ZRAM page exceeds original size');
+          await reader.cancel(error).catch(() => {});
+          throw error;
+        }
         chunks.push(value);
         totalLen += value.byteLength;
       }
@@ -72,6 +78,9 @@ async function runByteStream(
   })();
 
   await Promise.all([writePromise, readPromise]);
+  if (expectedBytes !== undefined && totalLen !== expectedBytes) {
+    throw new Error('Truncated ZRAM page');
+  }
 
   const out = new Uint8Array(totalLen);
   let offset = 0;
@@ -103,12 +112,12 @@ async function deflateBytes(input: Uint8Array): Promise<Uint8Array> {
   return runByteStream(input, stream);
 }
 
-async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
+async function inflateBytes(input: Uint8Array, expectedBytes: number): Promise<Uint8Array> {
   const stream = new DecompressionStream(getZramFormat()) as unknown as TransformStream<
     Uint8Array,
     Uint8Array
   >;
-  return runByteStream(input, stream);
+  return runByteStream(input, stream, expectedBytes);
 }
 
 function encodeMilestone(m: TraceStep['milestone']): number {
@@ -296,9 +305,19 @@ export function attachTraceZram(
 
     const work = (async () => {
       if (disposed || !page.compressed) return;
-      const raw = await inflateBytes(page.compressed);
+      const raw = await inflateBytes(page.compressed, page.rawBytes);
       if (disposed) return;
       const parsed = JSON.parse(textDecoder.decode(raw)) as SerializedZramPage;
+      // Check the whole page against resident metadata before restoring any step.
+      if (!Array.isArray(parsed?.s) || parsed.s.length !== page.end - page.start ||
+          !Array.isArray(parsed.k) || parsed.k.length !== page.keyframeIndices.length ||
+          parsed.s.some((step, i) => !Array.isArray(step?.mutations) ||
+            step.line !== stepLines[page.start + i] || step.io?.stdoutLen !== stdoutLens[page.start + i]) ||
+          parsed.k.some((pair, i) => !Array.isArray(pair) || pair.length !== 2 ||
+            pair[0] !== page.keyframeIndices[i] || pair[1]?.stepIndex !== pair[0] ||
+            !Array.isArray(pair[1].callStack))) {
+        throw new Error('Invalid ZRAM page');
+      }
       for (let i = 0; i < parsed.s.length; i++) {
         trace.steps[page.start + i] = parsed.s[i];
       }

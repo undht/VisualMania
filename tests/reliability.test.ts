@@ -8,6 +8,33 @@ import { extraInputs } from '../src/oie/caseInputs';
 import bank from '../src/oie/nativeCases.json';
 import { VERSUS_PRESETS } from '../src/components/VersusWorkbench';
 import { CPP_PRESETS } from '../src/presets/cppPresets';
+import { attachTraceZram } from '../src/types/traceZram';
+
+test('ZRAM rejects invalid page lengths before restoring steps and can retry', async () => {
+  const trace = executeCppTrace('int main(){for(int i=0;i<60;i++){cout<<i;}}');
+  const zram = attachTraceZram(trace, { minSteps: 1, pageSize: 32, autoCompress: false });
+  assert.ok(zram);
+  const original = globalThis.DecompressionStream;
+  const expected = trace.steps[40];
+  await zram.compressAllCold(0, 1);
+  try {
+    for (const length of [1, 1024 * 1024]) {
+      globalThis.DecompressionStream = class extends TransformStream {
+        constructor() {
+          super({ transform(_, controller) { controller.enqueue(new Uint8Array(length)); } });
+        }
+      } as unknown as typeof DecompressionStream;
+      await assert.rejects(zram.ensureStepHot(40), /ZRAM page/);
+      assert.equal(trace.steps[40], undefined);
+      assert.equal(zram.isStepHot(40), false);
+    }
+  } finally {
+    globalThis.DecompressionStream = original;
+  }
+  await zram.ensureStepHot(40);
+  assert.deepEqual(trace.steps[40], JSON.parse(JSON.stringify(expected)));
+  zram.dispose();
+});
 
 test('unsigned comparisons, assignments, sizes and decimal rounding in both overflow modes', () => {
   for (const strictIntOverflow of [true,false]) {

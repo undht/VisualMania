@@ -1,107 +1,67 @@
-// VisualMania Service Worker — subpath-safe, network-first for HTML navigations, cache-first for hashed assets & local Pyodide runtime files.
-const APP_CACHE = 'vm-app-v7';
-const PYODIDE_CACHE = 'vm-pyodide-v0.27.5';
+// Each deployment owns only its own caches, including on shared school origins.
 const SCOPE_URL = self.registration.scope;
+const CACHE_PREFIX = 'vm:' + encodeURIComponent(SCOPE_URL) + ':';
+const APP_CACHE = CACHE_PREFIX + 'app-v8';
+const PYODIDE_CACHE = CACHE_PREFIX + 'pyodide-v0.27.5';
 const ASSETS_PREFIX = new URL('./assets/', SCOPE_URL).href;
 const PYODIDE_PREFIX = new URL('./pyodide/', SCOPE_URL).href;
+const SHELL = ['./', './index.html', './py-sandbox.html', './favicon.svg', './manifest.webmanifest'];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(APP_CACHE)
-      .then(async (cache) => {
-        await cache.addAll(['./', './index.html', './favicon.svg']).catch(() => {});
-        // Optional in OIE Inicial C++-only builds; precache independently so 404 never aborts core precache
-        await cache.add('./py-sandbox.html').catch(() => {});
-      })
-      .then(() => self.skipWaiting())
-  );
+async function fetchLocal(req, cache, html) {
+  const response = await fetch(req);
+  const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if (cache && response.status === 200 && response.type === 'basic' &&
+      !response.redirected && response.url === req.url && type &&
+      (html ? type === 'text/html' : type !== 'text/html') &&
+      !/\b(no-store|private)\b/i.test(response.headers.get('Cache-Control') || '')) {
+    // A storage failure must never replace a usable network response.
+    try { await cache.put(req, response.clone()); } catch { /* quota or Vary */ }
+  }
+  return response;
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(APP_CACHE);
+    // OIE omits the sandbox. Each shell resource is independent.
+    await Promise.allSettled(SHELL.map(path =>
+      fetchLocal(new Request(new URL(path, SCOPE_URL)), cache, path === './' || path.endsWith('.html'))
+    ));
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((k) => k !== APP_CACHE && k !== PYODIDE_CACHE)
-            .map((k) => caches.delete(k))
-        )
-      )
-      .then(() => self.clients.claim())
-  );
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(key => key.startsWith(CACHE_PREFIX) &&
+      key !== APP_CACHE && key !== PYODIDE_CACHE).map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', event => {
   const req = event.request;
-  if (req.method !== 'GET') return;
-
-  const url = req.url;
-
-  // Immutable local Pyodide assets: cache-first for fast repeat / offline Python tracing
-  if (url.startsWith(PYODIDE_PREFIX)) {
-    event.respondWith(
-      caches.open(PYODIDE_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        if (hit) return hit;
-        const resp = await fetch(req);
-        if (resp.ok) cache.put(req, resp.clone());
-        return resp;
-      })
-    );
-    return;
-  }
-
-  const parsed = new URL(url);
-  if (parsed.origin !== self.location.origin) return;
-
-  // HTML navigations (works at root / or any institutional subpath like /oie-inicial/)
-  if (req.mode === 'navigate' || url === SCOPE_URL || parsed.pathname === '/' || parsed.pathname.endsWith('.html')) {
-    event.respondWith(
-      caches.open(APP_CACHE).then(async (cache) => {
-        try {
-          const resp = await fetch(req);
-          if (resp.ok) cache.put(req, resp.clone());
-          return resp;
-        } catch {
-          return (
-            (await cache.match(req)) ||
-            (parsed.pathname.endsWith('py-sandbox.html')
-              ? Response.error()
-              : await cache.match('./index.html'))
-          );
-        }
-      })
-    );
-    return;
-  }
-
-  // Immutable Vite hashed assets: cache-first (subpath-safe via registration scope)
-  if (url.startsWith(ASSETS_PREFIX)) {
-    event.respondWith(
-      caches.open(APP_CACHE).then(async (cache) => {
-        const hit = await cache.match(req);
-        if (hit) return hit;
-        const resp = await fetch(req);
-        if (resp.ok) cache.put(req, resp.clone());
-        return resp;
-      })
-    );
-    return;
-  }
-
-  // Other same-origin static files: stale-while-revalidate
-  event.respondWith(
-    caches.open(APP_CACHE).then(async (cache) => {
-      const cached = await cache.match(req);
-      const networkPromise = fetch(req)
-        .then((resp) => {
-          if (resp.ok) cache.put(req, resp.clone());
-          return resp;
-        })
-        .catch(() => cached);
-      return cached || networkPromise;
-    })
-  );
+  if (req.method !== 'GET' || !req.url.startsWith(SCOPE_URL) ||
+      req.headers.has('Range') || req.headers.has('Authorization')) return;
+  const url = new URL(req.url);
+  const py = req.url.startsWith(PYODIDE_PREFIX);
+  const asset = py || req.url.startsWith(ASSETS_PREFIX);
+  const path = './' + url.pathname.slice(new URL(SCOPE_URL).pathname.length);
+  if (!asset && !SHELL.includes(path)) return;
+  const html = path === './' || path.endsWith('.html');
+  event.respondWith((async () => {
+    const cache = await caches.open(py ? PYODIDE_CACHE : APP_CACHE).catch(() => null);
+    if (!cache) return fetch(req);
+    if (asset) {
+      const hit = await cache.match(req).catch(() => undefined);
+      if (hit) return hit;
+    }
+    try {
+      return await fetchLocal(req, url.search ? null : cache, html);
+    } catch {
+      return (await cache.match(req, { ignoreSearch: !asset })) ||
+        (path === './' && await cache.match('./index.html')) || Response.error();
+    }
+  })());
 });

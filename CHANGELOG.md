@@ -32,7 +32,7 @@ flowchart LR
     v372 --> v380["v3.8.0 Shared editions, local judging and comparison tools"]
     v380 --> v381["v3.8.1 · C++ numeric fixes, native OIE answers and Versus stress tests"]
     v381 --> v3811["v3.8.1.1 · OIE navigation label"]
-    v3811 --> v400["v4.0.0 (unreleased) - Repository cleanup"]
+    v3811 --> v400["v4.0.0 (unreleased) - Repository cleanup and browser isolation"]
 ```
 
 ---
@@ -64,7 +64,7 @@ flowchart LR
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
 | **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
 | **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
-| **v4.0.0** | Unreleased | Repository hygiene | In progress | Remove the generated repository dump and private links |
+| **v4.0.0** | Unreleased | Repository hygiene and reliability | In progress | Clean up generated files, isolate caches and validate compressed pages |
 
 ---
 
@@ -426,6 +426,10 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 ---
 
 ### 4.0.0 - Unreleased
+
+- Each installation now manages its own offline cache. Activating VisualMania leaves other applications' caches intact.
+- Validate the Python sandbox parent origin and port count. Run the browser smoke test on Windows with Chrome and CRLF headers.
+- Check decompressed trace sizes and page metadata before restoring steps. See the [ongoing security review](./docs/SECURITY_AUDIT_V4.md).
 
 - Removed the tracked 90 MiB concatenation of project files, builds and dependency binaries. The existing ignore rule covers future copies.
 - Replaced developer-local links with repository links or plain references. Documented the noncommercial license and the [verification baseline](./docs/V4_BASELINE.md).

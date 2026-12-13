@@ -249,6 +249,9 @@
 
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent || window.parent === window) return;
+    // The child has an opaque security origin. Its document URL still identifies the host.
+    if (event.origin !== new URL(location.href).origin || event.origin === 'null') return;
+    if (event.ports?.length !== 1) return;
     if (port !== null) return;
     if (!event.data || event.data.type !== 'VM_SANDBOX_INIT') return;
     const transferred = event.ports && event.ports[0];
