@@ -747,30 +747,28 @@ export default React.memo(function SegmentTreeVisualizer({
         meta={headerMetaParts.join(' · ')}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-2 flex-wrap">
-            <LensToolbar
-              locale={locale}
-              lenses={SEG_LENSES}
-              activeLensId={primaryLens}
-              onSelectLens={setPrimaryLens}
-              canSplit={canSplit}
-              splitEnabled={splitEnabled}
-              secondaryLensId={secondaryLens}
-              onToggleSplit={toggleSplit}
-              onSelectSecondaryLens={setSecondaryLens}
-            />
-            <ZoomControls
-              locale={locale}
-              zoomLabelRef={zoomLabelRef}
-              onZoomOut={() => zoomBy(0.85)}
-              onZoomIn={() => zoomBy(1.18)}
-              onFit={() => fitToBounds(svgW, svgH)}
-              onReset={resetView}
-            />
-          </div>
-        }
       />
+      <div className="px-2.5 py-1 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <LensToolbar
+          locale={locale}
+          lenses={SEG_LENSES}
+          activeLensId={primaryLens}
+          onSelectLens={setPrimaryLens}
+          canSplit={canSplit}
+          splitEnabled={splitEnabled}
+          secondaryLensId={secondaryLens}
+          onToggleSplit={toggleSplit}
+          onSelectSecondaryLens={setSecondaryLens}
+        />
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(0.85)}
+          onZoomIn={() => zoomBy(1.18)}
+          onFit={() => fitToBounds(svgW, svgH)}
+          onReset={resetView}
+        />
+      </div>
 
       {splitEnabled ? (
         <div className="flex-1 min-h-0 grid grid-cols-2 divide-x divide-subtle overflow-hidden">

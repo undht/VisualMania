@@ -276,30 +276,28 @@ export default React.memo(function UfdsVisualizer({
         meta={t(locale, 'viz.roots', { count: analysis?.rootCount ?? 0 })}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-2 flex-wrap">
-            <LensToolbar
-              locale={locale}
-              lenses={LENSES}
-              activeLensId={primaryLens}
-              onSelectLens={setPrimaryLens}
-              canSplit={canSplit}
-              splitEnabled={splitEnabled}
-              secondaryLensId={secondaryLens}
-              onToggleSplit={toggleSplit}
-              onSelectSecondaryLens={setSecondaryLens}
-            />
-            <ZoomControls
-              locale={locale}
-              zoomLabelRef={zoomLabelRef}
-              onZoomOut={() => zoomBy(1 / 1.25)}
-              onZoomIn={() => zoomBy(1.25)}
-              onFit={() => fitToBounds(svgW, svgH)}
-              onReset={resetView}
-            />
-          </div>
-        }
       />
+      <div className="px-2.5 py-1 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <LensToolbar
+          locale={locale}
+          lenses={LENSES}
+          activeLensId={primaryLens}
+          onSelectLens={setPrimaryLens}
+          canSplit={canSplit}
+          splitEnabled={splitEnabled}
+          secondaryLensId={secondaryLens}
+          onToggleSplit={toggleSplit}
+          onSelectSecondaryLens={setSecondaryLens}
+        />
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onFit={() => fitToBounds(svgW, svgH)}
+          onReset={resetView}
+        />
+      </div>
 
       {isOversized ? (
         <div role="status" className="flex-1 flex items-center justify-center p-4 text-xs text-secondary text-center">

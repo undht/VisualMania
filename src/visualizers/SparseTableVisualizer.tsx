@@ -130,7 +130,7 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
       <table className="border-collapse font-mono text-[11px] select-none">
         <thead>
           <tr>
-            <th className="px-2 py-1 text-right text-muted font-medium border-b border-subtle">
+            <th className="px-2 py-1 text-right text-muted font-medium border-b border-subtle whitespace-nowrap">
               i \ j
             </th>
             {analysis.sequenceLabels && (

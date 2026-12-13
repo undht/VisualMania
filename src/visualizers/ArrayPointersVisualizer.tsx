@@ -958,7 +958,7 @@ export default React.memo(function ArrayPointersVisualizer({
     }
 
     // 1D Cells Mode
-    const cellW = Math.max(46, Math.min(84, frame.maxTextLen * 7.4 + 14));
+    const cellW = Math.max(46, Math.min(96, frame.maxTextLen * 7.4 + 14));
     const cellH = 36;
     const gap = 6;
     const stride = cellW + gap;
@@ -1206,43 +1206,43 @@ export default React.memo(function ArrayPointersVisualizer({
         meta={headerMeta || undefined}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-1">
-            {rangeBadge && (
-              <span className="text-[11px] font-medium tabular-nums px-1.5 py-0.5 rounded bg-control text-primary hidden sm:inline">
-                {rangeBadge}
-              </span>
-            )}
-            {frameFlags.hasData && !frameFlags.isMatrix && !frameFlags.isStringTarget && (
-              <LensToolbar
-                locale={locale}
-                lenses={ARRAY_LENSES}
-                activeLensId={primaryLens}
-                onSelectLens={(id) => {
-                  setPrimaryLens(id);
-                  if (viewOverrides[varName]) {
-                    setViewOverride(varName, id);
-                  }
-                }}
-              />
-            )}
-            <ZoomControls
-              locale={locale}
-              zoomLabelRef={zoomLabelRef}
-              onZoomOut={() => zoomBy(1 / 1.25)}
-              onZoomIn={() => zoomBy(1.25)}
-              onFit={() => {
-                const fr = lastFrameRef.current;
-                const count = Math.max(1, fr?.items.length ?? 8);
-                fitToBounds(count * 58, 130, 16);
-              }}
-              followActive={followActive}
-              onToggleFollowActive={() => setFollowActive((f) => !f)}
-              onReset={resetView}
-            />
-          </div>
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {rangeBadge && (
+            <span className="text-[11px] font-medium tabular-nums px-1.5 py-0.5 rounded bg-control text-primary">
+              {rangeBadge}
+            </span>
+          )}
+          {frameFlags.hasData && !frameFlags.isMatrix && !frameFlags.isStringTarget && (
+            <LensToolbar
+              locale={locale}
+              lenses={ARRAY_LENSES}
+              activeLensId={primaryLens}
+              onSelectLens={(id) => {
+                setPrimaryLens(id);
+                if (viewOverrides[varName]) {
+                  setViewOverride(varName, id);
+                }
+              }}
+            />
+          )}
+        </div>
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onFit={() => {
+            const fr = lastFrameRef.current;
+            const count = Math.max(1, fr?.items.length ?? 8);
+            fitToBounds(count * 58, 130, 16);
+          }}
+          followActive={followActive}
+          onToggleFollowActive={() => setFollowActive((f) => !f)}
+          onReset={resetView}
+        />
+      </div>
 
       {windowBounds && (
         <div className="flex items-center gap-2 px-3 py-1 text-xs border-b border-subtle bg-elevated/40 shrink-0">

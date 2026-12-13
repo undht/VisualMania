@@ -255,27 +255,27 @@ export default React.memo(function BitmaskVisualizer({
         meta={`dec=${currNum} hex=0x${BigInt.asUintN(width, currNum).toString(16).toUpperCase()} pop=${activeIndices.length}`}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-2 flex-wrap">
-            {opText && (
+      />
+      <div className="px-2.5 py-1 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <LensToolbar
+          locale={locale}
+          lenses={LENSES}
+          activeLensId={primaryLens}
+          onSelectLens={setPrimaryLens}
+          canSplit={canSplit}
+          splitEnabled={splitEnabled}
+          secondaryLensId={secondaryLens}
+          onToggleSplit={toggleSplit}
+          onSelectSecondaryLens={setSecondaryLens}
+          extraActionsSlot={
+            opText ? (
               <span className="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 font-mono text-[10px] font-semibold text-amber-300">
                 op: {opText}
               </span>
-            )}
-            <LensToolbar
-              locale={locale}
-              lenses={LENSES}
-              activeLensId={primaryLens}
-              onSelectLens={setPrimaryLens}
-              canSplit={canSplit}
-              splitEnabled={splitEnabled}
-              secondaryLensId={secondaryLens}
-              onToggleSplit={toggleSplit}
-              onSelectSecondaryLens={setSecondaryLens}
-            />
-          </div>
-        }
-      />
+            ) : undefined
+          }
+        />
+      </div>
 
       {splitEnabled ? (
         <div className="flex-1 min-h-0 grid grid-cols-2 divide-x divide-subtle overflow-hidden">

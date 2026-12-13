@@ -468,43 +468,41 @@ export default React.memo(function DpTableVisualizer({
         meta={analysis ? `${analysis.numRows}×${analysis.maxCols}` : '0×0'}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <div className="flex items-center gap-2 flex-wrap">
-            <LensToolbar
-              locale={locale}
-              lenses={lenses}
-              activeLensId={primaryLens}
-              onSelectLens={setPrimaryLens}
-              canSplit={canSplit}
-              splitEnabled={splitEnabled}
-              secondaryLensId={secondaryLens}
-              onToggleSplit={toggleSplit}
-              onSelectSecondaryLens={setSecondaryLens}
-              extraActionsSlot={
-                <button
-                  type="button"
-                  onClick={() => setShowOptimal((s) => !s)}
-                  className={`h-6 px-2 rounded border text-[11px] font-medium transition-colors duration-100 ${
-                    showOptimal
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : 'border-subtle text-secondary hover:text-primary hover:bg-hover'
-                  }`}
-                >
-                  {t(locale, 'viz.optimalPath')}
-                </button>
-              }
-            />
-            <ZoomControls
-              locale={locale}
-              zoomLabelRef={zoomLabelRef}
-              onZoomOut={() => zoomBy(1 / 1.25)}
-              onZoomIn={() => zoomBy(1.25)}
-              onFit={() => fitToBounds(svgW, svgH)}
-              onReset={resetView}
-            />
-          </div>
-        }
       />
+      <div className="px-2.5 py-1 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+        <LensToolbar
+          locale={locale}
+          lenses={lenses}
+          activeLensId={primaryLens}
+          onSelectLens={setPrimaryLens}
+          canSplit={canSplit}
+          splitEnabled={splitEnabled}
+          secondaryLensId={secondaryLens}
+          onToggleSplit={toggleSplit}
+          onSelectSecondaryLens={setSecondaryLens}
+          extraActionsSlot={
+            <button
+              type="button"
+              onClick={() => setShowOptimal((s) => !s)}
+              className={`h-6 px-2 rounded border text-[11px] font-medium transition-colors duration-100 ${
+                showOptimal
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                  : 'border-subtle text-secondary hover:text-primary hover:bg-hover'
+              }`}
+            >
+              {t(locale, 'viz.optimalPath')}
+            </button>
+          }
+        />
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onFit={() => fitToBounds(svgW, svgH)}
+          onReset={resetView}
+        />
+      </div>
 
       {!analysis ? (
         <div className="viz-dot-grid flex-1 flex items-center justify-center p-3 text-xs text-muted">

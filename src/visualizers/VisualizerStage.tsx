@@ -588,7 +588,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
                 data-viz-tray="true"
                 className="flex items-center gap-1.5 px-2.5 py-1 border-b border-subtle bg-elevated/40 shrink-0 min-w-0"
               >
-                <div className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <div className="flex-1 min-w-0 pr-2 flex items-center gap-1 overflow-x-auto no-scrollbar">
                   <button
                     type="button"
                     data-tray-auto="true"
@@ -738,7 +738,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
 
                 {primarySlot?.candidate &&
                   primarySlot.candidate.supportedInterpretations.length > 1 && (
-                    <div className="shrink-0">
+                    <div className="shrink-0 pl-1.5 border-l border-subtle">
                       <InterpretationMenu
                         locale={locale}
                         supported={primarySlot.candidate.supportedInterpretations}

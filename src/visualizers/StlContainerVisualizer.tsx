@@ -370,16 +370,16 @@ export default React.memo(function StlContainerVisualizer({
         meta={heapMeta}
         isMaximized={isMaximized}
         onToggleMaximize={() => toggleMaximize(viewId)}
-        rightSlot={
-          <ZoomControls
-            locale={locale}
-            zoomLabelRef={zoomLabelRef}
-            onZoomOut={() => zoomBy(1 / 1.25)}
-            onZoomIn={() => zoomBy(1.25)}
-            onReset={resetView}
-          />
-        }
       />
+      <div className="px-2.5 py-0.5 border-b border-subtle bg-elevated/40 flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+        <ZoomControls
+          locale={locale}
+          zoomLabelRef={zoomLabelRef}
+          onZoomOut={() => zoomBy(1 / 1.25)}
+          onZoomIn={() => zoomBy(1.25)}
+          onReset={resetView}
+        />
+      </div>
 
       <ZoomableSurface viewportRef={viewportRef} contentRef={contentRef} className="p-2.5">
         {!trace || !resolved || !val ? (
