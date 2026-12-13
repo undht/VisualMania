@@ -427,6 +427,8 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ### 4.0.0 - Unreleased
 
+- On narrow screens the playback controls wrap, the editor keeps its height and the run button uses an icon with an accessible label.
+
 - Standard now places the editor and I/O on the left and a larger canvas on the right. Expand Variables or Watch below the canvas without leaving the visualization. Narration stays above playback controls.
 - Group examples by topic. The More menu contains comparison, prediction, memory history, console, sharing, exports, limits, assistant, guide and example navigation. Prediction UI and Standard limit settings load on demand.
 - Expand vectors, matrices, strings, pairs, structures and STL containers in the inspector. Large tables page through rows and columns in groups of 24. OIE starts with its assistant collapsed unless a saved preference overrides it. Escape hides the assistant.

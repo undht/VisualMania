@@ -401,8 +401,8 @@ export default function App() {
                     isDesktop && drawerCollapsed
                       ? 'lc-card flex-1 min-h-0'
                       : drawerCollapsed
-                      ? 'lc-card min-h-[340px] lg:min-h-0 shrink-0'
-                      : 'lc-card min-h-[280px] lg:min-h-0 shrink-0'
+                      ? 'lc-card h-[340px] lg:h-auto lg:min-h-0 shrink-0'
+                      : 'lc-card h-[280px] lg:h-auto lg:min-h-0 shrink-0'
                   }
                 >
                   <CodeEditorPanel isMaximized={false} enableConceptZoom overlaySlot={codeOverlay} />

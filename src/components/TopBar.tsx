@@ -199,7 +199,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
                   style={{ color: 'var(--accent-danger)' }}
                 >
                   <StopIcon className="w-3 h-3 fill-current" />
-                  <span>{t(locale, 'topbar.stop')}</span>
+                  <span className="max-sm:sr-only">{t(locale, 'topbar.stop')}</span>
                 </button>
               ) : (
                 <button
@@ -209,7 +209,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
                   className="h-8 rounded-md bg-emerald-700 text-white px-3.5 inline-flex items-center gap-1.5 text-[12px] font-semibold hover:bg-emerald-800"
                 >
                   <PlayIcon className="w-3 h-3 fill-current" />
-                  <span>{t(locale, 'topbar.runTrace')}</span>
+                  <span className="max-sm:sr-only">{t(locale, 'topbar.runTrace')}</span>
                   {hasStaleTrace && (
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0"

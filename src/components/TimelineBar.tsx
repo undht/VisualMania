@@ -183,7 +183,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
   };
 
   return (
-    <footer className="h-10 shrink-0 bg-canvas px-2.5 pb-1 flex items-center justify-between gap-3 select-none">
+    <footer className="sm:h-10 shrink-0 bg-canvas px-2.5 pb-1 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1 sm:gap-3 select-none">
       {/* Left: Transport strip */}
       <div className="flex items-center gap-0.5 bg-panel border border-subtle rounded-md px-1 h-8 shrink-0">
         <button
@@ -276,7 +276,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           {condOpen && (
             <form
               onSubmit={(e) => void handleRunCondition(e)}
-              className="absolute left-0 bottom-8 z-40 w-72 bg-elevated border border-active rounded-md p-2 flex items-center gap-1.5"
+                className="absolute right-0 sm:right-auto sm:left-0 bottom-8 z-40 w-72 max-sm:w-[min(14rem,65vw)] bg-elevated border border-active rounded-md p-2 flex items-center gap-1.5"
             >
               <input
                 type="text"
