@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangleIcon } from '../components/Icons';
 import { PanelHeader } from '../components/PanelHeader';
 import { t } from '../i18n';
@@ -89,13 +89,17 @@ export default React.memo(function InteractiveJudgeVisualizer({
   const maxQueries = Number(options.max_queries ?? 10);
   const [secretInput, setSecretInput] = useState(String(currentSecret));
 
+  useEffect(() => {
+    setSecretInput(String(currentSecret));
+  }, [currentSecret]);
+
   const visibleLog = useMemo(() => {
     if (!trace?.interactiveLog) return [];
     return trace.interactiveLog.filter((item) => item.stepIndex <= stepIndex);
   }, [trace?.interactiveLog, stepIndex]);
 
   const queriesUsed = useMemo(
-    () => visibleLog.filter((item) => item.direction === 'judge' && !item.verdict).length,
+    () => visibleLog.reduce((max, item) => Math.max(max, item.queryIndex ?? 0), 0),
     [visibleLog]
   );
 
@@ -105,7 +109,7 @@ export default React.memo(function InteractiveJudgeVisualizer({
     const num = parseInt(secretInput, 10);
     if (Number.isNaN(num)) return;
     const updated = code.replace(
-      /(@viz\s+interactive\([^)]*secret=)(-?\d+)/,
+      /(@viz\s+interactive\s*\([^)]*?secret\s*=\s*)(-?\d+)/,
       `$1${num}`
     );
     if (updated !== code) {
