@@ -10,6 +10,9 @@ interface ZoomControlsProps {
   onZoomIn: () => void;
   onReset: () => void;
   resetTitle?: string;
+  onFit?: () => void;
+  followActive?: boolean;
+  onToggleFollowActive?: () => void;
 }
 
 export const ZoomControls = React.memo(function ZoomControls({
@@ -19,6 +22,9 @@ export const ZoomControls = React.memo(function ZoomControls({
   onZoomIn,
   onReset,
   resetTitle,
+  onFit,
+  followActive,
+  onToggleFollowActive,
 }: ZoomControlsProps) {
   const hint = t(locale, 'viz.zoomHint');
 
@@ -52,6 +58,28 @@ export const ZoomControls = React.memo(function ZoomControls({
       >
         <ZoomInIcon className="w-3.5 h-3.5" />
       </button>
+      <button
+        type="button"
+        onClick={onFit ?? onReset}
+        title={t(locale, 'viz.fitView')}
+        className="h-6 px-1.5 rounded text-[10px] font-medium text-secondary hover:text-primary hover:bg-hover transition-colors duration-100"
+      >
+        {t(locale, 'viz.fitView')}
+      </button>
+      {onToggleFollowActive && (
+        <button
+          type="button"
+          onClick={onToggleFollowActive}
+          title={t(locale, 'viz.followActive')}
+          className={`h-6 px-1.5 rounded text-[10px] font-medium transition-colors duration-100 border ${
+            followActive
+              ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+              : 'border-transparent text-secondary hover:text-primary hover:bg-hover'
+          }`}
+        >
+          {t(locale, 'viz.followActive')}
+        </button>
+      )}
       <button
         type="button"
         onClick={onReset}

@@ -81,6 +81,7 @@ export function useZoomPan({
   const zoomLabelRef = useRef<HTMLSpanElement | null>(null);
   const stateRef = useRef<ZoomPanState>({ ...IDENTITY });
   const rafRef = useRef<number | null>(null);
+  const prevResetKeyRef = useRef<string | number | undefined>(resetKey);
 
   const onTransformRef = useRef(onTransform);
   onTransformRef.current = onTransform;
@@ -89,21 +90,31 @@ export function useZoomPan({
   const mapPointRef = useRef(mapPoint);
   mapPointRef.current = mapPoint;
 
+  const syncLabel = useCallback(() => {
+    if (zoomLabelRef.current) {
+      zoomLabelRef.current.textContent = `${Math.round(stateRef.current.scale * 100)}%`;
+    }
+  }, []);
+
   const viewportRef = useCallback((el: HTMLDivElement | null) => {
     viewportElRef.current = el;
     setViewportEl(el);
+    if (el) {
+      if (zoomLabelRef.current) {
+        zoomLabelRef.current.textContent = `${Math.round(stateRef.current.scale * 100)}%`;
+      }
+      onTransformRef.current(stateRef.current);
+    }
   }, []);
 
   const scheduleApply = useCallback(() => {
     if (rafRef.current !== null) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
-      if (zoomLabelRef.current) {
-        zoomLabelRef.current.textContent = `${Math.round(stateRef.current.scale * 100)}%`;
-      }
+      syncLabel();
       onTransformRef.current(stateRef.current);
     });
-  }, []);
+  }, [syncLabel]);
 
   useEffect(() => {
     return () => {
@@ -116,9 +127,15 @@ export function useZoomPan({
 
   useEffect(() => {
     if (resetKey === undefined) return;
+    if (prevResetKeyRef.current === resetKey) {
+      syncLabel();
+      return;
+    }
+    prevResetKeyRef.current = resetKey;
     stateRef.current = { ...IDENTITY };
+    onResetRef.current?.();
     scheduleApply();
-  }, [resetKey, scheduleApply]);
+  }, [resetKey, scheduleApply, syncLabel]);
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -158,6 +175,54 @@ export function useZoomPan({
   }, [scheduleApply]);
 
   const getState = useCallback(() => stateRef.current, []);
+
+  const setTransformState = useCallback(
+    (patch: Partial<ZoomPanState>) => {
+      const nextScale =
+        patch.scale !== undefined
+          ? Math.max(minScale, Math.min(maxScale, patch.scale))
+          : stateRef.current.scale;
+      stateRef.current = {
+        scale: nextScale,
+        tx: patch.tx ?? stateRef.current.tx,
+        ty: patch.ty ?? stateRef.current.ty,
+      };
+      scheduleApply();
+    },
+    [minScale, maxScale, scheduleApply]
+  );
+
+  const fitToBounds = useCallback(
+    (contentWidth: number, contentHeight: number, padding = 20) => {
+      const el = viewportElRef.current;
+      if (!el || contentWidth <= 0 || contentHeight <= 0) {
+        resetView();
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const availW = Math.max(60, rect.width - padding * 2);
+      const availH = Math.max(60, rect.height - padding * 2);
+      const fitScale = Math.max(
+        minScale,
+        Math.min(maxScale, Math.min(availW / contentWidth, availH / contentHeight))
+      );
+      if (mapPointRef.current) {
+        const cx = rect.width / 2;
+        const cy = rect.height / 2;
+        stateRef.current = {
+          scale: fitScale,
+          tx: (cx * (1 - fitScale)) / fitScale,
+          ty: (cy * (1 - fitScale)) / fitScale,
+        };
+      } else {
+        const tx = Math.max(0, (rect.width - contentWidth * fitScale) / 2);
+        const ty = Math.max(0, (rect.height - contentHeight * fitScale) / 2);
+        stateRef.current = { scale: fitScale, tx, ty };
+      }
+      scheduleApply();
+    },
+    [minScale, maxScale, resetView, scheduleApply]
+  );
 
   useEffect(() => {
     if (!viewportEl) return;
@@ -296,6 +361,8 @@ export function useZoomPan({
     viewportElRef,
     zoomLabelRef,
     getState,
+    setTransformState,
+    fitToBounds,
     zoomBy,
     resetView,
   };
