@@ -1,5 +1,8 @@
 # VisualMania
 
+VisualMania is source-available under the [PolyForm Noncommercial License 1.0.0](./LICENSE).
+El código fuente está disponible bajo la [licencia PolyForm Noncommercial 1.0.0](./LICENSE) para los usos permitidos por sus términos.
+
 VisualMania lets you step through competitive programming and data science programs in C++ and Python 100% locally in the browser. It includes a CodeMirror 6 editor, breakpoints, watch expressions, conditional breakpoints, predictions, interactive stdin, side-by-side Versus benchmarking, HD export, an opt-in step assistant, and 15 algorithm/data-structure visualizers.
 
 # Credits
