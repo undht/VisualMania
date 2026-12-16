@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeCppTrace } from '../src/engines/cpp/tracer';
+import { executeFastPythonTrace } from '../src/engines/python/fast/tracer';
+import { CPP_PRESETS } from '../src/presets/cppPresets';
+import { PYTHON_CP_PRESETS } from '../src/presets/pythonPresets';
+import { OIE_LESSONS } from '../src/oie/oieCurriculum';
 import { resolveStepState } from '../src/types/traceHelpers';
 import {
   extractStructureCandidates,
@@ -12,6 +16,38 @@ import {
   resolveVisualizationSlots,
 } from '../src/visualizers/structures/focusEngine';
 import type { VisualizationSelection } from '../src/visualizers/structures/types';
+
+test('Standard and OIE keep annotated views in focus while helpers stay selectable', () => {
+  const auto: VisualizationSelection = { mode: 'auto', pinnedIds: [], interpretations: {} };
+  for (const [catalog, run] of [
+    [CPP_PRESETS, executeCppTrace], [PYTHON_CP_PRESETS, executeFastPythonTrace], [OIE_LESSONS, executeCppTrace],
+  ] as const) {
+    for (const example of catalog) {
+      const trace = run(example.code, example.stdin);
+      const seen = new Set<string>();
+      for (let step = 0; step < trace.steps.length; step++) {
+        const { candidates, primarySlot } = resolveVisualizationSlots(trace, step, auto);
+        for (const candidate of candidates) {
+          if (!candidate.isDirective) continue;
+          seen.add(candidate.view.id);
+          assert.ok(primarySlot?.candidate?.isDirective, example.id + ' step ' + step);
+        }
+        if (example.id === 'oie_13_map' && candidates.some(c => c.varPath === 'nombre')) {
+          assert.equal(primarySlot?.candidate?.varPath, 'freq');
+          const primaryId = candidates.find(c => c.varPath === 'nombre')!.id;
+          const manual = resolveVisualizationSlots(trace, step, { ...auto, mode: 'manual', primaryId });
+          assert.equal(manual.primarySlot?.candidate?.varPath, 'nombre');
+        }
+        for (const d of trace.directives) {
+          if (d.type === 'recursion_tree' && Object.values(trace.callGraphNodes).some(
+            n => n.functionName === d.targetVar && n.createdAtStep === step
+          )) assert.equal(primarySlot?.resolvedView?.type, 'recursion_tree');
+        }
+      }
+      assert.deepEqual(seen, new Set(trace.directives.map(d => d.id)), example.id);
+    }
+  }
+});
 
 test('Python arrays and frames reach the data visualizer with their full dimensions', () => {
   const base = executeCppTrace('int main(){return 0;}');

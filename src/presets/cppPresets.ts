@@ -122,6 +122,7 @@ int main() {
     }
 
     vector<int> nge(n, -1);
+    // @viz stl(st, container="stack")
     stack<int> st;
 
     for (int i = 0; i < n; i++) {

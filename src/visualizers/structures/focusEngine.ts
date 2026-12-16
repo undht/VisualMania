@@ -298,10 +298,13 @@ export function buildFocusTimeline(trace: TracePayload): TraceFocusTimeline {
 
     const byId = new Map<string, StructureCandidate>();
     const scores = new Map<string, number>();
-    let bestCand: StructureCandidate = candidates[0];
+    // Keep helpers selectable and track their activity, but prefer live @viz targets.
+    const directed = candidates.filter(c => c.isDirective);
+    const eligible = directed.length ? directed : candidates;
+    let bestCand: StructureCandidate = eligible[0];
     let bestScore = -Infinity;
 
-    for (const c of candidates) {
+    for (const c of eligible) {
       byId.set(c.id, c);
       const st = statsMap.get(c.id);
       const sc = scoreStructure(c, st, t);

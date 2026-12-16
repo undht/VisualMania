@@ -594,6 +594,7 @@ int main() {
     int n;
     cin >> n;
 
+    // @viz stl(freq, container="map")
     map<string, int> freq;
     for (int i = 0; i < n; i++) {
         string nombre;

@@ -33,6 +33,7 @@ flowchart LR
     v380 --> v381["v3.8.1 · C++ numeric fixes, native OIE answers and Versus stress tests"]
     v381 --> v3811["v3.8.1.1 · OIE navigation label"]
     v3811 --> v400["v4.0.0 - Structure focus, playback and GitHub Pages"]
+    v400 --> v401["v4.0.1 - Stable example visualizations"]
 ```
 
 ---
@@ -64,6 +65,7 @@ flowchart LR
 | **v3.8.0** | 2026-12-11 | Git history | c1c4008, 05d7e3f, fa9d48a, fdf617d | Shared builds, OIE judge and drafts, counterexamples, memory and variable views, run history and Versus experiments |
 | **v3.8.1** | 2026-12-12 | Git history | [2567122](https://github.com/undht/VisualMania/commit/2567122383ea64840f39de49ce46cba80756ae65) | C++ signed and unsigned comparisons, decimal rounding, 4,888 native OIE cases and reproducible Versus searches |
 | **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
+| **v4.0.1** | 2026-12-16 | Example visualizations | Standard and OIE | Keep annotated structures visible during helper updates and show state before they exist |
 | **v4.0.0** | 2026-12-13 | Workbench and GitHub Pages | [Integration](https://github.com/undht/VisualMania/commit/ba32710d15b8d928756cd4e0bf1a35854a69727d) | Focus and pin structures, inspect data schemas, synchronize playback and publish both editions together |
 
 ---
@@ -424,6 +426,12 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - The upper-right OIE link now reads “VisualMania general” instead of “VisualMania completo”. Its destination and mobile label are unchanged.
 
 ---
+
+### 4.0.1 - 2026-12-16
+
+- Keep live `@viz` targets in automatic focus when a queue, temporary string or helper array changes. Multiple annotated structures still compete by activity. Manual selection and pins remain available.
+- Show the state console before a structure exists and start annotated recursion trees at the first call, preserving memo options.
+- Mark the OIE frequency map and the C++ monotonic stack explicitly. Cover automatic focus across the 32 competitive programming presets and 13 OIE lessons.
 
 ### 4.0.0 - 2026-12-13
 

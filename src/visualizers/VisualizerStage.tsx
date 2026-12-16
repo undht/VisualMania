@@ -568,13 +568,6 @@ export const VisualizerStage = React.memo(function VisualizerStage({
     );
   };
 
-  // Fallback for legacy traces with pre-existing detectedViews when no live composite candidates appeared yet
-  const showStateConsoleFallback =
-    Boolean(resolved && trace && trace.steps.length > 0) &&
-    candidates.length === 0 &&
-    !primarySlot &&
-    (trace?.detectedViews.length ?? 0) === 0;
-
   const mobileSlots: StructureSlotResolution[] = useMemo(() => {
     const out: StructureSlotResolution[] = [];
     if (primarySlot) out.push(primarySlot);
@@ -831,7 +824,7 @@ export const VisualizerStage = React.memo(function VisualizerStage({
                     )}
                   </div>
                 )
-              ) : showStateConsoleFallback ? (
+              ) : resolved ? (
                 <div className="flex-1 min-h-[160px] flex flex-col">
                   <Suspense fallback={<VisualizerFallback label={loadingLabel} />}>
                     <StateConsoleVisualizer isMaximized={false} />

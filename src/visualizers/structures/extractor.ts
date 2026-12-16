@@ -497,7 +497,7 @@ function getDirectiveForEntry(
 ): VizDirective | undefined {
   return directives.find((d) => {
     const t = d.targetVar;
-    return t === entry.varPath || t === getLeafName(entry.varPath);
+    return d.type !== 'recursion_tree' && (t === entry.varPath || t === getLeafName(entry.varPath));
   });
 }
 
@@ -779,7 +779,7 @@ export function extractStructureCandidates(
     });
   }
 
-  // Causal recursive function candidates: only once >= 2 linked frames of that function have appeared at steps <= stepIndex
+  // An annotated function can show its root call before a nested call occurs.
   const seenRecursiveFns = new Set<string>();
   const frameCountByFn = new Map<string, number>();
   for (const node of Object.values(trace.callGraphNodes)) {
@@ -792,14 +792,21 @@ export function extractStructureCandidates(
       }
     }
   }
+  const recursionDirectives = new Map(
+    trace.directives.filter(d => d.type === 'recursion_tree').map(d => [d.targetVar, d])
+  );
+  for (const name of recursionDirectives.keys()) {
+    if (frameCountByFn.has(name)) seenRecursiveFns.add(name);
+  }
   for (const fnName of seenRecursiveFns) {
+    const directive = recursionDirectives.get(fnName);
     const id = makeCandidateId(undefined, fnName, 'function');
     const view: DetectedView = {
-      id: `v4_rec_${fnName}`,
+      id: directive?.id ?? `v4_rec_${fnName}`,
       type: 'recursion_tree',
-      confidence: 0.98,
+      confidence: directive ? 1 : 0.98,
       primaryVars: [fnName],
-      options: { structureId: id },
+      options: { ...directive?.options, structureId: id },
       title: `${fnName}()`,
     };
     candidates.push({
@@ -812,6 +819,7 @@ export function extractStructureCandidates(
       dimensions: [frameCountByFn.get(fnName) ?? 1],
       valueId: -1,
       scopeKind: 'function',
+      ...(directive ? { isDirective: true } : {}),
       view,
     });
   }
