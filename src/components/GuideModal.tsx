@@ -93,7 +93,7 @@ const GUIDE_CONTENT: Record<Locale, GuideSection[]> = {
       intro: 'Herramientas pensadas para consumir poca RAM y compartir explicaciones claras.',
       items: [
         { name: 'Límites y ZRAM', tag: 'Bajo RAM', desc: 'Configura pasos máximos, límite de memoria y overflow estricto de C++. Las trazas largas comprimen páginas frías en ZRAM y el botón "Liberar RAM" limpia workers inactivos.' },
-        { name: 'Detector de Trampas y Ops', tag: 'Barra estado', desc: 'Detecta posibles errores típicos de CP (= en condición, overflow 32-bit, fuera de rango) y cuenta eventos observados.' },
+        { name: 'Errores frecuentes y operaciones', tag: 'Barra estado', desc: 'Detecta posibles errores típicos de CP (= en condición, overflow 32-bit, fuera de rango) y cuenta eventos observados.' },
         { name: 'Compartir y Exportar HD', tag: 'SVG/GIF/WebM', desc: 'Genera enlaces #vm= temporales sin sobrescribir borradores o exporta en SVG, GIF, WebM y presentación HTML interactiva.' },
         { name: 'Atajos de teclado', tag: 'Teclado', desc: 'Ctrl/Cmd+Enter: Ejecutar · Espacio: Play/Pausa · ← / →: Paso atrás/adelante · Esc: Restaurar panel o cerrar ventana.' },
       ],
@@ -176,7 +176,7 @@ const GUIDE_CONTENT: Record<Locale, GuideSection[]> = {
       intro: 'Built for low RAM usage and clean educational exports.',
       items: [
         { name: 'Limits & ZRAM Cache', tag: 'Low RAM', desc: 'Configure max steps, trace memory, and strict C++ int wrap. Long traces compress cold pages in ZRAM, and "Free RAM" reclaims idle workers.' },
-        { name: 'CP Trap Detector & Ops', tag: 'Status bar', desc: 'Flags common pitfalls (= in condition, 32-bit overflow, out-of-bounds) and tracks observed event counts.' },
+        { name: 'Common coding mistakes and operations', tag: 'Status bar', desc: 'Flags common pitfalls (= in condition, 32-bit overflow, out-of-bounds) and tracks observed event counts.' },
         { name: 'Share & HD Export', tag: 'SVG/GIF/WebM', desc: 'Create temporary #vm= share links without overwriting drafts, or export SVG, GIF, WebM, and interactive HTML decks.' },
         { name: 'Keyboard Shortcuts', tag: 'Keys', desc: 'Ctrl/Cmd+Enter: Run · Space: Play/Pause · ← / →: Step back/forward · Esc: Restore panel or close modal.' },
       ],

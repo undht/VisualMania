@@ -403,13 +403,14 @@
     "pyExec": "Ejecutada: {code}"
   },
   "traps": {
-    "badge": "{count} trampa(s)",
-    "title": "Detector de trampas CP",
-    "assignInCond": "Asignación '=' dentro de condición en línea {line} (¿querías '=='?).",
-    "uninitialized": "Posible variable '{var}' sin inicializar leída cerca de línea {line}.",
+    "badge": "Avisos: {count}",
+    "title": "Errores frecuentes",
+    "assignInCond": "Comprueba si querías comparar con '==' en lugar de asignar con '='.",
+    "uninitialized": "Puede que uses '{var}' antes de darle un valor. Se declara en la línea {line}.",
     "int32Overflow": "Desbordamiento de int 32-bit detectado (valor {value}); usa long long.",
     "outOfBounds": "Acceso fuera de rango detectado en línea {line}.",
-    "infiniteOrBase": "Límite de pasos alcanzado: posible bucle infinito o caso base faltante."
+    "infiniteOrBase": "Revisa cómo termina este bucle. No se ve una salida.",
+    "stalledLoop": "Se agotaron los pasos. La condición sigue siendo verdadera. Comprueba si actualizas las variables del bucle."
   },
   "ops": {
     "conditions": "Condiciones",

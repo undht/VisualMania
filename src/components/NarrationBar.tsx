@@ -118,8 +118,8 @@ export const NarrationBar = React.memo(function NarrationBar({ docked = false }:
             }}
             className="h-6 px-1.5 inline-flex items-center gap-1 rounded font-mono text-[11px] font-medium"
             style={{
-              color: 'var(--accent-danger)',
-              backgroundColor: 'rgba(239, 71, 67, 0.12)',
+              color: 'var(--accent-warn)',
+              backgroundColor: 'color-mix(in srgb, var(--accent-warn) 12%, transparent)',
             }}
           >
             <AlertTriangleIcon className="w-3 h-3" />

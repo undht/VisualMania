@@ -125,6 +125,33 @@ test('cpTraps detects while(true) inside main() with return 0, ignores C++17 if-
   assert.ok(ovTrap && ovTrap.line === 3, JSON.stringify(ovTraps));
 });
 
+test('cpTraps checks each statement in order and locates multiline assignments', () => {
+  const check = (body: string) => detectCpTraps('int main() {\n' + body + '\n}', 'cpp', null);
+  assert.deepEqual(check('int x;\nx = 5; cout << x;'), []);
+  assert.deepEqual(check('int x; x = 5; cout << x;'), []);
+  assert.equal(check('int x; cout << x; x = 5;')[0]?.key, 'traps.uninitialized');
+  assert.deepEqual(check('int x = 0; if (\n x == 5 /* if (a = b) */\n) {}'), []);
+  for (const keyword of ['if', 'while']) {
+    const result = check('int x = 0; ' + keyword + ' (\n (x\n = 5)\n) {}');
+    assert.deepEqual(result.map(t => [t.key, t.line]), [['traps.assignInCond', 4]]);
+  }
+});
+
+test('cpTraps warns on stalled while conditions but allows progress and skipped loops', () => {
+  for (const [loop, expected] of [
+    ['while (i < 10) {}', true],
+    ['while (i < 10) { cout << i; }', true],
+    ['while (i < 10000) { i++; }', false],
+    ['while (i < 0) {}', false],
+  ] as const) {
+    const code = 'int main() { int i = 0;\n' + loop + '\n}';
+    const trace = executeCppTrace(code, '', { maxSteps: 100 });
+    assert.equal(trace.status, loop.includes('< 0') ? 'ok' : 'step_limit_exceeded');
+    const warnings = detectCpTraps(code, 'cpp', trace);
+    assert.equal(warnings.some(t => t.key === 'traps.stalledLoop' && t.line === 2), expected, loop);
+  }
+});
+
 test('OiePracticePanel getJudgeUrl matches ProjectEuler without space', () => {
   const link = getJudgeUrl('ProjectEuler #1 · OIE');
   assert.deepEqual(link, {

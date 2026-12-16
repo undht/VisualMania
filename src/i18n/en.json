@@ -403,13 +403,14 @@
     "pyExec": "Executed: {code}"
   },
   "traps": {
-    "badge": "{count} trap(s)",
-    "title": "CP Traps Detector",
-    "assignInCond": "Assignment '=' inside condition at line {line} (did you mean '=='?).",
-    "uninitialized": "Possible uninitialized read of '{var}' near line {line}.",
+    "badge": "Warnings: {count}",
+    "title": "Common coding mistakes",
+    "assignInCond": "Did you mean to compare with '==' instead of assigning with '='?",
+    "uninitialized": "You may be reading '{var}' before giving it a value. It is declared on line {line}.",
     "int32Overflow": "32-bit signed int overflow detected (value {value}); consider long long.",
     "outOfBounds": "Out-of-bounds container access detected at line {line}.",
-    "infiniteOrBase": "Step limit reached: possible infinite loop or missing recursion base case."
+    "infiniteOrBase": "Check how this loop ends. No exit is visible.",
+    "stalledLoop": "Step limit reached. The condition stayed true. Check whether the loop updates its variables."
   },
   "ops": {
     "conditions": "Conditions",

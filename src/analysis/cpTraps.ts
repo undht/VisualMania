@@ -9,13 +9,6 @@ export interface CpTrap {
   params?: Record<string, string | number>;
 }
 
-function stripStringsAndComments(line: string): string {
-  return line
-    .replace(/\/\/.*$/, '')
-    .replace(/"(?:\\.|[^"\\])*"/g, '""')
-    .replace(/'(?:\\.|[^'\\])*'/g, "''");
-}
-
 function stripCppPreservingLines(src: string): string {
   let out = '';
   let i = 0;
@@ -67,8 +60,7 @@ function stripCppPreservingLines(src: string): string {
   return out;
 }
 
-function extractBalancedParenContents(line: string): string[] {
-  const results: string[] = [];
+function* conditions(line: string) {
   const re = /\b(?:if|while)\s*\(/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(line)) !== null) {
@@ -81,10 +73,9 @@ function extractBalancedParenContents(line: string): string[] {
       i++;
     }
     if (depth === 0) {
-      results.push(line.slice(start, i - 1));
+      yield { text: line.slice(start, i - 1), start };
     }
   }
-  return results;
 }
 
 function findCppLoopBody(cleaned: string, startPos: number): string {
@@ -122,48 +113,43 @@ export function detectCpTraps(
   const traps: CpTrap[] = [];
   const lines = sourceCode.split('\n');
 
+  const cleanedCpp = language === 'cpp' ? stripCppPreservingLines(sourceCode) : '';
   if (language === 'cpp') {
-    // 1. Accidental assignment in if/while condition: if (x = 'N') instead of ==
-    // Handles nested parens and C++17 if (init; cond) statements.
-    lines.forEach((raw, idx) => {
-      const clean = stripStringsAndComments(raw);
-      for (const fullCond of extractBalancedParenContents(clean)) {
-        const condParts = fullCond.split(';');
-        const cond = condParts[condParts.length - 1];
-        if (
-          !/\bcin\s*>>/.test(cond) &&
-          !/\bgetline\s*\(/.test(cond) &&
-          /(?:^|[^=!<>+\-*/%&|^])=[^=]/.test(cond) &&
-          !/\b([a-zA-Z_]\w*)\s*=[^=]*\b\1\b/.test(cond)
-        ) {
-          traps.push({
-            id: `assign_cond_${idx + 1}`,
-            key: 'traps.assignInCond',
-            severity: 'error',
-            line: idx + 1,
-            params: { line: idx + 1 },
-          });
-          break;
-        }
-      }
-    });
+    // Keep source offsets so multiline conditions point at the assignment.
+    for (const { text, start } of conditions(cleanedCpp)) {
+      const offset = text.lastIndexOf(';') + 1; // C++17 if (init; condition)
+      const cond = text.slice(offset);
+      const assignment = /(?<![=!<>+\-*/%&|^])=(?!=)/.exec(cond);
+      if (!assignment || /\bcin\s*>>|\bgetline\s*\(/.test(cond)) continue;
+      const line = lineOfIndex(cleanedCpp, start + offset + assignment.index);
+      traps.push({
+        id: 'assign_cond_' + (start + offset + assignment.index),
+        key: 'traps.assignInCond',
+        severity: 'warn',
+        line,
+        params: { line },
+      });
+    }
 
     // 2. Uninitialized scalar read before assignment/cin (including self-reads like x = x + 1)
     const uninitVars = new Map<string, number>();
-    lines.forEach((raw, idx) => {
-      const clean = stripStringsAndComments(raw);
+    for (const statement of cleanedCpp.matchAll(/[^;{}]+;?/g)) {
+      const clean = statement[0];
+      const start = statement.index!;
+
       const declMatch = clean.match(
         /^\s*(?:int|long\s+long|double|float|char|bool)\s+([a-zA-Z_]\w*)\s*;\s*$/
       );
       if (declMatch) {
-        uninitVars.set(declMatch[1], idx + 1);
-        return;
+        uninitVars.set(declMatch[1], lineOfIndex(cleanedCpp, start + clean.search(/\S/)));
+        continue;
       }
       for (const [vName, declLine] of Array.from(uninitVars.entries())) {
         const re = new RegExp(`\\b${vName}\\b`);
-        if (!re.test(clean)) continue;
+        const use = clean.search(re);
+        if (use < 0) continue;
         const isCin = new RegExp(`\\bcin\\s*(?:>>\\s*[^;]*\\b${vName}\\b)`).test(clean);
-        const assignMatch = clean.match(new RegExp(`\\b${vName}\\b\\s*=([^=].*)$`));
+        const assignMatch = clean.match(new RegExp(`\\b${vName}\\b\\s*=([^=][\\s\\S]*)$`));
         const isSelfRead = assignMatch ? new RegExp(`\\b${vName}\\b`).test(assignMatch[1]) : false;
         const isAssignLhs = Boolean(assignMatch) && !isSelfRead;
         if (isCin || isAssignLhs) {
@@ -173,13 +159,13 @@ export function detectCpTraps(
             id: `uninit_${vName}_${declLine}`,
             key: 'traps.uninitialized',
             severity: 'warn',
-            line: idx + 1,
+            line: lineOfIndex(cleanedCpp, start + use),
             params: { var: vName, line: declLine },
           });
           uninitVars.delete(vName);
         }
       }
-    });
+    }
   }
 
   // 3. 32-bit int overflow in C++ trace (handles both safe numbers and BigInt decimal strings)
@@ -227,7 +213,6 @@ export function detectCpTraps(
 
   // 5. Infinite loop without exit inside the loop body
   if (language === 'cpp') {
-    const cleanedCpp = stripCppPreservingLines(sourceCode);
     const loopRe = /\bwhile\s*\(\s*(?:true|1)\s*\)|\bfor\s*\(\s*;\s*;\s*\)/g;
     let m: RegExpExecArray | null;
     while ((m = loopRe.exec(cleanedCpp)) !== null) {
@@ -240,6 +225,23 @@ export function detectCpTraps(
           line: lineOfIndex(cleanedCpp, m.index),
         });
         break;
+      }
+    }
+    // A long run alone is inconclusive. Look for repeated successful checks
+    // at the same line without intervening writes or input near the limit.
+    if (trace?.status === 'step_limit_exceeded' && !traps.some(t => t.id === 'infinite_loop')) {
+      const counts = new Map<number, number>();
+      for (let i = trace.steps.length - 1; i >= Math.max(0, trace.steps.length - 128); i--) {
+        const step = trace.steps[i];
+        if (!step || step.mutations?.length || step.eventType === 'io_read') break;
+        if (step.narration.key !== 'narr.whileTrue') continue;
+        const line = getStepLine(trace, i);
+        const count = (counts.get(line) ?? 0) + 1;
+        if (count >= 3) {
+          traps.push({ id: 'infinite_loop', key: 'traps.stalledLoop', severity: 'warn', line });
+          break;
+        }
+        counts.set(line, count);
       }
     }
   } else {

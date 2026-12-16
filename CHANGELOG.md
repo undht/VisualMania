@@ -34,6 +34,7 @@ flowchart LR
     v381 --> v3811["v3.8.1.1 · OIE navigation label"]
     v3811 --> v400["v4.0.0 - Structure focus, playback and GitHub Pages"]
     v400 --> v401["v4.0.1 - Stable example visualizations"]
+    v401 --> v402["v4.0.2 - Common coding mistakes"]
 ```
 
 ---
@@ -67,6 +68,7 @@ flowchart LR
 | **v3.8.1.1** | 2026-12-12 | OIE toolbar | [cd714ad](https://github.com/undht/VisualMania/commit/cd714adf8352b9c6b73e466bb02b113bfeec51b2) | Rename the link to the general edition |
 | **v4.0.0** | 2026-12-13 | Workbench and GitHub Pages | [Integration](https://github.com/undht/VisualMania/commit/ba32710d15b8d928756cd4e0bf1a35854a69727d) | Focus and pin structures, inspect data schemas, synchronize playback and publish both editions together |
 | **v4.0.1** | 2026-12-16 | Example visualizations | Standard and OIE | Keep annotated structures visible during helper updates and show state before they exist |
+| **v4.0.2** | 2026-12-16 | Common coding mistakes | Standard and OIE | Clarify code warnings and improve C++ checks for assignments, initialization and stalled loops |
 
 ---
 
@@ -462,6 +464,14 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - Keep live `@viz` targets in automatic focus when a queue, temporary string or helper array changes. Multiple annotated structures still compete by activity. Manual selection and pins remain available.
 - Show the state console before a structure exists and start annotated recursion trees at the first call, preserving memo options.
 - Mark the OIE frequency map and the C++ monotonic stack explicitly. Cover automatic focus across the 32 competitive programming presets and 13 OIE lessons.
+
+---
+
+### 4.0.2 - 2026-12-16
+
+- Replace the CP traps label with an amber warning count and localized debugging guidance in Spanish and English.
+- Check C++ statements in order so printing a value on the same line as its assignment no longer triggers an uninitialized read warning. Locate assignments across multiline conditions, ignoring comments and literals.
+- Warn when a C++ while condition keeps succeeding without visible writes or input near the step limit. Cover stalled loops, long counters and skipped loops in regression tests.
 
 ---
 
