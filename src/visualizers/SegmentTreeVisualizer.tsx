@@ -236,7 +236,7 @@ export default React.memo(function SegmentTreeVisualizer({
 
     const leafCount = Math.max(1, levelNodes.get(maxDepth)?.length ?? analysis.n);
     const width = Math.max(540, Math.min(1160, leafCount * 62 + 48));
-    const levelGap = 62;
+    const levelGap = 72;
     const height = Math.max(210, (maxDepth + 1) * levelGap + 28);
 
     if (analysis.variant === 'iterative') {

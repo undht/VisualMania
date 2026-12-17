@@ -160,7 +160,7 @@ function layoutForest(
   }
 
   const H_GAP = 16;
-  const V_GAP = 72;
+  const V_GAP = 84;
   const PAD_X = 24;
   const PAD_Y = 30;
 

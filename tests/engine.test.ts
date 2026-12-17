@@ -317,3 +317,67 @@ int main() {
   replay(methodCommaTrace);
   assert.equal(methodCommaTrace.fullStdout, '3,10,2,4,8');
 });
+
+test('C++ stringstream supports TypeCtorExpr reassignment, copy-init, ref params, and recursive parsing', () => {
+  const userParseCode = `#include <iostream>
+#include <bits/stdc++.h>
+using namespace std;
+typedef long long ll;
+stringstream ss;
+
+ll parse(ll prof, ll sum){
+  ll num;
+  ss>>num;
+  if(num==0){
+      if(prof <=0){
+          return 1;
+      }
+      return 0;
+  }
+  else{
+      ll tempsum = sum;
+      for(ll i = 0; i<num; ++i){
+      sum += parse(prof-1, tempsum);}
+  }
+  return sum;
+}
+int main() {
+    ll prof;
+  while(cin>>prof){
+    cin.ignore();
+    string input;
+    getline(cin, input);
+    ss = stringstream(input);
+    cout<<parse(prof, 0)<<"\\n";
+  }
+}`;
+  const tr = run(userParseCode, '1\n2 0 1 0\n0\n0\n');
+  replay(tr);
+  assert.equal(tr.fullStdout, '2\n1\n');
+  assert.ok(Object.keys(tr.callGraphNodes).length >= 5);
+
+  const streamVariantsCode = `#include <bits/stdc++.h>
+using namespace std;
+int readNext(stringstream& s) {
+  int v = -1;
+  s >> v;
+  return v;
+}
+int main() {
+  stringstream a = stringstream("10 20");
+  int x = readNext(a);
+  int y = readNext(a);
+  istringstream b("30 40");
+  b = istringstream("50 60");
+  int p = 0, q = 0;
+  b >> p >> q;
+  ostringstream out;
+  out << x << "," << y << "," << p << "," << q;
+  cout << out.str();
+  return 0;
+}`;
+  const tr2 = run(streamVariantsCode);
+  replay(tr2);
+  assert.equal(tr2.fullStdout, '10,20,50,60');
+});
+

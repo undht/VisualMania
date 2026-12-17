@@ -504,16 +504,8 @@ export function executeCppTrace(
     return (t ^ (t >>> 14)) >>> 0;
   };
 
-  const getStreamKey = (varName: string): string => {
-    const f = callStack.length > 0 ? callStack[callStack.length - 1] : null;
-    if (f && (Object.prototype.hasOwnProperty.call(f.locals, varName) || Object.prototype.hasOwnProperty.call(f.args, varName))) {
-      return `${f.frameId}:${varName}`;
-    }
-    return `global:${varName}`;
-  };
-
-  const getStreamState = (varName: string) => {
-    const key = getStreamKey(varName);
+  const getStreamStateForRef = (ref: LValueRef) => {
+    const key = `${ref.ownerFrameId ?? 'global'}:${ref.varName}`;
     let st = streamStates.get(key);
     if (!st) {
       st = { text: '', pos: 0, eof: false, fail: false };
@@ -657,6 +649,9 @@ export function executeCppTrace(
     }
     if (targetBase === 'string') {
       return pool.allocPrimitive(String(v.value ?? ''), 'string', role);
+    }
+    if (STREAM_TYPES.has(targetBase)) {
+      return pool.allocPrimitive(String(v.value ?? ''), targetBase, role);
     }
     return vid;
   };
@@ -1847,6 +1842,17 @@ export function executeCppTrace(
           }
         }
       }
+      if (STREAM_TYPES.has(typeSpec.base)) {
+        const stVal = pool.get(vid);
+        const initText = stVal.kind === 'primitive' ? String(stVal.value ?? '') : '';
+        const framePrefix = callStack.length > 0 ? callStack[callStack.length - 1].frameId : 'global';
+        streamStates.set(`${framePrefix}:${decl.name}`, {
+          text: initText,
+          pos: 0,
+          eof: false,
+          fail: false,
+        });
+      }
     } else if (STREAM_TYPES.has(typeSpec.base)) {
       const framePrefix = callStack.length > 0 ? callStack[callStack.length - 1].frameId : 'global';
       streamStates.set(`${framePrefix}:${decl.name}`, {
@@ -1961,6 +1967,11 @@ export function executeCppTrace(
           if (evalArgs.length === 1) {
             return { kind: 'vid', vid: coerceScalarVid(evalArgs[0], 'string') };
           }
+        }
+        if (STREAM_TYPES.has(expr.typeSpec.base)) {
+          const arg0 = evalArgs[0] !== undefined ? pool.get(evalArgs[0]) : null;
+          const initText = arg0?.kind === 'primitive' ? String(arg0.value ?? '') : '';
+          return { kind: 'vid', vid: pool.allocPrimitive(initText, expr.typeSpec.base) };
         }
         if (expr.typeSpec.base === 'pair') {
           if (evalArgs.length === 1 && pool.get(evalArgs[0]).kind === 'pair') {
@@ -2301,7 +2312,7 @@ export function executeCppTrace(
           }
           if (streamRef) {
             if (!prevOk) return { kind: 'stream', ref: streamRef, ok: false };
-            const st = getStreamState(streamRef.varName);
+            const st = getStreamStateForRef(streamRef);
             const targetRef = resolveLValue(expr.right);
             const currVid = targetRef.get();
             const currVal = pool.get(currVid);
@@ -2351,7 +2362,7 @@ export function executeCppTrace(
             const rVid = expectVid(evalExpr(expr.right, pendingMutations), expr.line);
             const rv = pool.get(rVid);
             const chunk = rv.kind === 'primitive' ? String(rv.value) : formatTraceValueShort(pool.toPool(), rVid);
-            const st = getStreamState(streamRef.varName);
+            const st = getStreamStateForRef(streamRef);
             st.text += chunk;
             const curStreamVal = pool.get(streamRef.get());
             if (curStreamVal.kind === 'primitive') {
@@ -2579,6 +2590,15 @@ export function executeCppTrace(
               ? coerceScalarVid(rhsVid, oldObj.typeName, oldObj.role)
               : rhsVid;
           ref.set(nextVid);
+          if (oldObj.kind === 'primitive' && STREAM_TYPES.has(oldObj.typeName)) {
+            const nextObj = pool.get(nextVid);
+            const nextText = nextObj.kind === 'primitive' ? String(nextObj.value ?? '') : '';
+            const st = getStreamStateForRef(ref);
+            st.text = nextText;
+            st.pos = 0;
+            st.eof = false;
+            st.fail = false;
+          }
           recordRefAccess(ref, 'write', undefined, undefined, nextVid);
           const label = ref.indices.length ? `${ref.varName}[${ref.indices.join('][')}]` : ref.varName;
           pendingMutations.push({
@@ -2656,6 +2676,15 @@ export function executeCppTrace(
         }
 
         ref.set(nextVid);
+        if (expr.op === '=' && oldObj.kind === 'primitive' && STREAM_TYPES.has(oldObj.typeName)) {
+          const nextObj = pool.get(nextVid);
+          const nextText = nextObj.kind === 'primitive' ? String(nextObj.value ?? '') : '';
+          const st = getStreamStateForRef(ref);
+          st.text = nextText;
+          st.pos = 0;
+          st.eof = false;
+          st.fail = false;
+        }
         if (expr.op !== '=') {
           recordRefAccess(ref, 'read', undefined, undefined, oldVid);
         }
@@ -2781,6 +2810,9 @@ export function executeCppTrace(
         );
         const evalArgs = evalResList.map((r) => (r.kind === 'vid' ? r.vid : pool.allocPrimitive(r.kind === 'iterator' ? r.index : 0, 'int')));
         if (!ref) {
+          if (obj.kind === 'primitive' && STREAM_TYPES.has(obj.typeName) && m === 'str' && evalArgs.length === 0) {
+            return { kind: 'vid', vid: pool.allocPrimitive(String(obj.value ?? ''), 'string') };
+          }
           if (obj.kind === 'struct') {
             const method = findStructMethod(obj.typeName, m, evalArgs.length);
             if (method) {
@@ -2794,7 +2826,7 @@ export function executeCppTrace(
         }
 
         if (obj.kind === 'primitive' && STREAM_TYPES.has(obj.typeName)) {
-          const st = getStreamState(ref.varName);
+          const st = getStreamStateForRef(ref);
           if (m === 'str') {
             if (evalArgs.length === 0) {
               return { kind: 'vid', vid: pool.allocPrimitive(st.text, 'string') };
@@ -2815,6 +2847,9 @@ export function executeCppTrace(
           }
           if (m === 'eof' || m === 'fail') {
             return { kind: 'vid', vid: pool.allocPrimitive(st.eof || st.fail, 'bool') };
+          }
+          if (m === 'good') {
+            return { kind: 'vid', vid: pool.allocPrimitive(!st.eof && !st.fail, 'bool') };
           }
         }
 
@@ -3549,8 +3584,9 @@ export function executeCppTrace(
             return { kind: 'vid', vid: pool.allocPrimitive(true, 'bool') };
           }
 
-          if (streamExpr.kind === 'Ident') {
-            const st = getStreamState(streamExpr.name);
+          if (isLValueExpr(streamExpr)) {
+            const sRef = resolveLValue(streamExpr);
+            const st = getStreamStateForRef(sRef);
             if (st.pos >= st.text.length) {
               st.eof = true;
               st.fail = true;

@@ -2,12 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { executeCppTrace } from '../src/engines/cpp/tracer';
 import { executeFastPythonTrace } from '../src/engines/python/fast/tracer';
-import { resolveStepState } from '../src/types/traceHelpers';
+import { resolveStepState, ValuePoolBuilder } from '../src/types/traceHelpers';
+import type { TracePayload } from '../src/types/trace';
 import { analyzeRecursionState } from '../src/visualizers/structures/recursionAnalyzer';
 import { analyzeDpTableState, analyzeUfdsState } from '../src/visualizers/structures/algorithmAnalyzers';
 import { getBitmaskBigInt } from '../src/visualizers/BitmaskVisualizer';
+import { areDataFrameCellsEqual } from '../src/visualizers/DataFrameVisualizer';
+import { computeGridFrame } from '../src/visualizers/GridVisualizer';
 import { sameHoveredEntity } from '../src/visualizers/lenses/HoverContext';
 import { extractStructureCandidates, interpretCandidateView } from '../src/visualizers/structures/extractor';
+import {
+  buildSquircleRectPath,
+  buildVerticalTreeEdgePath,
+  getVerticalTreeEdgeMidpoint,
+  traceSquircleRectCanvas,
+} from '../src/visualizers/treeEdgePath';
 
 test('B7: Recursion analyzer enforces causal returnedAtStep hiding, Call Stack, Flamegraph, and Safe DAG guard', () => {
   // 1. Pure Fibonacci: safe DAG enabled, causal return values hidden until returnedAtStep
@@ -230,3 +239,115 @@ int main() {
   assert.equal(interpretCandidateView(cand, 'graph_adj').options?.mode, 'adj_list');
   assert.equal(interpretCandidateView(cand, 'auto').type, cand.view.type);
 });
+
+test('F24: computeGridFrame reports totalRows/totalCols, isPartial, and restricts mutations to 32x32 window', () => {
+  const pool = new ValuePoolBuilder();
+  const dotVid = pool.allocPrimitive('.', 'char');
+  const rowVid = pool.allocArray('vector<char>', Array(50).fill(dotVid));
+  const gridVid = pool.allocArray('vector<vector<char>>', Array(50).fill(rowVid));
+
+  const trace: TracePayload = {
+    schemaVersion: '2.0.0',
+    language: 'cpp',
+    status: 'ok',
+    sourceCode: '// 50x50 grid',
+    stdin: '',
+    fullStdout: '',
+    metadata: { totalSteps: 1, truncated: false, executionTimeMs: 1, interactiveMode: false },
+    directives: [],
+    detectedViews: [],
+    callGraphNodes: {},
+    functionRanges: {},
+    keyframeInterval: 32,
+    valuePool: pool.toPool(),
+    keyframes: { 0: { stepIndex: 0, globals: { grid: gridVid }, callStack: [] } },
+    steps: [
+      {
+        stepIndex: 0,
+        line: 1,
+        nextLine: null,
+        eventType: 'line',
+        diff: { globalUpdates: { grid: gridVid } },
+        mutations: [
+          { action: 'update', variableName: 'grid', indices: [1, 1], newValueVid: dotVid },
+          { action: 'update', variableName: 'grid', indices: [40, 40], newValueVid: dotVid },
+        ],
+        io: { stdinCharsConsumed: 0, stdoutLen: 0, stdoutDelta: '' },
+        narration: { key: 'narr.exprPlain' },
+      },
+    ],
+  };
+
+  const frame = computeGridFrame(trace, 0, 'grid');
+  assert.ok(frame);
+  assert.equal(frame.rows, 32);
+  assert.equal(frame.cols, 32);
+  assert.equal(frame.totalRows, 50);
+  assert.equal(frame.totalCols, 50);
+  assert.equal(frame.isPartial, true);
+  assert.equal(frame.mutated.has('1_1'), true);
+  assert.equal(frame.mutated.has('40_40'), false);
+});
+
+test('F25: areDataFrameCellsEqual treats NaN===NaN and null===undefined without false diff highlights', () => {
+  assert.equal(areDataFrameCellsEqual(Number.NaN, Number.NaN), true);
+  assert.equal(areDataFrameCellsEqual(null, undefined), true);
+  assert.equal(areDataFrameCellsEqual(Number.NaN, null), false);
+  assert.equal(areDataFrameCellsEqual(Number.NaN, 0), false);
+  assert.equal(areDataFrameCellsEqual(42, 42), true);
+  assert.equal(areDataFrameCellsEqual(42, 43), false);
+});
+
+test('treeEdgePath generates perpendicular main stem with Apple G2 curved branch elbows and straight vertical stems for aligned nodes', () => {
+  assert.equal(buildVerticalTreeEdgePath(120, 40, 120, 74), 'M 120 40 L 120 74');
+  const branched = buildVerticalTreeEdgePath(120, 40, 220, 140);
+  // splitY = 40 + 100 * 0.34 = 74, L = min(72, 55.44, 28) = 28, cStart = 220 - 28 = 192, cEndY = 74 + 28 = 102
+  assert.ok(branched.startsWith('M 120 40 L 120 74 L 192 74 C '));
+  assert.equal((branched.match(/\bC\b/g) ?? []).length, 3);
+  assert.ok(branched.endsWith(' 220 102 L 220 140'));
+  // Narrow branch never overshoots sx
+  const narrow = buildVerticalTreeEdgePath(100, 40, 106, 90);
+  assert.ok(!narrow.includes('NaN'));
+  assert.ok(narrow.startsWith('M 100 40 L 100 57 '));
+  const backEdge = buildVerticalTreeEdgePath(220, 140, 120, 140);
+  assert.equal(backEdge, 'M 220 140 C 220 188, 120 92, 120 140');
+  assert.deepEqual(getVerticalTreeEdgeMidpoint(120, 40, 220, 140), { x: 170, y: 74 });
+});
+
+test('buildSquircleRectPath and traceSquircleRectCanvas emit G2 squircles with safe corner clamping and fallback', () => {
+  // Zero radius falls back cleanly to a closed crisp rectangle
+  assert.equal(buildSquircleRectPath(10, 20, 40, 30, 0), 'M 10 20 H 50 V 50 H 10 Z');
+
+  // Normal squircle box emits 12 cubic segments (3 per corner) and closes cleanly
+  const normal = buildSquircleRectPath(0, 0, 120, 48, 6);
+  assert.equal((normal.match(/\bC\b/g) ?? []).length, 12);
+  assert.ok(normal.endsWith(' Z'));
+
+  // Per-corner radii [topLeft, topRight, bottomRight, bottomLeft] (e.g. positive chart bar)
+  const topRoundedBar = buildSquircleRectPath(0, 0, 34, 80, [3, 3, 0, 0]);
+  assert.equal((topRoundedBar.match(/\bC\b/g) ?? []).length, 6);
+  assert.ok(topRoundedBar.endsWith(' Z'));
+
+  // Small box clamps reach cleanly without NaN or overshoot
+  const tiny = buildSquircleRectPath(5, 5, 8, 8, 20);
+  assert.ok(!tiny.includes('NaN'));
+  assert.equal((tiny.match(/\bC\b/g) ?? []).length, 12);
+
+  // Canvas helper issues beginPath + 12 bezierCurveTo + closePath for squircle boxes
+  const ops: string[] = [];
+  const fakeCtx = {
+    beginPath: () => ops.push('beginPath'),
+    moveTo: () => ops.push('moveTo'),
+    lineTo: () => ops.push('lineTo'),
+    bezierCurveTo: () => ops.push('bezierCurveTo'),
+    rect: () => ops.push('rect'),
+    closePath: () => ops.push('closePath'),
+  } as unknown as CanvasRenderingContext2D;
+
+  traceSquircleRectCanvas(fakeCtx, 0, 0, 40, 30, 5);
+  assert.equal(ops[0], 'beginPath');
+  assert.equal(ops.filter((op) => op === 'bezierCurveTo').length, 12);
+  assert.equal(ops[ops.length - 1], 'closePath');
+});
+
+
