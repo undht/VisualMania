@@ -93,8 +93,10 @@ export default function App() {
   const maximizedPanel = useWorkbenchStore((s) => s.maximizedPanel);
   const versusMode = useWorkbenchStore((s) => s.versusMode);
   const mascotEnabled = useWorkbenchStore((s) => s.mascotEnabled);
+  const compilerOnlyMode = useWorkbenchStore((s) => s.compilerOnlyMode);
   const leftPanePct = useWorkbenchStore((s) => s.layout.leftPanePct);
   const codePanePct = useWorkbenchStore((s) => s.layout.codePanePct);
+  const stdinPanePct = useWorkbenchStore((s) => s.layout.stdinPanePct);
   const drawerCollapsed = useWorkbenchStore((s) => s.drawerCollapsed);
 
   const runTrace = useWorkbenchStore((s) => s.runTrace);
@@ -115,12 +117,14 @@ export default function App() {
   const [inspector, setInspector] = useState<'variables' | 'watch' | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [compilerLeftPct, setCompilerLeftPct] = useState(58);
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
 
   const mainRef = useRef<HTMLElement | null>(null);
   const editorColRef = useRef<HTMLElement | null>(null);
+  const compilerIoColRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -250,6 +254,8 @@ export default function App() {
       );
       if (isTextControl) return;
 
+      if (compilerOnlyMode) return;
+
       if (!e.altKey && !e.ctrlKey && !e.metaKey) {
         if (e.key === 'ArrowRight' || e.key === 'PageDown') {
           e.preventDefault();
@@ -273,6 +279,7 @@ export default function App() {
   }, [
     maximizedPanel,
     versusMode,
+    compilerOnlyMode,
     toggleMaximize,
     runTrace,
     stepForward,
@@ -281,7 +288,7 @@ export default function App() {
   ]);
 
   const codeOverlay =
-    mascotEnabled && !versusMode ? (
+    mascotEnabled && !versusMode && !compilerOnlyMode ? (
       <Suspense fallback={null}>
         <StandardCatCompanion hidden={guideOpen || tourOpen} onOpenTour={() => setTourOpen(true)} />
       </Suspense>
@@ -289,7 +296,7 @@ export default function App() {
 
   const renderMaximizedContent = () => {
     if (maximizedPanel === 'code') return <CodeEditorPanel isMaximized enableConceptZoom overlaySlot={codeOverlay} />;
-    if (maximizedPanel === 'stdin') return <StdinPanel isMaximized />;
+    if (maximizedPanel === 'stdin') return <StdinPanel isMaximized defaultEditing={compilerOnlyMode} />;
     if (maximizedPanel === 'stdout') return <StdoutPanel isMaximized />;
     if (maximizedPanel === 'inspector') return <VariableInspector isMaximized />;
     if (maximizedPanel === 'watch') return <WatchPanel isMaximized />;
@@ -370,6 +377,73 @@ export default function App() {
             <VersusWorkbench />
           </Suspense>
         </ErrorBoundary>
+      ) : compilerOnlyMode ? (
+        maximizedPanel ? (
+          <main
+            className="flex-1 min-h-0 flex flex-col px-2.5 pb-2 overflow-hidden"
+            data-compiler-mode="true"
+          >
+            {renderMaximizedContent()}
+          </main>
+        ) : (
+          <main
+            ref={mainRef}
+            data-compiler-mode="true"
+            className="flex-1 min-h-0 px-2.5 pb-2 flex flex-col gap-2 lg:gap-0 lg:flex-row lg:overflow-hidden"
+          >
+            <section
+              style={isDesktop ? { width: `${compilerLeftPct}%` } : undefined}
+              className="shrink-0 min-w-0 flex flex-col min-h-[380px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+            >
+              <div className="lc-card flex-1 min-h-0">
+                <CodeEditorPanel isMaximized={false} />
+              </div>
+            </section>
+
+            {isDesktop && (
+              <ResizeDivider
+                direction="vertical"
+                onReset={() => setCompilerLeftPct(58)}
+                onDrag={(clientX) => {
+                  const rect = mainRef.current?.getBoundingClientRect();
+                  if (!rect || rect.width <= 0) return;
+                  setCompilerLeftPct(clampPct(((clientX - rect.left) / rect.width) * 100, 30, 76));
+                }}
+              />
+            )}
+
+            <section
+              ref={compilerIoColRef}
+              className="min-w-0 flex-1 flex flex-col gap-2 lg:gap-0 min-h-[380px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+            >
+              <div
+                style={isDesktop ? { height: `${stdinPanePct}%` } : undefined}
+                className="lc-card h-[200px] lg:h-auto lg:min-h-0 shrink-0"
+              >
+                <StdinPanel isMaximized={false} defaultEditing />
+              </div>
+
+              {isDesktop && (
+                <ResizeDivider
+                  direction="horizontal"
+                  onReset={() => resetLayoutPct('stdinPanePct')}
+                  onDrag={(_, clientY) => {
+                    const rect = compilerIoColRef.current?.getBoundingClientRect();
+                    if (!rect || rect.height <= 0) return;
+                    setLayoutPct(
+                      'stdinPanePct',
+                      clampPct(((clientY - rect.top) / rect.height) * 100, 20, 80)
+                    );
+                  }}
+                />
+              )}
+
+              <div className="lc-card flex-1 min-h-[180px] lg:min-h-0">
+                <StdoutPanel isMaximized={false} />
+              </div>
+            </section>
+          </main>
+        )
       ) : (
         <>
           {maximizedPanel ? (

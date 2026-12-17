@@ -10,6 +10,7 @@ import {
   type RecursionNodeVisualState,
 } from './structures/recursionAnalyzer';
 import { ZoomControls } from './ZoomControls';
+import { buildVerticalTreeEdgePath } from './treeEdgePath';
 import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 export interface RecursionTreeVisualizerProps {
@@ -160,21 +161,24 @@ export default React.memo(function RecursionTreeVisualizer({
                 const from = posById.get(edge.fromId);
                 const to = posById.get(edge.toId);
                 if (!from || !to) return null;
+                const y1 = from.y + cardH / 2;
+                const y2 = to.y - cardH / 2;
+                const edgePath = buildVerticalTreeEdgePath(from.x, y1, to.x, y2);
                 return (
                   <g key={`${edge.fromId}->${edge.toId}-${idx}`}>
-                    <line
-                      x1={from.x}
-                      y1={from.y + cardH / 2}
-                      x2={to.x}
-                      y2={to.y - cardH / 2}
+                    <path
+                      d={edgePath}
+                      fill="none"
                       stroke={edge.isActivePath ? '#38bdf8' : 'var(--border-active)'}
-                      strokeWidth={edge.isActivePath ? 1.8 : 1.2}
-                      opacity={edge.isActivePath ? 1 : 0.75}
+                      strokeWidth={edge.isActivePath ? 2 : 1.5}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity={edge.isActivePath ? 1 : 0.78}
                     />
                     {edge.count > 1 && (
                       <text
-                        x={(from.x + to.x) / 2 + 6}
-                        y={(from.y + to.y) / 2}
+                        x={to.x + 6}
+                        y={y2 - 5}
                         fontSize={9}
                         fill="var(--text-muted)"
                         className="font-mono"

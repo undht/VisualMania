@@ -8,11 +8,13 @@ import { PanelHeader } from './PanelHeader';
 interface StdinPanelProps {
   isMaximized?: boolean;
   embedded?: boolean;
+  defaultEditing?: boolean;
 }
 
 export const StdinPanel = React.memo(function StdinPanel({
   isMaximized = false,
   embedded = false,
+  defaultEditing = false,
 }: StdinPanelProps) {
   const stdin = useWorkbenchStore((s) => s.stdin);
   const locale = useWorkbenchStore((s) => s.locale);
@@ -25,6 +27,7 @@ export const StdinPanel = React.memo(function StdinPanel({
   const interactiveStdinMode = useWorkbenchStore((s) => s.interactiveStdinMode);
   const interactiveBuffer = useWorkbenchStore((s) => s.interactiveBuffer);
   const interactiveEofClosed = useWorkbenchStore((s) => s.interactiveEofClosed);
+  const compilerOnlyMode = useWorkbenchStore((s) => s.compilerOnlyMode);
 
   const setStdin = useWorkbenchStore((s) => s.setStdin);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
@@ -39,11 +42,15 @@ export const StdinPanel = React.memo(function StdinPanel({
   const closeInteractiveEof = useWorkbenchStore((s) => s.closeInteractiveEof);
   const runTrace = useWorkbenchStore((s) => s.runTrace);
 
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(defaultEditing);
   const [genOpen, setGenOpen] = useState(false);
   const [liveLine, setLiveLine] = useState('');
   const genWrapRef = useRef<HTMLDivElement | null>(null);
   const liveInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (defaultEditing) setEditing(true);
+  }, [defaultEditing]);
 
   useEffect(() => {
     if (!genOpen) return;
@@ -92,6 +99,8 @@ export const StdinPanel = React.memo(function StdinPanel({
     applyGeneratedTestCase(kind);
   };
 
+  const isEditing = compilerOnlyMode || editing;
+
   const actionControls = (
     <div className="flex items-center gap-0.5 shrink-0">
       <button
@@ -108,17 +117,19 @@ export const StdinPanel = React.memo(function StdinPanel({
         <ShuffleIcon className="w-3.5 h-3.5" />
       </button>
 
-      <button
-        type="button"
-        onClick={() => setEditing((e) => !e)}
-        className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
-          editing
-            ? 'bg-control text-primary'
-            : 'text-secondary hover:text-primary hover:bg-hover'
-        }`}
-      >
-        {editing ? t(locale, 'panel.done') : t(locale, 'panel.edit')}
-      </button>
+      {!compilerOnlyMode && (
+        <button
+          type="button"
+          onClick={() => setEditing((e) => !e)}
+          className={`h-6 px-2 rounded text-[11px] font-medium transition-colors duration-100 ${
+            editing
+              ? 'bg-control text-primary'
+              : 'text-secondary hover:text-primary hover:bg-hover'
+          }`}
+        >
+          {editing ? t(locale, 'panel.done') : t(locale, 'panel.edit')}
+        </button>
+      )}
     </div>
   );
 
@@ -135,7 +146,11 @@ export const StdinPanel = React.memo(function StdinPanel({
         <PanelHeader
           icon={<TerminalIcon className="w-3.5 h-3.5" />}
           title={t(locale, 'panel.stdin')}
-          meta={t(locale, 'panel.stdinChars', { consumed, total: stdin.length })}
+          meta={
+            compilerOnlyMode
+              ? undefined
+              : t(locale, 'panel.stdinChars', { consumed, total: stdin.length })
+          }
           isMaximized={isMaximized}
           onToggleMaximize={() => toggleMaximize('stdin')}
           rightSlot={actionControls}
@@ -353,7 +368,7 @@ export const StdinPanel = React.memo(function StdinPanel({
       </div>
 
       <div className="flex-1 min-h-0 p-2 overflow-y-auto flex flex-col gap-1.5">
-        {editing ? (
+        {isEditing ? (
           <>
             <textarea
               value={stdin}
@@ -379,9 +394,13 @@ export const StdinPanel = React.memo(function StdinPanel({
           </>
         ) : (
           <>
-            <pre className="font-mono text-xs whitespace-pre-wrap break-all leading-relaxed m-0">
+            <pre
+              onClick={() => setEditing(true)}
+              title={t(locale, 'panel.clickToEditStdin')}
+              className="flex-1 font-mono text-xs whitespace-pre-wrap break-all leading-relaxed m-0 cursor-text rounded p-1 hover:bg-elevated/40 transition-colors"
+            >
               {stdin.length === 0 ? (
-                <span className="text-muted italic">{t(locale, 'panel.noStdin')}</span>
+                <span className="text-muted italic">{t(locale, 'panel.clickToEditStdin')}</span>
               ) : (
                 <>
                   <span className="text-muted line-through">{stdin.slice(0, consumed)}</span>

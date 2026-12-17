@@ -9,6 +9,7 @@ import {
   ChevronRightIcon,
   ColumnsIcon,
   DownloadIcon,
+  EyeIcon,
   MoonIcon,
   PlayIcon,
   ShareIcon,
@@ -16,6 +17,7 @@ import {
   StopIcon,
   SunIcon,
   TargetIcon,
+  TerminalIcon,
   XIcon,
 } from './Icons';
 const ExportStudioModal = lazy(() => import('./ExportStudioModal').then((m) => ({ default: m.ExportStudioModal })));
@@ -30,6 +32,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
   const versusMode = useWorkbenchStore((s) => s.versusMode);
   const predictMode = useWorkbenchStore((s) => s.predictMode);
   const mascotEnabled = useWorkbenchStore((s) => s.mascotEnabled);
+  const compilerOnlyMode = useWorkbenchStore((s) => s.compilerOnlyMode);
   const isRunning = useWorkbenchStore((s) => s.isRunning);
   const isStale = useWorkbenchStore((s) => s.isStale);
   const trace = useWorkbenchStore((s) => s.trace);
@@ -40,6 +43,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
   const toggleVersusMode = useWorkbenchStore((s) => s.toggleVersusMode);
   const togglePredictMode = useWorkbenchStore((s) => s.togglePredictMode);
   const toggleMascot = useWorkbenchStore((s) => s.toggleMascot);
+  const setCompilerOnlyMode = useWorkbenchStore((s) => s.setCompilerOnlyMode);
   const toggleTheme = useWorkbenchStore((s) => s.toggleTheme);
   const runTrace = useWorkbenchStore((s) => s.runTrace);
   const stopTrace = useWorkbenchStore((s) => s.stopTrace);
@@ -178,11 +182,50 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
               {t(locale, 'topbar.langPython')}
             </button>
           </div>
+          <div
+            role="group"
+            aria-label={t(locale, 'topbar.modeGroup')}
+            className="flex items-center bg-elevated border border-subtle rounded p-0.5 shrink-0"
+          >
+            <button
+              type="button"
+              aria-pressed={!compilerOnlyMode && !versusMode}
+              onClick={() => {
+                if (versusMode) toggleVersusMode();
+                setCompilerOnlyMode(false);
+              }}
+              title={t(locale, 'topbar.modeVisualizerTip')}
+              aria-label={t(locale, 'topbar.modeVisualizer')}
+              className={`h-6 px-2 text-[11px] font-medium rounded-sm inline-flex items-center gap-1 transition-colors ${
+                !compilerOnlyMode && !versusMode
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <EyeIcon className="w-3 h-3 shrink-0" />
+              <span className="max-md:sr-only">{t(locale, 'topbar.modeVisualizer')}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={compilerOnlyMode && !versusMode}
+              onClick={() => setCompilerOnlyMode(true)}
+              title={t(locale, 'topbar.modeCompilerTip')}
+              aria-label={t(locale, 'topbar.modeCompiler')}
+              className={`h-6 px-2 text-[11px] font-medium rounded-sm inline-flex items-center gap-1 transition-colors ${
+                compilerOnlyMode && !versusMode
+                  ? 'bg-control text-primary'
+                  : 'text-secondary hover:text-primary'
+              }`}
+            >
+              <TerminalIcon className="w-3 h-3 shrink-0" />
+              <span className="max-md:sr-only">{t(locale, 'topbar.modeCompiler')}</span>
+            </button>
+          </div>
         <select
           aria-label={t(locale, 'topbar.presetLabel')}
           value={matchesExample ? selectedPresetId : ''}
           onChange={e => selectPreset(e.target.value)}
-          className="h-8 min-w-0 flex-1 max-w-[24rem] truncate bg-panel text-primary border border-subtle rounded-md px-2 text-xs cursor-pointer"
+          className="h-8 min-w-0 flex-1 max-w-[20rem] truncate bg-panel text-primary border border-subtle rounded-md px-2 text-xs cursor-pointer"
         >
           {!matchesExample && <option disabled value="">{t(locale, 'topbar.customCode')}</option>}
           {groups.map(([group, presets]) => presets.length > 0 && (
@@ -207,11 +250,13 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
                 <button
                   type="button"
                   onClick={() => void runTrace()}
-                  title={hasStaleTrace ? t(locale, 'limits.staleTip') : undefined}
+                  title={hasStaleTrace ? t(locale, 'limits.staleTip') : `${t(locale, compilerOnlyMode ? 'topbar.runCompiler' : 'topbar.runTrace')} (Ctrl+Enter)`}
                   className="h-8 rounded-md bg-emerald-700 text-white px-3.5 inline-flex items-center gap-1.5 text-[12px] font-semibold hover:bg-emerald-800"
                 >
                   <PlayIcon className="w-3 h-3 fill-current" />
-                  <span className="max-sm:sr-only">{t(locale, 'topbar.runTrace')}</span>
+                  <span className="max-sm:sr-only">
+                    {t(locale, compilerOnlyMode ? 'topbar.runCompiler' : 'topbar.runTrace')}
+                  </span>
                   {hasStaleTrace && (
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -231,17 +276,21 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
               <div className="vm-actions" role="group" aria-label={t(locale,'topbar.more')}
                 onClick={e => { if ((e.target as Element).closest('button')) { setMore(false); trigger.current?.focus(); } }}>
                 <button aria-pressed={versusMode} onClick={toggleVersusMode}><ColumnsIcon />{t(locale,'topbar.versus')}</button>
-                {!versusMode && <>
+                {!versusMode && !compilerOnlyMode && <>
                   <button aria-pressed={predictMode} onClick={togglePredictMode}><TargetIcon />{t(locale,'predict.toggle')}</button>
                   <button onClick={onLab}>{t(locale,'topbar.history')}</button>
                   <button onClick={onConsole}>{t(locale,'topbar.console')}</button>
                 </>}
                 <hr />
                 <button onClick={() => void handleShare()}>{copied ? <CheckIcon /> : <ShareIcon />}{t(locale,copied ? 'topbar.copied' : 'topbar.share')}</button>
-                <button onClick={() => setExportOpen(true)}><DownloadIcon />{t(locale,'topbar.export')}</button>
+                {!compilerOnlyMode && (
+                  <button onClick={() => setExportOpen(true)}><DownloadIcon />{t(locale,'topbar.export')}</button>
+                )}
                 <button onClick={() => setLimitsOpen(true)}>{t(locale,'limits.title')}</button>
                 <hr />
-                <button aria-pressed={mascotEnabled} onClick={toggleMascot}>{t(locale,'topbar.assistant')}</button>
+                {!compilerOnlyMode && (
+                  <button aria-pressed={mascotEnabled} onClick={toggleMascot}>{t(locale,'topbar.assistant')}</button>
+                )}
                 <button onClick={onGuide}>{t(locale,'topbar.guide')}</button>
                 {import.meta.env.VITE_OIE_URL && (
                   <a className="vm-action flex w-full" href={import.meta.env.VITE_OIE_URL}>OIE Inicial ↗</a>

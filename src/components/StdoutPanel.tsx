@@ -21,6 +21,8 @@ export const StdoutPanel = React.memo(function StdoutPanel({
   const locale = useWorkbenchStore((s) => s.locale);
   const trace = useWorkbenchStore((s) => s.trace);
   const stepIndex = useWorkbenchStore((s) => s.stepIndex);
+  const compilerOnlyMode = useWorkbenchStore((s) => s.compilerOnlyMode);
+  const isRunning = useWorkbenchStore((s) => s.isRunning);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
 
   const [showAll, setShowAll] = useState(false);
@@ -29,9 +31,22 @@ export const StdoutPanel = React.memo(function StdoutPanel({
     setShowAll(false);
   }, [trace]);
 
-  const stdoutText = getStdoutAtStep(trace, stepIndex);
+  const stdoutText = compilerOnlyMode
+    ? trace?.fullStdout ?? ''
+    : getStdoutAtStep(trace, stepIndex);
   const emptyHint =
     language === 'python' ? t(locale, 'panel.stdoutEmptyPy') : t(locale, 'panel.stdoutEmpty');
+  const compilerMeta = compilerOnlyMode
+    ? isRunning
+      ? t(locale, 'panel.compilerRunning')
+      : trace
+      ? trace.status === 'ok'
+        ? t(locale, 'panel.compilerSuccess', {
+            ms: Math.max(1, Math.round(trace.metadata.executionTimeMs)),
+          })
+        : t(locale, 'panel.compilerError')
+      : undefined
+    : undefined;
 
   const { visibleText, isTruncated, totalChars } = useMemo(() => {
     if (!stdoutText || showAll) {
@@ -73,6 +88,7 @@ export const StdoutPanel = React.memo(function StdoutPanel({
         <PanelHeader
           icon={<FileOutputIcon className="w-3.5 h-3.5" />}
           title={t(locale, 'panel.stdout')}
+          meta={compilerMeta}
           isMaximized={isMaximized}
           onToggleMaximize={() => toggleMaximize('stdout')}
           rightSlot={showAllButton}

@@ -2,6 +2,7 @@ import type {
   BlockStmt,
   CppProgramAst,
   DeclaratorItem,
+  EnumDecl,
   ExprNode,
   FunctionDecl,
   FunctionProto,
@@ -11,6 +12,7 @@ import type {
   StructDecl,
   StructFieldDecl,
   StructMethodDecl,
+  SwitchStmt,
   TypeSpec,
   VarDeclStmt,
 } from './ast';
@@ -98,9 +100,9 @@ export class CppParser {
   private parseType(): TypeSpec {
     let isConst = false;
     let sign = '';
-    while (['const', 'unsigned', 'signed'].includes(String(this.peek().value))) {
-      if (this.peek().value === 'const') isConst = true;
-      else sign = String(this.peek().value);
+    while (['const', 'constexpr', 'inline', 'unsigned', 'signed'].includes(String(this.peek().value))) {
+      if (this.peek().value === 'const' || this.peek().value === 'constexpr') isConst = true;
+      else if (this.peek().value === 'unsigned' || this.peek().value === 'signed') sign = String(this.peek().value);
       this.pos++;
     }
 
@@ -146,6 +148,9 @@ export class CppParser {
       this.pos++;
       base = 'long long';
       if (this.peek().value === 'int') this.pos++;
+    } else if (base === 'long' && this.peek().value === 'double') {
+      this.pos++;
+      base = 'double';
     } else if (base === 'long' && this.peek().value === 'int') {
       this.pos++;
     } else if (base === 'short' && this.peek().value === 'int') {
@@ -188,8 +193,95 @@ export class CppParser {
     };
   }
 
+  private parseEnumDecl(): EnumDecl {
+    const line = this.peek().line;
+    this.consume('enum');
+    let isClass = false;
+    if (this.peek().value === 'class' || this.peek().value === 'struct') {
+      isClass = true;
+      this.pos++;
+    }
+    let name = '';
+    if (this.peek().type === 'IDENT') {
+      name = String(this.consume().value);
+    }
+    if (this.match(':')) {
+      // Optional underlying type e.g. enum Color : int { ... }
+      this.parseType();
+    }
+    this.consume('{');
+    const items: Array<{ name: string; value: ExprNode | null }> = [];
+    while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+      const itemName = String(this.consume().value);
+      let val: ExprNode | null = null;
+      if (this.match('=')) {
+        val = this.parseExpression();
+      }
+      items.push({ name: itemName, value: val });
+      if (!this.match(',')) break;
+    }
+    this.consume('}');
+    if (name) {
+      this.typeAliases.set(name, {
+        base: 'int',
+        args: [],
+        isRef: false,
+        isConst: false,
+        cppType: 'int',
+      });
+    }
+    this.match(';');
+    return { kind: 'EnumDecl', name, isClass, items, line };
+  }
+
+  private parseTemplateHeader(): Array<{ name: string; prev: TypeSpec | undefined }> {
+    const saved: Array<{ name: string; prev: TypeSpec | undefined }> = [];
+    this.consume('template');
+    this.consume('<');
+    while (this.peek().value !== '>' && this.peek().value !== '>>' && this.peek().type !== 'EOF') {
+      if (this.peek().value === 'typename' || this.peek().value === 'class') {
+        this.pos++;
+        if (this.peek().type === 'IDENT') {
+          const tName = String(this.consume().value);
+          saved.push({ name: tName, prev: this.typeAliases.get(tName) });
+          this.typeAliases.set(tName, {
+            base: 'auto',
+            args: [],
+            isRef: false,
+            isConst: false,
+            cppType: 'auto',
+          });
+        }
+        if (this.match('=')) {
+          this.parseType();
+        }
+      } else {
+        // Non-type template param e.g. int N
+        while (
+          this.peek().value !== ',' &&
+          this.peek().value !== '>' &&
+          this.peek().value !== '>>' &&
+          this.peek().type !== 'EOF'
+        ) {
+          this.pos++;
+        }
+      }
+      if (!this.match(',')) break;
+    }
+    this.consumeClosingAngle();
+    return saved;
+  }
+
+  private restoreTemplateParams(saved: Array<{ name: string; prev: TypeSpec | undefined }>): void {
+    for (const { name, prev } of saved) {
+      if (prev) this.typeAliases.set(name, prev);
+      else this.typeAliases.delete(name);
+    }
+  }
+
   parseProgram(): CppProgramAst {
     const structs: StructDecl[] = [];
+    const enums: EnumDecl[] = [];
     const globals: VarDeclStmt[] = [];
     const functions: Array<FunctionDecl | FunctionProto> = [];
     this.localStructs.length = 0;
@@ -221,39 +313,62 @@ export class CppParser {
         continue;
       }
 
+      if (this.peek().value === 'enum') {
+        enums.push(this.parseEnumDecl());
+        continue;
+      }
+
+      let templateSaved: Array<{ name: string; prev: TypeSpec | undefined }> | null = null;
+      if (this.peek().value === 'template') {
+        templateSaved = this.parseTemplateHeader();
+      }
+
+      while (['static', 'inline', 'extern'].includes(String(this.peek().value))) {
+        this.pos++;
+      }
+
       if (this.peek().value === 'struct' || this.peek().value === 'class') {
-        const sDecl = this.parseStructDecl();
-        structs.push(sDecl);
-        if (this.peek().value !== ';' && this.peek().type === 'IDENT') {
-          const tSpec: TypeSpec = {
-            base: sDecl.name,
-            args: [],
-            isRef: false,
-            isConst: false,
-            cppType: sDecl.name,
-          };
-          const firstVar = String(this.consume().value);
-          globals.push(this.parseVarDeclRest(tSpec, firstVar, sDecl.line, true));
-        } else {
-          this.match(';');
+        try {
+          const sDecl = this.parseStructDecl();
+          structs.push(sDecl);
+          if (this.peek().value !== ';' && this.peek().type === 'IDENT') {
+            const tSpec: TypeSpec = {
+              base: sDecl.name,
+              args: [],
+              isRef: false,
+              isConst: false,
+              cppType: sDecl.name,
+            };
+            const firstVar = String(this.consume().value);
+            globals.push(this.parseVarDeclRest(tSpec, firstVar, sDecl.line, true));
+          } else {
+            this.match(';');
+          }
+        } finally {
+          if (templateSaved) this.restoreTemplateParams(templateSaved);
         }
         continue;
       }
 
       if (this.isTypeStart()) {
-        const startLine = this.peek().line;
-        const typeSpec = this.parseType();
-        const nameTok = this.consume();
-        const name = String(nameTok.value);
-        if (this.peek().value === '(' && this.isFunctionDeclarationAhead()) {
-          functions.push(this.parseFunctionRest(typeSpec, name, startLine));
-          continue;
+        try {
+          const startLine = this.peek().line;
+          const typeSpec = this.parseType();
+          const nameTok = this.consume();
+          const name = String(nameTok.value);
+          if (this.peek().value === '(' && this.isFunctionDeclarationAhead()) {
+            functions.push(this.parseFunctionRest(typeSpec, name, startLine));
+          } else {
+            const decl = this.parseVarDeclRest(typeSpec, name, startLine);
+            globals.push(decl);
+          }
+        } finally {
+          if (templateSaved) this.restoreTemplateParams(templateSaved);
         }
-        const decl = this.parseVarDeclRest(typeSpec, name, startLine);
-        globals.push(decl);
         continue;
       }
 
+      if (templateSaved) this.restoreTemplateParams(templateSaved);
       if (this.match(';')) continue;
 
       const bad = this.peek();
@@ -264,7 +379,7 @@ export class CppParser {
       };
     }
 
-    return { structs: [...structs, ...this.localStructs], globals, functions };
+    return { structs: [...structs, ...this.localStructs], enums, globals, functions };
   }
 
   private parseParamList(): ParamDecl[] {
@@ -856,6 +971,64 @@ export class CppParser {
       return { kind: 'ContinueStmt', line: tok.line };
     }
 
+    if (tok.value === 'enum') {
+      return this.parseEnumDecl();
+    }
+
+    if (tok.value === 'switch') {
+      this.consume('switch');
+      this.consume('(');
+      const expr = this.parseCommaExpression();
+      this.consume(')');
+      this.consume('{');
+      const cases: SwitchStmt['cases'] = [];
+      while (this.peek().value !== '}' && this.peek().type !== 'EOF') {
+        if (this.peek().value === 'case') {
+          const cLine = this.peek().line;
+          this.consume('case');
+          const val = this.parseExpression();
+          this.consume(':');
+          const body: StmtNode[] = [];
+          while (
+            this.peek().value !== 'case' &&
+            this.peek().value !== 'default' &&
+            this.peek().value !== '}' &&
+            this.peek().type !== 'EOF'
+          ) {
+            body.push(this.parseStatement());
+          }
+          cases.push({ value: val, body, line: cLine });
+        } else if (this.peek().value === 'default') {
+          const dLine = this.peek().line;
+          this.consume('default');
+          this.consume(':');
+          const body: StmtNode[] = [];
+          while (
+            this.peek().value !== 'case' &&
+            this.peek().value !== 'default' &&
+            this.peek().value !== '}' &&
+            this.peek().type !== 'EOF'
+          ) {
+            body.push(this.parseStatement());
+          }
+          cases.push({ value: null, body, line: dLine });
+        } else {
+          this.parseStatement();
+        }
+      }
+      this.consume('}');
+      return { kind: 'SwitchStmt', expr, cases, line: tok.line };
+    }
+
+    if (tok.value === 'static' && this.isTypeStart(1)) {
+      this.consume('static');
+      const typeSpec = this.parseType();
+      const firstName = String(this.consume().value);
+      const decl = this.parseVarDeclRest(typeSpec, firstName, tok.line, true);
+      decl.isStatic = true;
+      return decl;
+    }
+
     if (this.isTypeStart()) {
       const typeSpec = this.parseType();
       if (typeSpec.base === 'auto' && this.match('[')) {
@@ -882,12 +1055,12 @@ export class CppParser {
       return { kind: 'CinStmt', targets, line: tok.line };
     }
 
-    if (tok.value === 'cout' && this.peek(1).value === '<<') {
-      this.consume('cout');
+    if ((tok.value === 'cout' || tok.value === 'cerr' || tok.value === 'clog') && this.peek(1).value === '<<') {
+      const streamName = String(this.consume().value) as 'cout' | 'cerr' | 'clog';
       const items: ExprNode[] = [];
       while (this.match('<<')) items.push(this.parseAdditive());
       this.consume(';');
-      return { kind: 'CoutStmt', items, line: tok.line };
+      return { kind: 'CoutStmt', items, streamName, line: tok.line };
     }
 
     if (this.match(';')) return { kind: 'EmptyStmt', line: tok.line };
@@ -1217,11 +1390,89 @@ export class CppParser {
       if (this.match('(')) this.consume(')');
       return { kind: 'Ident', name: '__greater_cmp__', line: tok.line };
     }
+    // C++ named casts: static_cast<T>(expr), reinterpret_cast<T>(expr), etc.
+    if (
+      tok.type === 'KEYWORD' &&
+      ['static_cast', 'dynamic_cast', 'reinterpret_cast', 'const_cast'].includes(String(tok.value)) &&
+      this.peek(1).value === '<'
+    ) {
+      this.pos++;
+      this.consume('<');
+      const typeSpec = this.parseType();
+      this.consumeClosingAngle();
+      this.consume('(');
+      const operand = this.parseCommaExpression();
+      this.consume(')');
+      return { kind: 'TypeCtorExpr', typeSpec, args: [operand], initList: null, line: tok.line };
+    }
+    // sizeof(Type) or sizeof(expr)
+    if (tok.type === 'KEYWORD' && tok.value === 'sizeof') {
+      this.consume('sizeof');
+      if (this.match('(')) {
+        if (this.isTypeStart()) {
+          const savedPos = this.pos;
+          try {
+            const targetType = this.parseType();
+            if (this.match(')')) {
+              return { kind: 'SizeofExpr', targetType, line: tok.line };
+            }
+          } catch {
+            // fall through to expression sizeof
+          }
+          this.pos = savedPos;
+        }
+        const targetExpr = this.parseCommaExpression();
+        this.consume(')');
+        return { kind: 'SizeofExpr', targetExpr, line: tok.line };
+      }
+      const targetExpr = this.parseUnary();
+      return { kind: 'SizeofExpr', targetExpr, line: tok.line };
+    }
+    // string::npos constant
+    if (tok.value === 'string' && this.peek(1).value === '::' && this.peek(2).value === 'npos') {
+      this.pos += 3;
+      return { kind: 'Literal', value: -1, cppType: 'int', line: tok.line };
+    }
+    // numeric_limits<T>::max() / min() / lowest()
+    if (tok.value === 'numeric_limits' && this.peek(1).value === '<') {
+      this.pos++;
+      this.consume('<');
+      const innerType = this.parseType();
+      this.consumeClosingAngle();
+      this.consume('::');
+      const fn = String(this.consume().value);
+      this.consume('(');
+      this.consume(')');
+      const b = innerType.base;
+      if (b === 'double' || b === 'float') {
+        const v = fn === 'max' ? Number.MAX_VALUE : fn === 'lowest' ? -Number.MAX_VALUE : Number.MIN_VALUE;
+        return { kind: 'Literal', value: v, cppType: b, line: tok.line };
+      }
+      if (b === 'long long' || b === 'long' || b === 'int64_t' || b === 'streamsize' || b === 'ptrdiff_t') {
+        const v = fn === 'max' ? '9223372036854775807' : '-9223372036854775808';
+        return { kind: 'Literal', value: v, cppType: 'long long', line: tok.line };
+      }
+      if (b === 'unsigned long long' || b === 'unsigned long' || b === 'uint64_t' || b === 'size_t') {
+        const v = fn === 'max' ? '18446744073709551615' : 0;
+        return { kind: 'Literal', value: v, cppType: 'unsigned long long', line: tok.line };
+      }
+      if (b === 'unsigned int' || b === 'uint32_t') {
+        const v = fn === 'max' ? 4294967295 : 0;
+        return { kind: 'Literal', value: v, cppType: 'unsigned int', line: tok.line };
+      }
+      const v = fn === 'max' ? 2147483647 : -2147483648;
+      return { kind: 'Literal', value: v, cppType: 'int', line: tok.line };
+    }
     // Type constructor expression: vector<int>(m, 0), pair<int, int>(a, b), Node{1, 2}
     if (
       this.isTypeStart() &&
       ['(', '<', '{', '::'].includes(String(this.peek(1).value))
     ) {
+      // Check qualified enum member e.g. Color::RED
+      if (this.peek(1).value === '::' && this.peek(2).type === 'IDENT' && !['(', '<', '{'].includes(String(this.peek(3).value))) {
+        const qName = `${String(this.consume().value)}::${String((this.consume('::'), this.consume().value))}`;
+        return { kind: 'Ident', name: qName, line: tok.line };
+      }
       const typeSpec = this.parseType();
       let args: ExprNode[] | null = null;
       let initList: InitListExpr | null = null;
@@ -1246,7 +1497,12 @@ export class CppParser {
     }
     if (tok.type === 'IDENT' || tok.type === 'KEYWORD') {
       this.pos++;
-      return { kind: 'Ident', name: String(tok.value), line: tok.line };
+      let name = String(tok.value);
+      while (this.peek().value === '::' && (this.peek(1).type === 'IDENT' || this.peek(1).type === 'KEYWORD')) {
+        this.consume('::');
+        name += `::${String(this.consume().value)}`;
+      }
+      return { kind: 'Ident', name, line: tok.line };
     }
     throw {
       line: tok.line,

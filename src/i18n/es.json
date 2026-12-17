@@ -62,7 +62,14 @@
     "presetGroupCp": "Programación Competitiva",
     "presetGroupDs": "Ciencia de Datos (NumPy / Pandas)",
     "assistant": "Asistente",
-    "assistantTip": "Activar o desactivar el asistente gatito paso a paso"
+    "assistantTip": "Activar o desactivar el asistente gatito paso a paso",
+    "modeGroup": "Modo de trabajo",
+    "modeVisualizer": "Visualizador",
+    "modeCompiler": "Compilador",
+    "modeVisualizerTip": "Visualización paso a paso y estructuras de datos",
+    "modeCompilerTip": "Modo solo compilador sin visualizadores (ejecución rápida)",
+    "runCompiler": "Ejecutar",
+    "runningCompiler": "Ejecutando..."
   },
   "panel": {
     "maximize": "Maximizar panel",
@@ -124,7 +131,21 @@
     "interactiveFinished": "Ejecución finalizada.",
     "codeZoom": "Zoom",
     "codeZoomOn": "Zoom: ON",
-    "codeZoomTip": "Zoom didáctico: aísla el bloque clave sin relleno"
+    "codeZoomTip": "Zoom didáctico: aísla el bloque clave sin relleno",
+    "saveFile": "Guardar",
+    "saveFileTitle": "Guardar archivo fuente",
+    "saveFileLabel": "Nombre del archivo",
+    "saveFilePlaceholder": "solution",
+    "saveFileHint": "Se guardará como {filename}",
+    "saveFileConfirm": "Guardar",
+    "saveFileCancel": "Cancelar",
+    "saveFileSaved": "Guardado como {filename}",
+    "compilerReady": "Modo compilador · Pulsa Ejecutar (Ctrl+Enter)",
+    "compilerSuccess": "Ejecutado en {ms} ms",
+    "compilerRunning": "Ejecutando...",
+    "compilerError": "Error de ejecución",
+    "openVisualizer": "Visualizador",
+    "clickToEditStdin": "Haz clic para editar la entrada..."
   },
   "narration": {
     "empty": "Pulsa Ejecutar para iniciar la traza.",

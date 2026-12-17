@@ -10,6 +10,7 @@ import {
 } from '../types/traceHelpers';
 import { ZoomControls } from './ZoomControls';
 import { resolveStructureVid } from './structures/extractor';
+import { buildVerticalTreeEdgePath } from './treeEdgePath';
 import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 const MAX_TRIE_NODES = 128;
@@ -287,30 +288,23 @@ export default React.memo(function TrieVisualizer({
                 const p = posById.get(nd.parentId);
                 if (!p) return null;
                 const R = 16;
-                const dx = nd.x - p.x;
-                const dy = nd.y - p.y;
-                const dist = Math.hypot(dx, dy) || 1;
-                const ux = dx / dist;
-                const uy = dy / dist;
-                const x1 = p.x + ux * R;
-                const y1 = p.y + uy * R;
-                const x2 = nd.x - ux * R;
-                const y2 = nd.y - uy * R;
-                const mx = (x1 + x2) / 2;
-                const my = (y1 + y2) / 2;
+                const y1 = p.y + R;
+                const y2 = nd.y - R;
+                const dy = y2 - y1;
+                const splitY = y1 + dy * 0.34;
+                const mx = nd.x;
+                const my = dy >= 8 ? (splitY + y2) / 2 + 2 : (y1 + y2) / 2;
                 const isAct = activeNodeId === nd.id;
                 return (
                   <g key={`e_${nd.id}`}>
-                    {dist > R * 2 && (
-                      <line
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke={isAct ? '#3B82F6' : 'var(--border-active)'}
-                        strokeWidth={isAct ? 2 : 1.5}
-                      />
-                    )}
+                    <path
+                      d={buildVerticalTreeEdgePath(p.x, y1, nd.x, y2)}
+                      fill="none"
+                      stroke={isAct ? '#3B82F6' : 'var(--border-active)'}
+                      strokeWidth={isAct ? 2 : 1.6}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
                     <rect
                       x={mx - 9}
                       y={my - 8}

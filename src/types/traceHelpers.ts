@@ -697,7 +697,8 @@ export function getStepEventType(trace: TracePayload | null, stepIndex: number):
 }
 
 export function getStdoutAtStep(trace: TracePayload | null, stepIndex: number): string {
-  if (!trace || trace.steps.length === 0) return '';
+  if (!trace) return '';
+  if (trace.steps.length === 0) return trace.fullStdout;
   const clamped = Math.max(0, Math.min(stepIndex, trace.steps.length - 1));
   const len = trace.zram
     ? (trace.zram.stdoutLens[clamped] ?? 0)

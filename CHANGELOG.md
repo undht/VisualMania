@@ -514,5 +514,7 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - 03a325e (2026-12-08 23:51:38 +0100, undht) — feat(export): add 9:16 TikTok safe zones, stable recursion camera, and clean HTML deck
 - f734b3d (2026-12-09 18:48:45 +0100, undht) — feat(ui): apply anti-AI-slop surface polish and update CHANGELOG (v3.7.0)
 - 37c5e31 (2026-12-09 19:47:50 +0100, undht) — feat: LeetCode-style low-RAM UI, expanded NumPy/Pandas visualizer, opt-in guide & Pyodide fixes
-- 77c90b0 (2026-12-09 21:20:04 +0100, DavidFB-13) — Fix Python trace parity, worker cancellation and bounded tensor snapshots
-- ebc2934 (2026-12-09 23:40:53 +0100, undht) — chore(license): apply PolyForm Noncommercial 1.0.0
+- `77c90b0` (`2026-12-09 21:20:04 +0100`, `DavidFB-13`) — Fix Python trace parity, worker cancellation and bounded tensor snapshots
+- `ebc2934` (`2026-12-09 23:40:53 +0100`, `undht`) — chore(license): apply PolyForm Noncommercial 1.0.0
+- `v4.1` — Fix C++ `stringstream` (delimiters, `eof()`/`fail()`, manipulators, `peek`/`ignore`/`get`/`unget`/`swap`, `vector<stringstream>`, `move`) and expand C++ engine (`switch`/`case`, `enum class`, `static` locals, `std::array`, named casts, `sizeof`, `numeric_limits`, `string::npos`/methods, STL algorithms, `printf`/`cerr`, templates); restore Apple G2 rounded-elbow tree connectors across tree visualizers; add custom filename Save File dialog; add Compiler-Only mode and click-to-edit Stdin UX
+

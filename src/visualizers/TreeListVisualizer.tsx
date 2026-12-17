@@ -11,6 +11,7 @@ import {
 } from '../types/traceHelpers';
 import { ZoomControls } from './ZoomControls';
 import { resolveStructureVid } from './structures/extractor';
+import { buildVerticalTreeEdgePath } from './treeEdgePath';
 import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 const MAX_TREE_NODES = 127;
@@ -384,21 +385,15 @@ export default React.memo(function TreeListVisualizer({
                 const R = 19;
                 const edges: React.ReactNode[] = [];
                 const pushEdge = (key: string, child: { x: number; y: number }) => {
-                  const dx = child.x - p.x;
-                  const dy = child.y - p.y;
-                  const d = Math.hypot(dx, dy) || 1;
-                  if (d <= R * 2) return;
-                  const ux = dx / d;
-                  const uy = dy / d;
                   edges.push(
-                    <line
+                    <path
                       key={key}
-                      x1={p.x + ux * R}
-                      y1={p.y + uy * R}
-                      x2={child.x - ux * R}
-                      y2={child.y - uy * R}
+                      d={buildVerticalTreeEdgePath(p.x, p.y + R, child.x, child.y - R)}
+                      fill="none"
                       stroke="var(--border-active)"
-                      strokeWidth="1.5"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
                     />
                   );
                 };

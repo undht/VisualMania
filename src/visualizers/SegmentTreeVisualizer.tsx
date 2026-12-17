@@ -11,6 +11,7 @@ import {
   type SegNodeState,
 } from './structures/segTreeAnalyzer';
 import { ZoomControls } from './ZoomControls';
+import { buildVerticalTreeEdgePath } from './treeEdgePath';
 import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 const MAX_SEG_N = 64;
@@ -425,20 +426,25 @@ export default React.memo(function SegmentTreeVisualizer({
               const activeEdge = nd.onActivePath && byNodeIdx.get(nd.parentIdx)?.onActivePath;
 
               return (
-                <line
+                <path
                   key={`e-${nd.parentIdx}-${nd.nodeIdx}`}
-                  x1={pPos.x}
-                  y1={pPos.y + cardH / 2}
-                  x2={cPos.x}
-                  y2={cPos.y - cardH / 2}
+                  d={buildVerticalTreeEdgePath(
+                    pPos.x,
+                    pPos.y + cardH / 2,
+                    cPos.x,
+                    cPos.y - cardH / 2
+                  )}
+                  fill="none"
                   stroke={
                     isPushEdge
                       ? '#f59e0b'
                       : isHoverEdge || activeEdge
                       ? '#38bdf8'
-                      : 'var(--border-subtle)'
+                      : 'var(--border-active)'
                   }
-                  strokeWidth={isPushEdge || isHoverEdge || activeEdge ? 1.8 : 1.1}
+                  strokeWidth={isPushEdge || isHoverEdge || activeEdge ? 2 : 1.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                   strokeDasharray={isPushEdge ? '4 2' : undefined}
                   markerEnd={isPushEdge ? `url(#${pushArrowId})` : undefined}
                   opacity={nd.state === 'out_of_range' ? 0.35 : 0.9}

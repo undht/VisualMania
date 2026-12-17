@@ -70,6 +70,22 @@ export interface VarDeclStmt {
   kind: 'VarDecl';
   typeSpec: TypeSpec;
   declarators: DeclaratorItem[];
+  isStatic?: boolean;
+  line: number;
+}
+
+export interface EnumDecl {
+  kind: 'EnumDecl';
+  name: string;
+  isClass: boolean;
+  items: Array<{ name: string; value: ExprNode | null }>;
+  line: number;
+}
+
+export interface SwitchStmt {
+  kind: 'SwitchStmt';
+  expr: ExprNode;
+  cases: Array<{ value: ExprNode | null; body: StmtNode[]; line: number }>;
   line: number;
 }
 
@@ -160,6 +176,7 @@ export interface CinStmt {
 export interface CoutStmt {
   kind: 'CoutStmt';
   items: ExprNode[];
+  streamName?: 'cout' | 'cerr' | 'clog';
   line: number;
 }
 
@@ -173,6 +190,8 @@ export type StmtNode =
   | BlockStmt
   | EmptyStmt
   | VarDeclStmt
+  | EnumDecl
+  | SwitchStmt
   | IfStmt
   | WhileStmt
   | DoWhileStmt
@@ -287,6 +306,13 @@ export interface AssignExpr {
   line: number;
 }
 
+export interface SizeofExpr {
+  kind: 'SizeofExpr';
+  targetType?: TypeSpec;
+  targetExpr?: ExprNode;
+  line: number;
+}
+
 export type ExprNode =
   | LiteralExpr
   | IdentExpr
@@ -296,6 +322,7 @@ export type ExprNode =
   | MethodCallExpr
   | CallExpr
   | TypeCtorExpr
+  | SizeofExpr
   | LambdaExpr
   | InitListExpr
   | UnaryExpr
@@ -305,6 +332,7 @@ export type ExprNode =
 
 export interface CppProgramAst {
   structs: StructDecl[];
+  enums?: EnumDecl[];
   globals: VarDeclStmt[];
   functions: Array<FunctionDecl | FunctionProto>;
 }

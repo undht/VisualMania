@@ -7,6 +7,7 @@ import { LensToolbar } from './lenses/LensToolbar';
 import type { LensDefinition } from './lenses/types';
 import { analyzeUfdsState } from './structures/algorithmAnalyzers';
 import { ZoomControls } from './ZoomControls';
+import { buildVerticalTreeEdgePath } from './treeEdgePath';
 import { createSvgViewBoxMapper, useZoomPan } from './useZoomPan';
 
 const LENSES: readonly LensDefinition[] = [
@@ -112,12 +113,10 @@ export default React.memo(function UfdsVisualizer({
               const isUnion = !analysis.inFindCall && isMut;
               const isFindEdge = analysis.findActiveNodes.has(nd.id);
               return (
-                <line
+                <path
                   key={`e_${nd.id}`}
-                  x1={nd.x}
-                  y1={nd.y - 18}
-                  x2={parent.x}
-                  y2={parent.y + 18}
+                  d={buildVerticalTreeEdgePath(parent.x, parent.y + 18, nd.x, nd.y - 18)}
+                  fill="none"
                   stroke={
                     isUnion
                       ? '#f59e0b'
@@ -127,7 +126,9 @@ export default React.memo(function UfdsVisualizer({
                       ? '#38bdf8'
                       : 'var(--border-active)'
                   }
-                  strokeWidth={isUnion || isComp || isFindEdge ? 2.1 : 1.4}
+                  strokeWidth={isUnion || isComp || isFindEdge ? 2.1 : 1.5}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 />
               );
             })}

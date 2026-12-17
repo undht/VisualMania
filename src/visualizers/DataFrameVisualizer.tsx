@@ -17,6 +17,18 @@ const GAP = 3;
 type NdViewMode = 'heat' | 'plain' | 'bars';
 type SortDir = 'asc' | 'desc';
 
+export function areDataFrameCellsEqual(
+  a: number | string | boolean | null | undefined,
+  b: number | string | boolean | null | undefined
+): boolean {
+  if (a === b) return true;
+  if ((a === null || a === undefined) && (b === null || b === undefined)) return true;
+  if (typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) {
+    return true;
+  }
+  return false;
+}
+
 function formatCellValue(v: number | string | boolean | null | undefined): string {
   if (v === null || v === undefined) return 'null';
   if (typeof v === 'boolean') return v ? 'True' : 'False';
@@ -144,7 +156,7 @@ function computeNdFrame(
   if (prevValues) {
     const len = Math.min(activeValues.length, prevValues.length);
     for (let i = 0; i < len; i++) {
-      if (activeValues[i] !== prevValues[i]) mutatedCells.add(i);
+      if (!areDataFrameCellsEqual(activeValues[i], prevValues[i])) mutatedCells.add(i);
     }
   }
 
@@ -917,7 +929,7 @@ const DataFrameTableView = React.memo(function DataFrameTableView({
                           prevVal !== null &&
                           prevR !== undefined &&
                           prevC !== undefined &&
-                          prevCell !== cell;
+                          !areDataFrameCellsEqual(prevCell, cell);
                         const isNull = cell === null || cell === undefined;
                         return (
                           <td

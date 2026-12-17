@@ -62,7 +62,14 @@
     "presetGroupCp": "Competitive Programming",
     "presetGroupDs": "Data Science (NumPy / Pandas)",
     "assistant": "Assistant",
-    "assistantTip": "Toggle optional step-by-step pixel cat assistant"
+    "assistantTip": "Toggle optional step-by-step pixel cat assistant",
+    "modeGroup": "Workspace mode",
+    "modeVisualizer": "Visualizer",
+    "modeCompiler": "Compiler",
+    "modeVisualizerTip": "Step-by-step code visualization and data structures",
+    "modeCompilerTip": "Compiler-only mode without visualizers (fast execution)",
+    "runCompiler": "Run",
+    "runningCompiler": "Running..."
   },
   "panel": {
     "maximize": "Maximize panel",
@@ -124,7 +131,21 @@
     "interactiveFinished": "Execution finished.",
     "codeZoom": "Zoom",
     "codeZoomOn": "Zoom: ON",
-    "codeZoomTip": "Focus on the key block without boilerplate"
+    "codeZoomTip": "Focus on the key block without boilerplate",
+    "saveFile": "Save",
+    "saveFileTitle": "Save source file",
+    "saveFileLabel": "File name",
+    "saveFilePlaceholder": "solution",
+    "saveFileHint": "Will be saved as {filename}",
+    "saveFileConfirm": "Save",
+    "saveFileCancel": "Cancel",
+    "saveFileSaved": "Saved {filename}",
+    "compilerReady": "Compiler mode · Press Run (Ctrl+Enter)",
+    "compilerSuccess": "Finished in {ms} ms",
+    "compilerRunning": "Running...",
+    "compilerError": "Execution error",
+    "openVisualizer": "Visualizer",
+    "clickToEditStdin": "Click to edit input..."
   },
   "narration": {
     "empty": "Press Run & Trace to execute.",

@@ -25,6 +25,9 @@ interface GridFrame {
   visited: boolean[][] | null;
   rows: number;
   cols: number;
+  totalRows: number;
+  totalCols: number;
+  isPartial: boolean;
   active: { r: number; c: number } | null;
   neighbor: { r: number; c: number } | null;
   mutated: Set<string>;
@@ -85,11 +88,11 @@ function analyzeGridSemantics(cells: string[][]): GridSemantics {
   };
 }
 
-function computeGridFrame(
+export function computeGridFrame(
   trace: TracePayload | null,
   stepIndex: number,
   varName: string,
-  options: Record<string, string | number | boolean | string[]>
+  options: Record<string, string | number | boolean | string[]> = {}
 ): GridFrame | null {
   if (!trace) return null;
   const resolved = resolveStepState(trace, stepIndex);
@@ -100,7 +103,20 @@ function computeGridFrame(
   const target = targetVid !== undefined ? pool[targetVid] : undefined;
   if (!target || target.kind !== 'array') return null;
 
-  const rowVids = readArrayElements(target).slice(0, MAX_GRID_DIM);
+  const allRowVids = readArrayElements(target);
+  const totalRows = allRowVids.length;
+  let totalCols = 0;
+  for (const rVid of allRowVids) {
+    const rowVal = pool[rVid];
+    if (!rowVal) continue;
+    if (rowVal.kind === 'primitive' && typeof rowVal.value === 'string') {
+      totalCols = Math.max(totalCols, rowVal.value.length);
+    } else if (rowVal.kind === 'array') {
+      totalCols = Math.max(totalCols, readArrayElements(rowVal).length);
+    }
+  }
+
+  const rowVids = allRowVids.slice(0, MAX_GRID_DIM);
   const cells: string[][] = [];
   for (const rVid of rowVids) {
     const rowVal = pool[rVid];
@@ -126,6 +142,7 @@ function computeGridFrame(
   const rows = cells.length;
   const cols = cells.reduce((acc, r) => Math.max(acc, r.length), 0);
   if (rows === 0) return null;
+  const isPartial = totalRows > rows || totalCols > cols;
 
   const distName = typeof options.dist === 'string' ? options.dist : 'dist';
   const visName =
@@ -192,12 +209,18 @@ function computeGridFrame(
   for (const m of resolved.step.mutations) {
     if (m.variableName === varName || m.variableName === distName || m.variableName === visName) {
       if (m.indices.length >= 2) {
-        mutated.add(`${m.indices[0]}_${m.indices[1]}`);
+        const mr = m.indices[0];
+        const mc = m.indices[1];
+        if (mr >= 0 && mr < rows && mc >= 0 && mc < cols) {
+          mutated.add(`${mr}_${mc}`);
+        }
       } else if (m.indices.length === 1 && m.variableName === varName && cols > 0) {
         const rowIdx = m.indices[0];
-        const rowLen = cells[rowIdx]?.length ?? 0;
-        for (let c = 0; c < rowLen; c++) {
-          mutated.add(`${rowIdx}_${c}`);
+        if (rowIdx >= 0 && rowIdx < rows) {
+          const rowLen = Math.min(cols, cells[rowIdx]?.length ?? 0);
+          for (let c = 0; c < rowLen; c++) {
+            mutated.add(`${rowIdx}_${c}`);
+          }
         }
       }
     }
@@ -209,6 +232,9 @@ function computeGridFrame(
     visited,
     rows,
     cols,
+    totalRows,
+    totalCols,
+    isPartial,
     active,
     neighbor,
     mutated,

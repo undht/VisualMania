@@ -12,6 +12,7 @@ import type {
 import { formatTraceValueShort, resolveStepState } from '../types/traceHelpers';
 import { resolveStructureVid } from './structures/extractor';
 import { ZoomControls, ZoomableSurface } from './ZoomControls';
+import { buildVerticalTreeEdgePath } from './treeEdgePath';
 import { useZoomPan } from './useZoomPan';
 
 const MAX_HEAP_NODES = 63;
@@ -91,14 +92,20 @@ const HeapTreeView = React.memo(function HeapTreeView({
         if (idx === 0) return null;
         const p = Math.floor((idx - 1) / 2);
         return (
-          <line
+          <path
             key={`e_${idx}`}
-            x1={coords[p].x}
-            y1={coords[p].y}
-            x2={coords[idx].x}
-            y2={coords[idx].y}
+            d={buildVerticalTreeEdgePath(
+              coords[p].x,
+              coords[p].y + 15,
+              coords[idx].x,
+              coords[idx].y - 15,
+              22
+            )}
+            fill="none"
             stroke="var(--border-active)"
-            strokeWidth="1.5"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
         );
       })}

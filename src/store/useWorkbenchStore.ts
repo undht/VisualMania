@@ -236,6 +236,8 @@ export interface WorkbenchState {
   predictStats: { correct: number; total: number };
   versusMode: boolean;
   mascotEnabled: boolean;
+  compilerOnlyMode: boolean;
+  isCustomCode: boolean;
 
   // Actions
   runTrace: (targetStepIndex?: number) => Promise<void>;
@@ -289,6 +291,8 @@ export interface WorkbenchState {
   recordPredictionResult: (wasCorrect: boolean) => void;
   toggleVersusMode: () => void;
   toggleMascot: () => void;
+  setCompilerOnlyMode: (enabled: boolean) => void;
+  toggleCompilerOnlyMode: () => void;
   restoreSharedState: (shared: {
     l: Language;
     c: string;
@@ -416,6 +420,8 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       predictStats: { correct: 0, total: 0 },
       versusMode: false,
       mascotEnabled: false,
+      compilerOnlyMode: false,
+      isCustomCode: false,
 
       runTrace: async (targetStepIndex) => {
         const {
@@ -428,6 +434,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           interactiveStdinMode,
           interactiveBuffer,
           interactiveEofClosed,
+          compilerOnlyMode,
         } = get();
         const effectiveStdin = interactiveStdinMode ? interactiveBuffer : stdin;
         if (!get().sharedBackup) saveRun(language, code, effectiveStdin, get().exerciseId);
@@ -458,6 +465,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
             strictIntOverflow,
             interactiveStdinMode,
             eofClosed: interactiveEofClosed,
+            outputOnly: compilerOnlyMode,
           }
         );
         if (id !== generation) {
@@ -530,6 +538,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           drafts: { ...drafts, cpp: { selectedPresetId: id, code, stdin: builtCases[0].stdin } },
           breakpoints: [], pinnedVars: [], hiddenVars: [], viewOverrides: {},
           maximizedPanel: null, isPlaying: false, pendingPredictionStep: null,
+          isCustomCode: false,
         });
         void get().runTrace();
       },
@@ -563,6 +572,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           maximizedPanel: null,
           isPlaying: false,
           pendingPredictionStep: null,
+          isCustomCode: false,
         });
         void get().runTrace();
       },
@@ -572,6 +582,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           ...markStale(Boolean(s.trace)),
           batchResults: {},
           code,
+          isCustomCode: true,
           drafts: {
             ...s.drafts,
             [s.language]: {
@@ -1158,6 +1169,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       toggleVersusMode: () =>
         set((s) => ({
           versusMode: !s.versusMode,
+          compilerOnlyMode: !s.versusMode ? false : s.compilerOnlyMode,
           isPlaying: false,
           maximizedPanel: null,
         })),
@@ -1166,6 +1178,25 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         set((s) => ({
           mascotEnabled: !s.mascotEnabled,
         })),
+
+      setCompilerOnlyMode: (enabled) => {
+        const prev = get();
+        if (prev.compilerOnlyMode === enabled) return;
+        set({
+          compilerOnlyMode: enabled,
+          versusMode: enabled ? false : prev.versusMode,
+          isPlaying: false,
+          pendingPredictionStep: null,
+          maximizedPanel: null,
+        });
+        if (!enabled && prev.trace && prev.trace.steps.length === 0 && prev.trace.status === 'ok') {
+          void get().runTrace();
+        }
+      },
+
+      toggleCompilerOnlyMode: () => {
+        get().setCompilerOnlyMode(!get().compilerOnlyMode);
+      },
 
       restoreSharedState: async (shared) => {
         const { drafts, testCases, activeTestCaseId, trace } = get();
@@ -1218,6 +1249,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
         activeDrawerTab: state.activeDrawerTab,
         drawerCollapsed: state.drawerCollapsed,
         mascotEnabled: state.mascotEnabled,
+        compilerOnlyMode: state.compilerOnlyMode,
       }),
       merge: (persisted, current) => {
         const p = (persisted as Partial<WorkbenchState>) || {};
@@ -1248,6 +1280,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
           },
           activeDrawerTab: validTab,
           drawerCollapsed: typeof p.drawerCollapsed === 'boolean' ? p.drawerCollapsed : false,
+          compilerOnlyMode: typeof p.compilerOnlyMode === 'boolean' ? p.compilerOnlyMode : false,
         };
       },
     }
