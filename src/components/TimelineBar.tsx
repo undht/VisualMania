@@ -100,13 +100,18 @@ export const TimelineBar = React.memo(function TimelineBar() {
   return (
     <footer className="sm:h-11 shrink-0 bg-canvas px-2.5 pb-1 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1 sm:gap-2 select-none">
       {/* Left: Transport strip */}
-      <div className="flex items-center gap-0.5 bg-panel border border-subtle rounded-md px-1 h-8 shrink-0">
+      <div
+        role="group"
+        aria-label={t(locale, 'timeline.transport')}
+        className="flex items-center gap-0.5 bg-panel border border-subtle rounded-md px-1 h-9 sm:h-8 shrink-0 max-w-full overflow-x-auto no-scrollbar"
+      >
         <button
           type="button"
           onClick={() => setStepIndex(0)}
           disabled={!stepIndex}
           title={t(locale, 'timeline.reset')}
-          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
+          aria-label={t(locale, 'timeline.reset')}
+          className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30 shrink-0"
         >
           <SkipForwardIcon className="w-3.5 h-3.5 rotate-180" />
         </button>
@@ -116,7 +121,8 @@ export const TimelineBar = React.memo(function TimelineBar() {
           type="button"
           onClick={stepBackward}
           title={t(locale, 'timeline.stepBack')}
-          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
+          aria-label={t(locale, 'timeline.stepBack')}
+          className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30 shrink-0"
         >
           <ChevronLeftIcon className="w-3.5 h-3.5" />
         </button>
@@ -126,7 +132,8 @@ export const TimelineBar = React.memo(function TimelineBar() {
           onClick={togglePlay}
           disabled={totalSteps <= 1}
           title={isPlaying ? t(locale, 'timeline.pauseTip') : t(locale, 'timeline.playTip')}
-          className="mx-0.5 h-6 px-1.5 sm:px-2.5 inline-flex items-center gap-1 rounded text-[11.5px] font-medium bg-elevated hover:bg-control text-primary disabled:opacity-30"
+          aria-label={isPlaying ? t(locale, 'timeline.pause') : t(locale, 'timeline.play')}
+          className="mx-0.5 h-7 sm:h-6 px-1.5 sm:px-2.5 inline-flex items-center gap-1 rounded text-[11.5px] font-medium bg-elevated hover:bg-control text-primary disabled:opacity-30 shrink-0"
           style={isPlaying ? { color: 'var(--accent-warn)' } : { color: 'var(--accent-run)' }}
         >
           {isPlaying ? (
@@ -142,7 +149,8 @@ export const TimelineBar = React.memo(function TimelineBar() {
           type="button"
           onClick={stepForward}
           title={t(locale, 'timeline.stepForward')}
-          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
+          aria-label={t(locale, 'timeline.stepForward')}
+          className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30 shrink-0"
         >
           <ChevronRightIcon className="w-3.5 h-3.5" />
         </button>
@@ -152,7 +160,8 @@ export const TimelineBar = React.memo(function TimelineBar() {
           disabled={stepIndex >= maxIndex}
           onClick={() => setStepIndex(maxIndex)}
           title={t(locale, 'timeline.last')}
-          className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30"
+          aria-label={t(locale, 'timeline.last')}
+          className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover disabled:opacity-30 shrink-0"
         >
           <SkipForwardIcon className="w-3.5 h-3.5" />
         </button>
@@ -168,7 +177,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
             <path d="M2 9a6 6 0 0 1 12 0m-4-3 4 3 1-5" /><circle cx="8" cy="12" r="1" />
           </svg>
-          <span className="hidden lg:inline">{t(locale, 'timeline.stepOver')}</span>
+          <span className="hidden xl:inline">{t(locale, 'timeline.stepOver')}</span>
         </button>
 
         <button
@@ -180,7 +189,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
           style={{ color: 'var(--accent-danger)' }}
         >
           <FastForwardIcon className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">{t(locale, 'timeline.breakpoint')}</span>
+          <span className="hidden xl:inline">{t(locale, 'timeline.breakpoint')}</span>
         </button>
 
         <div ref={condWrapRef} className="relative">
@@ -196,7 +205,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
             }`}
           >
             <ZapIcon className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">{t(locale, 'timeline.condBreakpoint')}</span>
+            <span className="hidden xl:inline">{t(locale, 'timeline.condBreakpoint')}</span>
           </button>
 
           {condOpen && (
@@ -207,6 +216,7 @@ export const TimelineBar = React.memo(function TimelineBar() {
               <input
                 type="text"
                 autoFocus
+                aria-label={t(locale, 'timeline.condBpPlaceholder')}
                 value={conditionalBreakpoint}
                 onChange={(e) => setConditionalBreakpoint(e.target.value)}
                 placeholder={t(locale, 'timeline.condBpPlaceholder')}

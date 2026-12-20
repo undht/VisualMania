@@ -119,7 +119,7 @@ export default function App() {
   const [tourOpen, setTourOpen] = useState(false);
   const [compilerLeftPct, setCompilerLeftPct] = useState(58);
   const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : true
   );
 
   const mainRef = useRef<HTMLElement | null>(null);
@@ -204,7 +204,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
+    const mq = window.matchMedia('(min-width: 1280px)');
     const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
     setIsDesktop(mq.matches);
     mq.addEventListener('change', onChange);
@@ -323,7 +323,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-canvas text-primary">
+    <div className="min-h-screen xl:h-screen xl:overflow-hidden flex flex-col bg-canvas text-primary">
       <TopBar onGuide={() => setGuideOpen(true)} onLab={() => showTool('lab')} onConsole={() => showTool('console')} />
 
       {notice && (
@@ -389,11 +389,11 @@ export default function App() {
           <main
             ref={mainRef}
             data-compiler-mode="true"
-            className="flex-1 min-h-0 px-2.5 pb-2 flex flex-col gap-2 lg:gap-0 lg:flex-row lg:overflow-hidden"
+            className="flex-1 min-h-0 px-2.5 pb-2 flex flex-col gap-2 xl:gap-0 xl:flex-row xl:overflow-hidden"
           >
             <section
               style={isDesktop ? { width: `${compilerLeftPct}%` } : undefined}
-              className="shrink-0 min-w-0 flex flex-col min-h-[380px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+              className="shrink-0 min-w-0 flex flex-col min-h-[380px] xl:min-h-0 xl:h-full xl:overflow-hidden"
             >
               <div className="lc-card flex-1 min-h-0">
                 <CodeEditorPanel isMaximized={false} />
@@ -414,11 +414,11 @@ export default function App() {
 
             <section
               ref={compilerIoColRef}
-              className="min-w-0 flex-1 flex flex-col gap-2 lg:gap-0 min-h-[380px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+              className="min-w-0 flex-1 flex flex-col gap-2 xl:gap-0 min-h-[380px] xl:min-h-0 xl:h-full xl:overflow-hidden"
             >
               <div
                 style={isDesktop ? { height: `${stdinPanePct}%` } : undefined}
-                className="lc-card h-[200px] lg:h-auto lg:min-h-0 shrink-0"
+                className="lc-card h-[200px] xl:h-auto xl:min-h-0 shrink-0"
               >
                 <StdinPanel isMaximized={false} defaultEditing />
               </div>
@@ -438,7 +438,7 @@ export default function App() {
                 />
               )}
 
-              <div className="lc-card flex-1 min-h-[180px] lg:min-h-0">
+              <div className="lc-card flex-1 min-h-[180px] xl:min-h-0">
                 <StdoutPanel isMaximized={false} />
               </div>
             </section>
@@ -456,12 +456,12 @@ export default function App() {
           ) : (
             <main
               ref={mainRef}
-              className="flex-1 min-h-0 px-2.5 pb-1.5 flex flex-col gap-2 lg:gap-0 lg:flex-row lg:overflow-hidden"
+              className="flex-1 min-h-0 px-2.5 pb-1.5 flex flex-col gap-2 xl:gap-0 xl:flex-row xl:overflow-hidden"
             >
               <section
                 ref={editorColRef}
                 style={isDesktop ? { width: `${leftPanePct}%` } : undefined}
-                className="shrink-0 min-w-0 flex flex-col gap-2 lg:gap-0 min-h-[460px] lg:min-h-0 lg:h-full lg:overflow-hidden"
+                className="shrink-0 min-w-0 flex flex-col gap-2 xl:gap-0 min-h-[460px] xl:min-h-0 xl:h-full xl:overflow-hidden"
               >
                 <div
                   style={isDesktop && !drawerCollapsed ? { height: `${codePanePct}%` } : undefined}
@@ -469,8 +469,8 @@ export default function App() {
                     isDesktop && drawerCollapsed
                       ? 'lc-card flex-1 min-h-0'
                       : drawerCollapsed
-                      ? 'lc-card h-[340px] lg:h-auto lg:min-h-0 shrink-0'
-                      : 'lc-card h-[280px] lg:h-auto lg:min-h-0 shrink-0'
+                      ? 'lc-card h-[340px] xl:h-auto xl:min-h-0 shrink-0'
+                      : 'lc-card h-[280px] xl:h-auto xl:min-h-0 shrink-0'
                   }
                 >
                   <CodeEditorPanel isMaximized={false} enableConceptZoom overlaySlot={codeOverlay} />
@@ -495,7 +495,7 @@ export default function App() {
                   className={
                     drawerCollapsed
                       ? 'h-9 shrink-0'
-                      : 'flex-1 min-h-[160px] lg:min-h-[140px] flex flex-col overflow-hidden'
+                      : 'flex-1 min-h-[160px] xl:min-h-[140px] flex flex-col overflow-hidden'
                   }
                 >
                   <WorkbenchDrawer ioOnly />
@@ -517,7 +517,7 @@ export default function App() {
                 />
               )}
 
-              <section className="min-w-0 flex-1 flex flex-col min-h-[480px] lg:min-h-0 lg:h-full gap-1" data-workbench-stage>
+              <section className="min-w-0 flex-1 flex flex-col min-h-[480px] xl:min-h-0 xl:h-full gap-1" data-workbench-stage>
                 {stageTool === 'visualizer' ? (
                   <VisualizerStage isDesktop={isDesktop} topBarSlot={<PredictOverlayHost />} />
                 ) : (

@@ -97,6 +97,27 @@ function findCppLoopBody(cleaned: string, startPos: number): string {
   return semi >= 0 ? cleaned.slice(i, semi) : cleaned.slice(i);
 }
 
+function stripPythonCommentsPreservingLines(src: string): string {
+  return src
+    .split('\n')
+    .map((line) => {
+      let inQuote: string | null = null;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (inQuote) {
+          if (ch === '\\') i++;
+          else if (ch === inQuote) inQuote = null;
+        } else if (ch === '"' || ch === "'") {
+          inQuote = ch;
+        } else if (ch === '#') {
+          return line.slice(0, i) + ' '.repeat(line.length - i);
+        }
+      }
+      return line;
+    })
+    .join('\n');
+}
+
 function lineOfIndex(src: string, idx: number): number {
   let line = 1;
   for (let i = 0; i < idx && i < src.length; i++) {
@@ -266,6 +287,245 @@ export function detectCpTraps(
           line: i + 1,
         });
         break;
+      }
+    }
+  }
+
+  const seenIds = new Set<string>(traps.map((tr) => tr.id));
+  const pushTrap = (trap: CpTrap) => {
+    if (seenIds.has(trap.id)) return;
+    seenIds.add(trap.id);
+    traps.push(trap);
+  };
+
+  if (language === 'cpp') {
+    // 6. Static heuristic: likely 32-bit int overflow in multiplications.
+    for (const m of cleanedCpp.matchAll(/\bint\s+([A-Za-z_]\w*)\s*=\s*([^;]+);/g)) {
+      const rhs = m[2];
+      if (!rhs.includes('*')) continue;
+      if (/\b(?:long\s+long|LL|ll)\b|static_cast\s*<\s*long\s+long|\(\s*long\s+long\s*\)|1LL/i.test(rhs)) {
+        continue;
+      }
+      const expr = rhs.replace(/\b\w+\s*\([^)]*\)/g, '');
+      const operands = expr.split('*').map((s) => s.trim());
+      const idCount = operands.filter((s) => /^[a-zA-Z_]\w*$/.test(s)).length;
+      const bigLit = operands.some((s) => /^\d{3,}$/.test(s));
+      const hasMultiply = operands.length >= 2;
+      if (hasMultiply && (idCount >= 2 || (idCount >= 1 && bigLit))) {
+        const line = lineOfIndex(cleanedCpp, m.index ?? 0);
+        pushTrap({
+          id: `int_mul_overflow_${line}`,
+          key: 'traps.intMulOverflow',
+          severity: 'warn',
+          line,
+          params: { line, var: m[1] },
+        });
+      }
+    }
+
+    // 6b. Static heuristic: int prefix-sum / accumulator overflow.
+    for (const m of cleanedCpp.matchAll(/\bint\s+([A-Za-z_]\w*)\s*=\s*0\s*;/g)) {
+      const name = m[1];
+      if (!/(?:sum|pref|prefix|acc|total)/i.test(name)) continue;
+      const rest = cleanedCpp.slice((m.index ?? 0) + m[0].length);
+      if (new RegExp(`\\b${name}\\s*\\+=`).test(rest)) {
+        const line = lineOfIndex(cleanedCpp, m.index ?? 0);
+        pushTrap({
+          id: `prefix_int_${name}_${line}`,
+          key: 'traps.prefixSumInt',
+          severity: 'warn',
+          line,
+          params: { line, var: name },
+        });
+      }
+    }
+    for (const m of cleanedCpp.matchAll(/\bint\s+([A-Za-z_]\w*)\s*\[[^\]]*\]\s*;/g)) {
+      const name = m[1];
+      if (!/(?:pref|prefix|sum|ps)/i.test(name)) continue;
+      const line = lineOfIndex(cleanedCpp, m.index ?? 0);
+      const re = new RegExp(`\\b${name}\\s*\\[[^\\]]*\\]\\s*=[^;]*\\+`);
+      if (re.test(cleanedCpp)) {
+        pushTrap({
+          id: `prefix_arr_${name}_${line}`,
+          key: 'traps.prefixSumInt',
+          severity: 'warn',
+          line,
+          params: { line, var: name },
+        });
+      }
+    }
+
+    // 7. Quadratic nested loops and erase-inside-loop warnings.
+    const loopWarned = new Set<number>();
+    for (const m of cleanedCpp.matchAll(/\bfor\s*\(\s*(?:[A-Za-z_][\w:<>]*\s+)?([A-Za-z_]\w*)\s*=\s*[^;]*;\s*\1\s*<=?\s*([^;]+);[^)]*\)/g)) {
+      const loopLine = lineOfIndex(cleanedCpp, m.index ?? 0);
+      const body = findCppLoopBody(cleanedCpp, (m.index ?? 0) + m[0].length);
+      if (/\.\s*erase\s*\(/.test(body)) {
+        pushTrap({
+          id: `erase_in_loop_${loopLine}`,
+          key: 'traps.eraseInLoop',
+          severity: 'warn',
+          line: loopLine,
+        });
+      }
+      const outerBound = m[2].trim();
+      if (
+        !loopWarned.has(loopLine) &&
+        !(/^\d+$/.test(outerBound) && Number(outerBound) <= 128) &&
+        /\b(?:for|while)\s*\(/.test(body)
+      ) {
+        const innerMatch = body.match(/\bfor\s*\([^)]*;\s*\w+\s*<=?\s*([^;]+);/);
+        const innerBound = innerMatch?.[1]?.trim() ?? '';
+        const innerConst = /^\d+$/.test(innerBound) && Number(innerBound) <= 128;
+        if (!innerConst) {
+          loopWarned.add(loopLine);
+          pushTrap({
+            id: `quadratic_loop_${loopLine}`,
+            key: 'traps.quadraticLoop',
+            severity: 'warn',
+            line: loopLine,
+            params: { line: loopLine },
+          });
+        }
+      }
+    }
+
+    // 8. Off-by-one: `for (i = 0; i <= n; i++)` while indexing a container with [i].
+    for (const m of cleanedCpp.matchAll(/\bfor\s*\(\s*(?:int\s+|size_t\s+)?([A-Za-z_]\w*)\s*=\s*0\s*;\s*\1\s*<=\s*([A-Za-z_]\w*)\s*;[^)]*\)/g)) {
+      const idx = m[1];
+      const bound = m[2];
+      const body = findCppLoopBody(cleanedCpp, (m.index ?? 0) + m[0].length);
+      if (new RegExp(`\\b[A-Za-z_]\\w*\\s*\\[\\s*${idx}\\s*\\]`).test(body)) {
+        const line = lineOfIndex(cleanedCpp, m.index ?? 0);
+        pushTrap({
+          id: `off_by_one_${idx}_${line}`,
+          key: 'traps.offByOne',
+          severity: 'warn',
+          line,
+          params: { line, var: idx, bound },
+        });
+      }
+    }
+
+    // 9. Visited/seen check without ever marking nodes as visited.
+    for (const m of cleanedCpp.matchAll(/\b(visited|vis|seen|used|visto|marked|mark)\b/g)) {
+      const name = m[1];
+      if (seenIds.has(`missing_visited_${name}`)) continue;
+      const checkedRe = new RegExp(`\\bif\\s*\\([^)]*\\b${name}\\b`);
+      if (!checkedRe.test(cleanedCpp)) continue;
+      const markRe = new RegExp(
+        `\\b${name}\\s*(?:\\[[^\\]]*\\])?\\s*=\\s*(?:true|1)\\b|\\b${name}\\s*\\.\\s*(?:insert|add|push_back)\\s*\\(`
+      );
+      if (!markRe.test(cleanedCpp)) {
+        const firstCheck = cleanedCpp.search(checkedRe);
+        const line = lineOfIndex(cleanedCpp, Math.max(0, firstCheck));
+        pushTrap({
+          id: `missing_visited_${name}`,
+          key: 'traps.missingVisited',
+          severity: 'warn',
+          line,
+          params: { line, var: name },
+        });
+      }
+    }
+
+    // 10. Mixing `cin >>` and `getline` without `cin.ignore()`.
+    const hasCinRead = /\bcin\s*>>/.test(cleanedCpp);
+    const getlineMatch = cleanedCpp.match(/\bgetline\s*\(\s*cin\b/);
+    if (hasCinRead && getlineMatch && !/\bcin\s*\.\s*ignore\s*\(/.test(cleanedCpp)) {
+      const line = lineOfIndex(cleanedCpp, getlineMatch.index ?? 0);
+      pushTrap({
+        id: `cin_getline_${line}`,
+        key: 'traps.cinGetlineMix',
+        severity: 'warn',
+        line,
+        params: { line },
+      });
+    }
+
+    // 11. Swapped n/m bounds when indexing a matrix declared with (rows, cols).
+    for (const decl of cleanedCpp.matchAll(
+      /\bvector\s*<\s*vector\s*<[^>]+>\s*>\s+([A-Za-z_]\w*)\s*\(\s*([A-Za-z_]\w*)\s*,\s*vector\s*<[^>]+>\s*\(\s*([A-Za-z_]\w*)/g
+    )) {
+      const matrix = decl[1];
+      const rowsVar = decl[2];
+      const colsVar = decl[3];
+      if (rowsVar === colsVar) continue;
+      const loops = Array.from(
+        cleanedCpp.matchAll(
+          /\bfor\s*\(\s*(?:int\s+)?([A-Za-z_]\w*)\s*=\s*0\s*;\s*\1\s*<\s*([A-Za-z_]\w*)\s*;[^)]*\)/g
+        )
+      );
+      for (let i = 0; i + 1 < loops.length; i++) {
+        const outer = loops[i];
+        const inner = loops[i + 1];
+        if ((inner.index ?? 0) < (outer.index ?? 0) + outer[0].length) continue;
+        const bodyOuter = findCppLoopBody(cleanedCpp, (outer.index ?? 0) + outer[0].length);
+        if ((inner.index ?? 0) > (outer.index ?? 0) + outer[0].length + bodyOuter.length) continue;
+        const iVar = outer[1];
+        const oBound = outer[2];
+        const jVar = inner[1];
+        const iBound = inner[2];
+        if (
+          oBound === colsVar &&
+          iBound === rowsVar &&
+          new RegExp(`\\b${matrix}\\s*\\[\\s*${iVar}\\s*\\]\\s*\\[\\s*${jVar}\\s*\\]`).test(bodyOuter)
+        ) {
+          const line = lineOfIndex(cleanedCpp, outer.index ?? 0);
+          pushTrap({
+            id: `swapped_bounds_${matrix}_${line}`,
+            key: 'traps.swappedBounds',
+            severity: 'warn',
+            line,
+            params: { line, matrix, rows: rowsVar, cols: colsVar },
+          });
+          break;
+        }
+      }
+    }
+  } else if (language === 'python') {
+    // Python off-by-one: `for i in range(n + 1):` indexing `a[i]`.
+    for (let i = 0; i < lines.length; i++) {
+      const stripped = lines[i].replace(/#.*$/, '');
+      const m = stripped.match(/^(\s*)for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(\s*([A-Za-z_]\w*)\s*\+\s*1\s*\)\s*:/);
+      if (!m) continue;
+      const baseIndent = m[1].length;
+      const idx = m[2];
+      const bound = m[3];
+      const body: string[] = [];
+      for (let j = i + 1; j < lines.length; j++) {
+        const sub = lines[j].replace(/#.*$/, '');
+        if (!sub.trim()) continue;
+        if ((sub.match(/^(\s*)/)?.[1].length ?? 0) <= baseIndent) break;
+        body.push(sub);
+      }
+      if (new RegExp(`\\b[A-Za-z_]\\w*\\s*\\[\\s*${idx}\\s*\\]`).test(body.join('\n'))) {
+        pushTrap({
+          id: `py_off_by_one_${idx}_${i + 1}`,
+          key: 'traps.offByOne',
+          severity: 'warn',
+          line: i + 1,
+          params: { line: i + 1, var: idx, bound },
+        });
+      }
+    }
+
+    // Python visited check without a mark (including set.add).
+    const pySource = stripPythonCommentsPreservingLines(sourceCode);
+    for (const name of ['visited', 'vis', 'seen', 'used', 'visto']) {
+      const checkedRe = new RegExp(`\\bif\\b[^\\n]*\\b${name}\\b`);
+      if (!checkedRe.test(pySource)) continue;
+      const markRe = new RegExp(`\\b${name}\\s*(?:\\[[^\\]]*\\])?\\s*=\\s*True\\b|\\b${name}\\s*\\.\\s*(?:add|append|insert)\\s*\\(`);
+      if (!markRe.test(pySource)) {
+        const lineIdx = pySource.search(checkedRe);
+        const line = lineOfIndex(pySource, Math.max(0, lineIdx));
+        pushTrap({
+          id: `py_missing_visited_${name}`,
+          key: 'traps.missingVisited',
+          severity: 'warn',
+          line,
+          params: { line, var: name },
+        });
       }
     }
   }

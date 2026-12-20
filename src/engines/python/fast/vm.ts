@@ -476,6 +476,7 @@ export class PythonFastVm {
         cacheKey = args.map(pyHashKey).join('|') + '||' + kwEntries.join(',');
         if (callee.cacheMap.has(cacheKey)) {
           const cachedVal = callee.cacheMap.get(cacheKey)!;
+          callee.cacheHits = (callee.cacheHits ?? 0) + 1;
           // Refresh LRU order
           callee.cacheMap.delete(cacheKey);
           callee.cacheMap.set(cacheKey, cachedVal);
@@ -510,6 +511,7 @@ export class PythonFastVm {
         const maxSz = callee.cacheMaxSize ?? null;
         const keyStr = cacheKey;
         frame.postProcessReturn = (ret: PyVal) => {
+          callee.cacheMisses = (callee.cacheMisses ?? 0) + 1;
           if (maxSz !== null && maxSz > 0 && cMap.size >= maxSz) {
             const oldest = cMap.keys().next().value;
             if (oldest !== undefined) cMap.delete(oldest);
@@ -1910,7 +1912,13 @@ export class PythonFastVm {
   }
 
   private getAttrOptional(obj: PyVal, attr: string): PyVal | undefined {
-    if (obj.kind === 'module') return obj.attrs.get(attr);
+    if (obj.kind === 'module') {
+      if (attr === '__name__') return pyStr(obj.name);
+      return obj.attrs.get(attr);
+    }
+    if (obj.kind === 'function' || obj.kind === 'builtin') {
+      if (attr === '__name__') return pyStr(obj.name);
+    }
     if (obj.kind === 'instance') {
       if (obj.attrs.has(attr)) return obj.attrs.get(attr);
       const clsAttr = findClassAttr(obj.cls, attr);
@@ -1925,6 +1933,8 @@ export class PythonFastVm {
       return clsAttr;
     }
     if (obj.kind === 'class') {
+      if (attr === '__name__') return pyStr(obj.name);
+      if (attr === '__qualname__') return pyStr(obj.name);
       const clsAttr = findClassAttr(obj, attr);
       if (!clsAttr) return undefined;
       if (clsAttr.kind === 'staticmethod') return clsAttr.func;

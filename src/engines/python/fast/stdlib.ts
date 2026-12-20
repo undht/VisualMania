@@ -1359,6 +1359,8 @@ function buildFunctoolsModule(ctx: VmRuntimeCtx): PyModule {
       objId: allocObjId(),
       cacheMap: new Map<string, PyVal>(),
       cacheMaxSize: maxSize,
+      cacheHits: 0,
+      cacheMisses: 0,
     };
   };
 

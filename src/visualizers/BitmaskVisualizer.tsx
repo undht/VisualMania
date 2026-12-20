@@ -38,11 +38,11 @@ const BitCell = React.memo(function BitCell({
   if (isChanged) {
     bg = 'rgba(245, 158, 11, 0.18)';
     border = '#f59e0b';
-    color = '#fde68a';
+    color = 'var(--text-primary)';
   } else if (isOne) {
     bg = 'rgba(56, 189, 248, 0.16)';
     border = '#38bdf8';
-    color = '#bae6fd';
+    color = 'var(--text-primary)';
   }
 
   return (

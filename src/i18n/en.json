@@ -72,6 +72,7 @@
     "runningCompiler": "Running..."
   },
   "panel": {
+    "workbenchTabs": "Workbench panels",
     "maximize": "Maximize panel",
     "restore": "Restore split layout (Esc)",
     "dragResize": "Drag to resize · Double-click to reset",
@@ -180,6 +181,7 @@
     "noMoreWrites": "No further writes to {name}"
   },
   "timeline": {
+    "transport": "Playback controls",
     "pageError": "Could not restore this step. Run the program again.",
     "last": "Go to last step",
     "seek": "Select step",
@@ -240,6 +242,7 @@
     "segtreeTitle": "Segment Tree",
     "fenwickTitle": "Fenwick Tree (BIT)",
     "lazyTag": "Lazy tags",
+    "lazyPush": "push(#{node}) · lazy={value} -> children",
     "ufdsTitle": "UFDS / DSU",
     "roots": "{count} roots",
     "bitmaskTitle": "Bitmask",
@@ -431,7 +434,15 @@
     "int32Overflow": "32-bit signed int overflow detected (value {value}); consider long long.",
     "outOfBounds": "Out-of-bounds container access detected at line {line}.",
     "infiniteOrBase": "Check how this loop ends. No exit is visible.",
-    "stalledLoop": "Step limit reached. The condition stayed true. Check whether the loop updates its variables."
+    "stalledLoop": "Step limit reached. The condition stayed true. Check whether the loop updates its variables.",
+    "intMulOverflow": "Multiplying int values at line {line} can overflow 32 bits; cast to long long (for example 1LL * a * b).",
+    "prefixSumInt": "int accumulator '{var}' can overflow 32 bits on large inputs (for example n * value > 2e9); use long long.",
+    "quadraticLoop": "Nested loops with input-sized bounds at line {line} are O(n²); check your constraints before submitting.",
+    "eraseInLoop": "Erasing from a vector inside a loop is usually O(n²); use two pointers, collect indices, or build a new vector.",
+    "offByOne": "Loop variable '{var}' uses '<=' with bound '{bound}' while indexing a container; valid indices are 0 to n - 1. Check for an off-by-one error.",
+    "missingVisited": "'{var}' is checked but never marked as visited; the traversal can visit the same node again or loop forever.",
+    "cinGetlineMix": "'cin >>' is mixed with 'getline' without cin.ignore(); getline may read an empty line. Add cin.ignore() after the last '>>'.",
+    "swappedBounds": "Matrix '{matrix}' is declared as ({rows}, {cols}) but indexed with swapped bounds; check the order of n and m."
   },
   "ops": {
     "conditions": "Conditions",

@@ -187,11 +187,11 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
                 if (!inDomain) {
                   cellStyle = 'border-subtle/25 bg-base/10 text-muted/40';
                 } else if (isWrite) {
-                  cellStyle = 'border-amber-400 bg-amber-500/20 text-amber-200 font-semibold';
+                  cellStyle = 'border-amber-400 bg-amber-500/20 text-primary font-semibold';
                 } else if (isQueryCell) {
-                  cellStyle = 'border-emerald-400 bg-emerald-500/20 text-emerald-200 font-semibold';
+                  cellStyle = 'border-emerald-400 bg-emerald-500/20 text-primary font-semibold';
                 } else if (isRead) {
-                  cellStyle = 'border-sky-400 bg-sky-500/20 text-sky-200 font-semibold';
+                  cellStyle = 'border-sky-400 bg-sky-500/20 text-primary font-semibold';
                 } else if (!isComputed) {
                   cellStyle = 'border-dashed border-subtle/50 bg-base/20 text-muted/55';
                 }
@@ -363,10 +363,10 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
 
     const svgH = 74 + Math.max(1, tracks.length) * 30 + (analysis.query ? 34 : 12);
     const toneStyles = {
-      amber: { fill: 'rgba(245, 158, 11, 0.22)', stroke: '#f59e0b', text: '#fde68a' },
-      sky: { fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8', text: '#bae6fd' },
-      emerald: { fill: 'rgba(16, 185, 129, 0.22)', stroke: '#10b981', text: '#a7f3d0' },
-      slate: { fill: 'rgba(148, 163, 184, 0.16)', stroke: '#64748b', text: '#cbd5e1' },
+      amber: { fill: 'rgba(245, 158, 11, 0.22)', stroke: '#f59e0b', text: 'var(--text-primary)' },
+      sky: { fill: 'rgba(56, 189, 248, 0.22)', stroke: '#38bdf8', text: 'var(--text-primary)' },
+      emerald: { fill: 'rgba(16, 185, 129, 0.22)', stroke: '#10b981', text: 'var(--text-primary)' },
+      slate: { fill: 'rgba(148, 163, 184, 0.16)', stroke: '#64748b', text: 'var(--text-primary)' },
     };
 
     return (
@@ -404,7 +404,7 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
                   y={20}
                   textAnchor="middle"
                   fontSize={10}
-                  fill="#94a3b8"
+                  fill="var(--text-muted)"
                 >
                   {i}
                 </text>
@@ -416,8 +416,8 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
                       width={colW - 4}
                       height={22}
                       rx={3}
-                      fill="#0f172a"
-                      stroke={inQuery ? '#38bdf8' : '#334155'}
+                      fill="var(--bg-elevated)"
+                      stroke={inQuery ? '#38bdf8' : 'var(--border-subtle)'}
                       strokeWidth={1}
                     />
                     <text
@@ -426,7 +426,7 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
                       textAnchor="middle"
                       fontSize={12}
                       fontWeight={600}
-                      fill="#e2e8f0"
+                      fill="var(--text-primary)"
                     >
                       {analysis.sequenceLabels[i] ?? ''}
                     </text>
@@ -463,7 +463,7 @@ export const SparseTableVisualizer = React.memo(function SparseTableVisualizer({
                   y={y + 15}
                   textAnchor="end"
                   fontSize={10}
-                  fill="#94a3b8"
+                  fill="var(--text-muted)"
                 >
                   {tr.label}
                 </text>
