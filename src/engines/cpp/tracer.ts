@@ -3514,13 +3514,16 @@ export function executeCppTrace(
             return { kind: 'iterator', ref, index: pos };
           }
           if (m === 'erase' && evalResList.length >= 1 && evalResList[0].kind === 'iterator') {
-            const allElems = [...readArrayElements(obj)];
+            // Argument evaluation may have mutated this vector (e.g. erase(unique(v.begin(), v.end()), v.end())).
+            const latest = pool.get(ref.get());
+            const curObj = latest.kind === 'array' ? latest : obj;
+            const allElems = [...readArrayElements(curObj)];
             const s = Math.max(0, Math.min(allElems.length, evalResList[0].index));
             const e = evalResList[1]?.kind === 'iterator'
               ? Math.max(s, Math.min(allElems.length, evalResList[1].index))
               : Math.min(allElems.length, s + 1);
             allElems.splice(s, e - s);
-            const nextVid = pool.allocArray(obj.typeName, allElems, obj.capacity, obj.is2D);
+            const nextVid = pool.allocArray(curObj.typeName, allElems, curObj.capacity, curObj.is2D);
             ref.set(nextVid);
             recordRefAccess(ref, 'write', [...ref.indices, s], e > s ? [s, e - 1] : undefined);
             pendingMutations.push({
@@ -4572,6 +4575,30 @@ export function executeCppTrace(
               if (write === s || chars[i] !== chars[write - 1]) chars[write++] = chars[i];
             }
             beginIt.ref.set(pool.allocPrimitive(chars.join(''), 'string', container.role));
+            return { kind: 'iterator', ref: beginIt.ref, index: write };
+          }
+        }
+
+        if (name === 'remove' && evalRes.length >= 3) {
+          const beginIt = evalRes[0];
+          const endIt = evalRes[1];
+          if (beginIt.kind !== 'iterator' || endIt.kind !== 'iterator') {
+            throw { line: expr.line, message: 'remove() expects iterators' };
+          }
+          const container = pool.get(beginIt.ref.get());
+          if (container.kind === 'array') {
+            const removeVid = expectVid(evalRes[2], expr.line);
+            const allElems = [...readArrayElements(container)];
+            const s = Math.max(0, beginIt.index);
+            const e = Math.min(allElems.length, endIt.index);
+            let write = s;
+            for (let i = s; i < e; i++) {
+              if (compareVids(allElems[i], removeVid, expr.line) !== 0) {
+                allElems[write++] = allElems[i];
+              }
+            }
+            beginIt.ref.set(pool.allocArray(container.typeName, allElems, container.capacity, container.is2D));
+            recordRefAccess(beginIt.ref, 'write', beginIt.ref.indices, e > s ? [s, e - 1] : undefined);
             return { kind: 'iterator', ref: beginIt.ref, index: write };
           }
         }
@@ -6313,11 +6340,15 @@ export function executeCppTrace(
       memoryLimit = truncated = true;
       delete keyframes[steps.length];
     } else if (!e?.isStepLimit && !e?.isWaitingForInput) {
+      const rawMessage = e?.message || String(err);
+      const message = /maximum call stack/i.test(rawMessage)
+        ? 'Recursion depth exceeded: maximum call stack size exceeded'
+        : rawMessage;
       runtimeError = {
         stepIndex: steps.length,
         line: e?.line || 1,
         signal: 'RUNTIME_ERR',
-        message: e?.message || String(err),
+        message,
       };
     }
   }

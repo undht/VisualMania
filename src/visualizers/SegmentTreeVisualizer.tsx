@@ -27,40 +27,41 @@ const STATE_PALETTE: Record<
   SegNodeState,
   { fill: string; stroke: string; text: string; badgeBg: string }
 > = {
+  // Use theme tokens for text so state labels stay readable in both dark and light themes.
   updated: {
     fill: 'rgba(245, 158, 11, 0.20)',
     stroke: '#f59e0b',
-    text: '#fef3c7',
+    text: 'var(--text-primary)',
     badgeBg: 'rgba(245, 158, 11, 0.25)',
   },
   returned: {
     fill: 'rgba(16, 185, 129, 0.20)',
     stroke: '#10b981',
-    text: '#d1fae5',
+    text: 'var(--text-primary)',
     badgeBg: 'rgba(16, 185, 129, 0.25)',
   },
   total_overlap: {
     fill: 'rgba(16, 185, 129, 0.18)',
     stroke: '#10b981',
-    text: '#d1fae5',
+    text: 'var(--text-primary)',
     badgeBg: 'rgba(16, 185, 129, 0.25)',
   },
   visiting: {
     fill: 'rgba(56, 189, 248, 0.22)',
     stroke: '#38bdf8',
-    text: '#e0f2fe',
+    text: 'var(--text-primary)',
     badgeBg: 'rgba(56, 189, 248, 0.28)',
   },
   partial_overlap: {
     fill: 'rgba(56, 189, 248, 0.14)',
     stroke: '#38bdf8',
-    text: '#bae6fd',
+    text: 'var(--text-primary)',
     badgeBg: 'rgba(56, 189, 248, 0.22)',
   },
   out_of_range: {
     fill: 'rgba(239, 68, 68, 0.12)',
     stroke: '#ef4444',
-    text: '#fca5a5',
+    text: 'var(--text-primary)',
     badgeBg: 'rgba(239, 68, 68, 0.18)',
   },
   idle: {
@@ -345,7 +346,13 @@ export default React.memo(function SegmentTreeVisualizer({
       >
         <PanelHeader
           title={`${t(locale, 'viz.fenwickTitle')} · ${varName}`}
-          meta={`n=${analysis.n}`}
+          meta={[
+            `n=${analysis.n}`,
+            analysis.activeNodeIdx !== null ? `#${analysis.activeNodeIdx}` : '',
+            analysis.fenwickNextJump !== null ? `-> #${analysis.fenwickNextJump}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           isMaximized={isMaximized}
           onToggleMaximize={() => toggleMaximize(viewId)}
         />
@@ -378,11 +385,29 @@ export default React.memo(function SegmentTreeVisualizer({
   const cardW = analysis.n > 20 ? 44 : 52;
   const cardH = 26;
 
+  const pushFromNode = analysis.activePushFromIdx !== null ? byNodeIdx.get(analysis.activePushFromIdx) ?? null : null;
+  const pushChildSet = new Set<number>(
+    pushFromNode ? pushFromNode.childrenIndices : []
+  );
+
   const renderTreeLens = () => (
     <div
       ref={viewportRef}
       className="viz-dot-grid flex-1 min-h-0 overflow-hidden touch-none cursor-grab active:cursor-grabbing relative"
     >
+      {pushFromNode && (
+        <div
+          role="status"
+          data-lazy-push="true"
+          className="absolute top-2 left-2 z-10 flex items-center gap-1.5 px-2 py-1 rounded border border-amber-500/50 bg-amber-500/15 text-[11px] font-mono text-primary pointer-events-none"
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
+          {t(locale, 'viz.lazyPush', {
+            node: pushFromNode.nodeIdx,
+            value: pushFromNode.lazyValue ?? '0',
+          })}
+        </div>
+      )}
       {isOversized ? (
         <div role="status" className="h-full flex items-center justify-center p-4 text-xs text-secondary text-center">
           {t(locale, 'viz.oversizedSegtree', { max: MAX_SEG_N })}
@@ -478,6 +503,20 @@ export default React.memo(function SegmentTreeVisualizer({
                   onMouseLeave={clearHover}
                   style={{ cursor: 'pointer' }}
                 >
+                  {pushChildSet.has(nd.nodeIdx) && (
+                    <rect
+                      x={p.x - cardW / 2 - 2.5}
+                      y={p.y - cardH / 2 - 2.5}
+                      width={cardW + 5}
+                      height={cardH + 5}
+                      rx={6}
+                      fill="none"
+                      stroke="#f59e0b"
+                      strokeWidth={1.4}
+                      strokeDasharray="4 2"
+                      opacity={0.9}
+                    />
+                  )}
                   <rect
                     x={p.x - cardW / 2}
                     y={p.y - cardH / 2}

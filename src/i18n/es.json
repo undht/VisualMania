@@ -72,6 +72,7 @@
     "runningCompiler": "Ejecutando..."
   },
   "panel": {
+    "workbenchTabs": "Paneles de trabajo",
     "maximize": "Maximizar panel",
     "restore": "Restaurar paneles (Esc)",
     "dragResize": "Arrastra para redimensionar · Doble clic para restablecer",
@@ -180,6 +181,7 @@
     "noMoreWrites": "No hay más cambios en {name}"
   },
   "timeline": {
+    "transport": "Controles de reproducción",
     "pageError": "No se pudo recuperar el paso. Vuelve a ejecutar el programa.",
     "last": "Ir al último paso",
     "seek": "Seleccionar paso",
@@ -240,6 +242,7 @@
     "segtreeTitle": "Segment Tree",
     "fenwickTitle": "Fenwick Tree (BIT)",
     "lazyTag": "Lazy activo",
+    "lazyPush": "push(#{node}) · lazy={value} -> hijos",
     "ufdsTitle": "UFDS / DSU",
     "roots": "{count} raíces",
     "bitmaskTitle": "Bitmask",
@@ -431,7 +434,15 @@
     "int32Overflow": "Desbordamiento de int 32-bit detectado (valor {value}); usa long long.",
     "outOfBounds": "Acceso fuera de rango detectado en línea {line}.",
     "infiniteOrBase": "Revisa cómo termina este bucle. No se ve una salida.",
-    "stalledLoop": "Se agotaron los pasos. La condición sigue siendo verdadera. Comprueba si actualizas las variables del bucle."
+    "stalledLoop": "Se agotaron los pasos. La condición sigue siendo verdadera. Comprueba si actualizas las variables del bucle.",
+    "intMulOverflow": "Multiplicar valores int en la línea {line} puede desbordar 32 bits; convierte a long long (por ejemplo 1LL * a * b).",
+    "prefixSumInt": "El acumulador int '{var}' puede desbordar 32 bits con entradas grandes (por ejemplo n * valor > 2e9); usa long long.",
+    "quadraticLoop": "Los bucles anidados con cotas de entrada en la línea {line} son O(n²); revisa las restricciones antes de enviar.",
+    "eraseInLoop": "Borrar elementos de un vector dentro de un bucle suele ser O(n²); usa dos punteros, guarda índices o crea otro vector.",
+    "offByOne": "La variable '{var}' usa '<=' con límite '{bound}' mientras indexa un contenedor; los índices válidos van de 0 a n - 1. Revisa el off-by-one.",
+    "missingVisited": "Se comprueba '{var}' pero nunca se marca como visitado; el recorrido puede repetir nodos o entrar en un bucle infinito.",
+    "cinGetlineMix": "Se mezclan 'cin >>' y 'getline' sin cin.ignore(); getline puede leer una línea vacía. Añade cin.ignore() tras el último '>>'.",
+    "swappedBounds": "La matriz '{matrix}' se declara como ({rows}, {cols}) pero se indexa con límites intercambiados; revisa el orden de n y m."
   },
   "ops": {
     "conditions": "Condiciones",

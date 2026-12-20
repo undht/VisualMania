@@ -267,14 +267,21 @@ export function attachTraceZram(
     pinnedPageIdx = keepPage;
     const cap = Math.max(1, limit);
 
-    const hotPages = pages.filter((p) => p.hot);
-    if (hotPages.length <= cap) return;
+    // Avoid allocating a filtered array on every scrub tick: first count hot pages and return early.
+    let hotCount = 0;
+    for (let i = 0; i < pages.length; i++) {
+      if (pages[i].hot) hotCount++;
+    }
+    if (hotCount <= cap) return;
 
-    const candidates = hotPages
-      .filter((p) => p.index !== keepPage && p.index !== loadingPage)
-      .sort((a, b) => a.lastUsed - b.lastUsed);
+    const candidates: ZramPage[] = [];
+    for (let i = 0; i < pages.length; i++) {
+      const p = pages[i];
+      if (p.hot && p.index !== keepPage && p.index !== loadingPage) candidates.push(p);
+    }
+    candidates.sort((a, b) => a.lastUsed - b.lastUsed);
 
-    let excess = hotPages.length - cap;
+    let excess = hotCount - cap;
     for (let i = 0; i < candidates.length && excess > 0; i++) {
       const p = candidates[i];
       if (p.compressed !== null && !p.hydrating) {
@@ -284,7 +291,10 @@ export function attachTraceZram(
         const snapTick = p.lastUsed;
         void compressPage(p).then(() => {
           if (disposed || p.lastUsed > snapTick || p.index === pinnedPageIdx) return;
-          const currentHot = pages.reduce((acc, pg) => acc + (pg.hot ? 1 : 0), 0);
+          let currentHot = 0;
+          for (let k = 0; k < pages.length; k++) {
+            if (pages[k].hot) currentHot++;
+          }
           if (currentHot > cap) {
             evictPage(p);
           }

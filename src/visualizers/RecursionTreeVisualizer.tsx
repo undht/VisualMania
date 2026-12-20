@@ -27,33 +27,33 @@ const NODE_PALETTE: Record<
   active: {
     fill: 'rgba(56, 189, 248, 0.22)',
     stroke: '#38bdf8',
-    text: '#e0f2fe',
-    sub: '#7dd3fc',
+    text: 'var(--text-primary)',
+    sub: '#0284c7',
   },
   waiting: {
     fill: 'rgba(56, 189, 248, 0.10)',
     stroke: '#38bdf8',
-    text: '#bae6fd',
-    sub: '#7dd3fc',
+    text: 'var(--text-primary)',
+    sub: '#0284c7',
     dash: '4 2',
   },
   memo_hit: {
     fill: 'rgba(245, 158, 11, 0.18)',
     stroke: '#f59e0b',
-    text: '#fef3c7',
-    sub: '#fcd34d',
+    text: 'var(--text-primary)',
+    sub: '#b45309',
   },
   base_case: {
     fill: 'rgba(16, 185, 129, 0.18)',
     stroke: '#10b981',
-    text: '#d1fae5',
-    sub: '#6ee7b7',
+    text: 'var(--text-primary)',
+    sub: '#047857',
   },
   returned: {
     fill: 'rgba(16, 185, 129, 0.12)',
     stroke: '#10b981',
-    text: '#d1fae5',
-    sub: '#6ee7b7',
+    text: 'var(--text-primary)',
+    sub: '#047857',
   },
 };
 

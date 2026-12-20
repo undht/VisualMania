@@ -467,6 +467,15 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 
 ---
 
+### 4.0.3 - 2026-12-20
+
+- **Engine correctness:** Fix C++ `vector::erase(unique/remove(...), end())` reading a stale vector snapshot from before argument evaluation, implement `std::remove(first, last, value)`, turn host stack overflows into a normal recursion-depth runtime error, and fix Python `functools.lru_cache` (`cache_info()`, `cache_clear()`, hit/miss counters), `type(e).__name__`, and class/function `__name__` attributes.
+- **Differential testing:** Add `tests/differential.test.ts`, a deterministic parity harness against native `g++ -std=c++17` and `python3` covering signed/unsigned wrap, negative division/modulo, recursion depth, shadowing, custom comparators, `stringstream`, `getline` after `cin >>`, STL container edges, `@lru_cache` memo hits, list/dict aliasing, BigInt math, and generated arithmetic fuzz.
+- **CP traps:** Expand static detectors with 32-bit int multiplication and prefix-sum overflow risks, O(n²) nested loops, vector erase-in-loop, off-by-one `<= n` indexing (C++/Python), unmarked `visited`/`seen` checks, `cin >>` + `getline` without `cin.ignore()`, and swapped `n`/`m` matrix bounds, with new bilingual EN/ES messages.
+- **Explanations:** Improve step explanations for deep recursion, `narr.pyExec`, and mutation details; add EOF and not-callable error translations; add English OIE topic tips and locale support.
+- **Visualizers & memory:** Add a lazy-propagation push overlay and status pill to `SegmentTreeVisualizer`, improve Fenwick header metadata, use theme-aware text colors in segment tree, recursion tree, bitmask, and sparse table visualizers for light/dark contrast, validate WeakMap caches in `traceStepIndex`, and remove per-tick array allocations in ZRAM page eviction.
+- **Responsive UI & a11y:** Move the desktop split and drawer layout breakpoint to 1280px, add larger touch targets, `aria-label`s and keyboard tab navigation for `WorkbenchDrawer`, transport controls in `TimelineBar`, `TopBar` menu/locale controls, `PredictOverlay` (Escape to skip), modal labelling, and i18n key-parity tests.
+
 ### 4.0.2 - 2026-12-16
 
 - Replace the CP traps label with an amber warning count and localized debugging guidance in Spanish and English.

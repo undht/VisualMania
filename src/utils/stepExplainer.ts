@@ -243,17 +243,35 @@ export function explainCurrentStep(
     const fn = String(params.fn ?? 'fn');
     const args = String(params.args ?? '');
     const isRecursive = callStack.filter((f) => f.functionName === fn).length > 1;
+    const recursiveDepth = callStack.filter((f) => f.functionName === fn).length;
     return {
       badge,
       headline: en ? `Called ${fn}(${args})` : `Llamada a ${fn}(${args})`,
       detail: isRecursive
-        ? en
-          ? `Recursive call (depth ${callStack.length}): pushes a fresh stack frame with its own local variables.`
-          : `Llamada recursiva (profundidad ${callStack.length}): se apila un nuevo marco con sus propias variables locales.`
+        ? recursiveDepth >= 10
+          ? en
+            ? `Recursive call (depth ${recursiveDepth}): deep recursion uses a lot of stack memory. Check that the base case is reached soon.`
+            : `Llamada recursiva (profundidad ${recursiveDepth}): la recursión profunda consume mucha pila. Comprueba que el caso base se alcanza pronto.`
+          : en
+          ? `Recursive call (depth ${recursiveDepth}): pushes a fresh stack frame with its own local variables.`
+          : `Llamada recursiva (profundidad ${recursiveDepth}): se apila un nuevo marco con sus propias variables locales.`
         : en
         ? 'Pauses the caller and enters this function with the shown arguments.'
         : 'Se pausa la función actual y se entra en la nueva función con estos parámetros.',
       pose: 'thinking',
+    };
+  }
+
+  if (nk === 'narr.pyExec') {
+    return {
+      badge,
+      headline: en
+        ? `Executed: ${String(params.code ?? srcLine)}`
+        : `Ejecutada: ${String(params.code ?? srcLine)}`,
+      detail: en
+        ? 'Python evaluated this statement line by line and updated the variables shown at left.'
+        : 'Python evaluó esta instrucción línea a línea y actualizó las variables de la izquierda.',
+      pose: 'idle',
     };
   }
 
@@ -333,17 +351,26 @@ export function explainCurrentStep(
         ? `${first.variableName}: ${first.oldSummary} -> ${first.newSummary}`
         : `${first.variableName} = ${first.newSummary}`;
     const extra = muts.length > 1 ? (en ? ` (+${muts.length - 1} more)` : ` (+${muts.length - 1} más)`) : '';
+    const detail =
+      first.indices.length > 0
+        ? en
+          ? `Modified element [${first.indices.join('][')}] of ${first.variableName}${
+              first.oldSummary && first.oldSummary !== first.newSummary
+                ? ` (${first.oldSummary} -> ${first.newSummary})`
+                : ` to ${first.newSummary}`
+            }.`
+          : `Se modificó la posición [${first.indices.join('][')}] de ${first.variableName}${
+              first.oldSummary && first.oldSummary !== first.newSummary
+                ? ` (${first.oldSummary} -> ${first.newSummary})`
+                : ` y ahora vale ${first.newSummary}`
+            }.`
+        : en
+        ? `Executed: ${srcLine || String(params.summary ?? '')}`
+        : `Ejecutada la instrucción: ${srcLine || String(params.summary ?? '')}`;
     return {
       badge,
       headline: en ? `Updated ${change}${extra}` : `Actualizado ${change}${extra}`,
-      detail:
-        first.indices.length > 0
-          ? en
-            ? `Modified element [${first.indices.join('][')}] of ${first.variableName}.`
-            : `Se modificó la posición [${first.indices.join('][')}] de ${first.variableName}.`
-          : en
-          ? `Executed: ${srcLine || String(params.summary ?? '')}`
-          : `Ejecutada la instrucción: ${srcLine || String(params.summary ?? '')}`,
+      detail,
       pose: isLastStep ? 'happy' : 'idle',
     };
   }

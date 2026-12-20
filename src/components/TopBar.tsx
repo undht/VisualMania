@@ -157,11 +157,11 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
             aria-label={t(locale, 'topbar.language')}
             className="flex items-center bg-elevated border border-subtle rounded p-0.5 shrink-0"
           >
-            <button
+                          <button
               type="button"
               aria-pressed={language === 'cpp'}
               onClick={() => setLanguage('cpp')}
-              className={`h-6 px-2 text-[11px] font-medium rounded-sm ${
+              className={`h-7 sm:h-6 px-2 text-[11px] font-medium rounded-sm ${
                 language === 'cpp'
                   ? 'bg-control text-primary'
                   : 'text-secondary hover:text-primary'
@@ -173,7 +173,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
               type="button"
               aria-pressed={language === 'python'}
               onClick={() => setLanguage('python')}
-              className={`h-6 px-2 text-[11px] font-medium rounded-sm ${
+              className={`h-7 sm:h-6 px-2 text-[11px] font-medium rounded-sm ${
                 language === 'python'
                   ? 'bg-control text-primary'
                   : 'text-secondary hover:text-primary'
@@ -269,7 +269,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
           {versusMode && <button className="vm-action" onClick={toggleVersusMode}><ChevronLeftIcon className="w-4 h-4" />{t(locale,'topbar.back')}</button>}
           <div className="relative" ref={menu}>
             <button ref={trigger} type="button" className="vm-action" aria-expanded={more}
-              aria-label={t(locale,'topbar.more')} onClick={() => setMore(!more)}>
+              aria-haspopup="true" aria-label={t(locale,'topbar.more')} onClick={() => setMore(!more)}>
               <span className="hidden sm:inline">{t(locale,'topbar.more')}</span><span aria-hidden="true">···</span>
             </button>
             {more && (
@@ -307,7 +307,8 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
             type="button"
             onClick={() => setLocale(locale === 'es' ? 'en' : 'es')}
             title="ES / EN"
-            className="h-7 px-2 text-[11px] font-mono font-medium rounded text-secondary hover:text-primary hover:bg-hover uppercase"
+            aria-label={locale === 'es' ? 'Cambiar idioma a inglés' : 'Switch language to Spanish'}
+            className="h-8 px-2 text-[11px] font-mono font-medium rounded text-secondary hover:text-primary hover:bg-hover uppercase"
           >
             {locale}
           </button>
@@ -317,7 +318,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
             onClick={toggleTheme}
             title={t(locale, 'topbar.themeToggle')}
             aria-label={t(locale, 'topbar.themeToggle')}
-            className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
+            className="h-8 w-8 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
           >
             {theme === 'dark' ? (
               <SunIcon className="w-3.5 h-3.5" />
@@ -331,6 +332,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
       {limitsOpen && <Suspense fallback={null}><LimitSettings onDismiss={() => setLimitsOpen(false)} /></Suspense>}
       <dialog
         ref={shareDialogRef}
+        aria-labelledby="vm-share-title"
         onClose={() => setManualShareUrl(null)}
         onClick={(e) => {
           if (e.target === shareDialogRef.current) shareDialogRef.current?.close();
@@ -339,7 +341,7 @@ export const TopBar = React.memo(function TopBar({ onGuide, onLab, onConsole }: 
       >
         <div className="flex flex-col gap-3 text-xs">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold m-0">{t(locale, 'topbar.shareModalTitle')}</h2>
+            <h2 id="vm-share-title" className="text-sm font-semibold m-0">{t(locale, 'topbar.shareModalTitle')}</h2>
             <button
               type="button"
               onClick={() => shareDialogRef.current?.close()}

@@ -129,6 +129,8 @@ export interface PyFunction {
   readonly objId: number;
   cacheMap?: Map<string, PyVal>;
   cacheMaxSize?: number | null;
+  cacheHits?: number;
+  cacheMisses?: number;
 }
 export interface PyBoundMethod {
   readonly kind: 'bound_method';
@@ -163,6 +165,7 @@ export interface PyInstance {
   readonly cls: PyClass;
   readonly attrs: Map<string, PyVal>;
   readonly objId: number;
+  customRepr?: string;
 }
 export interface PyModule {
   readonly kind: 'module';
@@ -988,7 +991,7 @@ export function pyRepr(v: PyVal, seen = new Set<number>()): string {
     case 'class':
       return `<class '${v.name}'>`;
     case 'instance':
-      return `<${v.cls.name} object>`;
+      return v.customRepr ?? `<${v.cls.name} object>`;
     case 'module':
       return `<module '${v.name}'>`;
     case 'iterator':
@@ -1232,6 +1235,46 @@ export function makeIterator(val: PyVal): PyIterator {
 
 /** Resolves built-in methods on primitive & container values. */
 export function getBuiltinAttr(obj: PyVal, attr: string, ctx: VmRuntimeCtx): PyVal | undefined {
+  if (obj.kind === 'function' && obj.cacheMap) {
+    if (attr === 'cache_info') {
+      return pyBuiltin('cache_info', () => {
+        const hits = obj.cacheHits ?? 0;
+        const misses = obj.cacheMisses ?? 0;
+        const currsize = obj.cacheMap!.size;
+        const maxsize = obj.cacheMaxSize ?? null;
+        const maxText = maxsize === null ? 'None' : String(maxsize);
+        const cls: PyClass = {
+          kind: 'class',
+          name: 'CacheInfo',
+          bases: [],
+          attrs: new Map(),
+          objId: allocObjId(),
+          builtinType: 'CacheInfo',
+        };
+        return {
+          kind: 'instance',
+          cls,
+          attrs: new Map<string, PyVal>([
+            ['hits', pyInt(hits)],
+            ['misses', pyInt(misses)],
+            ['maxsize', maxsize === null ? PY_NONE : pyInt(maxsize)],
+            ['currsize', pyInt(currsize)],
+          ]),
+          objId: allocObjId(),
+          customRepr: `CacheInfo(hits=${hits}, misses=${misses}, maxsize=${maxText}, currsize=${currsize})`,
+        };
+      });
+    }
+    if (attr === 'cache_clear') {
+      return pyBuiltin('cache_clear', () => {
+        obj.cacheMap!.clear();
+        obj.cacheHits = 0;
+        obj.cacheMisses = 0;
+        return PY_NONE;
+      });
+    }
+    if (attr === '__wrapped__') return obj;
+  }
   switch (obj.kind) {
     case 'list':
       return getListMethod(obj, attr);

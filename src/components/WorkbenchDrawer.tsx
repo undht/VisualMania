@@ -23,6 +23,7 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
   const setActiveDrawerTab = useWorkbenchStore((s) => s.setActiveDrawerTab);
   const toggleDrawerCollapsed = useWorkbenchStore((s) => s.toggleDrawerCollapsed);
   const toggleMaximize = useWorkbenchStore((s) => s.toggleMaximize);
+  const tabRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
 
   const hasOutput = useWorkbenchStore(s => (s.trace?.steps[s.stepIndex]?.io.stdoutLen ?? 0) > 0);
   const stdin = useWorkbenchStore(s => s.interactiveStdinMode ? s.interactiveBuffer : s.stdin);
@@ -64,16 +65,32 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
 
   const maximizeTarget =
     activeDrawerTab === 'variables' ? 'inspector' : activeDrawerTab;
+  const visibleTabs = ioOnly ? tabs.slice(0, 2) : tabs;
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Home' && event.key !== 'End') {
+      return;
+    }
+    event.preventDefault();
+    let next = idx;
+    if (event.key === 'ArrowRight') next = (idx + 1) % visibleTabs.length;
+    else if (event.key === 'ArrowLeft') next = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (event.key === 'Home') next = 0;
+    else next = visibleTabs.length - 1;
+    const targetTab = visibleTabs[next];
+    if (!targetTab) return;
+    setActiveDrawerTab(targetTab.id);
+    tabRefs.current[next]?.focus();
+  };
 
   return (
     <div className="lc-card h-full min-h-0 flex flex-col bg-panel rounded-lg border border-subtle overflow-hidden">
       <div
         role="tablist"
-        aria-label={t(locale, 'panel.stdin')}
+        aria-label={t(locale, 'panel.workbenchTabs')}
         className="h-9 shrink-0 bg-elevated border-b border-subtle px-2 flex items-center justify-between gap-1 select-none"
       >
         <div className="flex items-center min-w-0 overflow-x-auto">
-          {(ioOnly ? tabs.slice(0, 2) : tabs).map((tab, idx) => {
+          {visibleTabs.map((tab, idx) => {
             const isSelected = activeDrawerTab === tab.id;
             const isActive = isSelected && !drawerCollapsed;
             return (
@@ -85,9 +102,14 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
                   />
                 )}
                 <button
+                  ref={(el) => {
+                    tabRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={isActive}
+                  tabIndex={isSelected ? 0 : -1}
+                  onKeyDown={(event) => onTabKeyDown(event, idx)}
                   onClick={() => setActiveDrawerTab(tab.id)}
                   className={`h-7 px-2 rounded text-[12px] inline-flex items-center gap-1.5 shrink-0 ${
                     isActive
@@ -131,7 +153,7 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
               locale,
               drawerCollapsed ? 'panel.expandDrawer' : 'panel.collapseDrawer'
             )}
-            className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
+            className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
           >
             {drawerCollapsed ? (
               <ChevronUpIcon className="w-3.5 h-3.5" />
@@ -144,7 +166,7 @@ export const WorkbenchDrawer = React.memo(function WorkbenchDrawer({ ioOnly = fa
             onClick={() => toggleMaximize(maximizeTarget)}
             title={t(locale, 'panel.maximize')}
             aria-label={t(locale, 'panel.maximize')}
-            className="h-6 w-6 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
+            className="h-7 w-7 flex items-center justify-center rounded text-secondary hover:text-primary hover:bg-hover"
           >
             <Maximize2Icon className="w-3.5 h-3.5" />
           </button>

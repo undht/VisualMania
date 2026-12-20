@@ -586,11 +586,11 @@ export const VisualizerStage = React.memo(function VisualizerStage({
       >
         <div
           ref={stageSplitRef}
-          className="flex-1 min-h-0 flex flex-col gap-1.5 lg:gap-0 overflow-hidden"
+          className="flex-1 min-h-0 flex flex-col gap-1.5 xl:gap-0 overflow-hidden"
         >
           <div
             data-viz-stage="primary"
-            className="flex-1 min-h-[240px] lg:min-h-0 flex flex-col rounded-lg border border-subtle bg-panel overflow-hidden"
+            className="flex-1 min-h-[240px] xl:min-h-0 flex flex-col rounded-lg border border-subtle bg-panel overflow-hidden"
           >
             {topBarSlot}
 

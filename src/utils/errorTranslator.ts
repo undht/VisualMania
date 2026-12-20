@@ -221,6 +221,35 @@ export function translateError(
     };
   }
 
+  // Missing stdin data (Python input() on empty stream, C++ EOF reads)
+  if (/EOFError|EOF when reading a line/i.test(msg)) {
+    return {
+      headline: en ? 'Not enough input data (EOFError)' : 'Faltan datos en la entrada (EOFError)',
+      explanation: en
+        ? `Line ${line} tried to read more data, but stdin was already empty.`
+        : `En la línea ${line} el programa intentó leer más datos, pero la entrada ya estaba vacía.`,
+      fixHint: en
+        ? 'Open the Testcase tab and add the missing input lines, or guard reads with a check.'
+        : 'Abre la pestaña Entrada y añade las líneas que faltan, o comprueba que quede entrada antes de leer.',
+      line,
+      raw: msg,
+    };
+  }
+
+  if (/is not callable|not a function/i.test(msg)) {
+    return {
+      headline: en ? 'Trying to call something that is not a function' : 'Intentas llamar a algo que no es una función',
+      explanation: en
+        ? `Line ${line} uses parentheses () on a value that is not a function (for example a number, list, or missing method name).`
+        : `En la línea ${line} usas paréntesis () sobre un valor que no es una función (por ejemplo un número, una lista o un nombre mal escrito).`,
+      fixHint: en
+        ? 'Check the spelling and the type of the name before the parentheses.'
+        : 'Revisa cómo se escribe el nombre y que sea realmente una función o método antes de los paréntesis.',
+      line,
+      raw: msg,
+    };
+  }
+
   // Python IndentationError / RecursionError / TypeError / ValueError
   if (/IndentationError/i.test(msg)) {
     return {
@@ -236,7 +265,7 @@ export function translateError(
     };
   }
 
-  if (/RecursionError|maximum recursion depth/i.test(msg)) {
+  if (/RecursionError|maximum recursion depth|maximum call stack|Recursion depth exceeded/i.test(msg)) {
     return {
       headline: en ? 'Maximum recursion depth exceeded' : 'Demasiadas llamadas recursivas (RecursionError)',
       explanation: en
