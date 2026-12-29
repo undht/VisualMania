@@ -3,7 +3,7 @@ import type { TracePayload } from '../types/trace';
 import { KEYFRAME_INTERVAL } from '../types/traceHelpers';
 
 type ExpectedRun = TraceLimits & { sourceCode: string; stdin: string };
-const statuses = new Set(['ok', 'runtime_error', 'compile_error', 'step_limit_exceeded', 'memory_limit_exceeded']);
+const statuses = new Set(['ok', 'runtime_error', 'compile_error', 'step_limit_exceeded', 'memory_limit_exceeded', 'waiting_for_input']);
 const isRecord = (obj: unknown) => obj !== null && typeof obj === 'object' && !Array.isArray(obj);
 
 export function validPythonStatus(status: unknown, message: unknown): boolean {

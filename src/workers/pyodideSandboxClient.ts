@@ -72,6 +72,8 @@ export interface SandboxRunParams {
   stdin: string;
   maxSteps: number;
   memoryMiB: number;
+  interactiveStdinMode?: boolean;
+  eofClosed?: boolean;
   onStatus?: (status: SandboxStatus, message?: string) => void;
 }
 
@@ -99,6 +101,8 @@ export class PyodideSandboxClient {
     stdin: string;
     memoryMiB: number;
     maxSteps: number;
+    interactiveStdinMode?: boolean;
+    eofClosed?: boolean;
   } | null = null;
   private disposed = false;
   private cancelBoot: (() => void) | null = null;
@@ -382,6 +386,8 @@ export class PyodideSandboxClient {
         stdin: params.stdin,
         memoryMiB: params.memoryMiB,
         maxSteps: params.maxSteps,
+        interactiveStdinMode: params.interactiveStdinMode,
+        eofClosed: params.eofClosed,
       };
       this.port!.postMessage({
         type: 'RUN_TRACE',

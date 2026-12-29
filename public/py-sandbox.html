@@ -203,11 +203,15 @@
         directivesJson,
         tracerSource,
         packagesToLoad,
+        interactiveStdinMode,
+        eofClosed,
       } = data;
 
       if (!Number.isSafeInteger(requestId)) return;
       if (typeof sourceCode !== 'string' || typeof stdin !== 'string' ||
           typeof directivesJson !== 'string' || typeof tracerSource !== 'string' ||
+          (interactiveStdinMode !== undefined && typeof interactiveStdinMode !== 'boolean') ||
+          (eofClosed !== undefined && typeof eofClosed !== 'boolean') ||
           !Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 100000 ||
           !Number.isInteger(memoryMiB) || memoryMiB < 1 || memoryMiB > 256 ||
           !Array.isArray(packagesToLoad) || packagesToLoad.length > 2 ||
@@ -226,11 +230,13 @@
         pyodide.globals.set('_vm_arg_max_steps', maxSteps);
         pyodide.globals.set('_vm_memory', memoryMiB);
         pyodide.globals.set('_vm_arg_directives', directivesJson);
+        pyodide.globals.set('_vm_arg_interactive', interactiveStdinMode && !eofClosed ? 1 : 0);
+        pyodide.globals.set('_vm_arg_eof_closed', eofClosed ? 1 : 0);
 
         let jsonStr;
         try {
           jsonStr = await pyodide.runPythonAsync(
-            '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory))'
+            '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory), bool(_vm_arg_interactive), bool(_vm_arg_eof_closed))'
           );
         } finally {
           for (const k of [
@@ -239,6 +245,8 @@
             '_vm_arg_max_steps',
             '_vm_memory',
             '_vm_arg_directives',
+            '_vm_arg_interactive',
+            '_vm_arg_eof_closed',
           ]) {
             try {
               pyodide.globals.delete(k);

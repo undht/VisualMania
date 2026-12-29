@@ -40,6 +40,12 @@ class _MemoryLimit(BaseException):
     pass
 
 
+class _StdinWait(BaseException):
+    def __init__(self, line):
+        super().__init__("VisualMania stdin wait")
+        self.line = line
+
+
 def _utf16(text):
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
@@ -142,16 +148,36 @@ def _build_safe_builtins(tracking_in, tracking_out):
 
 
 class _TrackingStdin:
-    def __init__(self, text: str):
+    def __init__(self, text: str, interactive: bool = False, eof_closed: bool = False):
         self._buf = io.StringIO(text)
         self.consumed = 0
+        self.interactive = interactive and not eof_closed
+        self.current_line = 1
 
     def read(self, size=-1):
+        if self.interactive:
+            pos = self._buf.tell()
+            self._buf.seek(0, io.SEEK_END)
+            end = self._buf.tell()
+            self._buf.seek(pos)
+            if pos >= end:
+                raise _StdinWait(self.current_line)
         out = self._buf.read(size)
         self.consumed += _utf16(out)
         return out
 
     def readline(self, size=-1):
+        pos = self._buf.tell()
+        if self.interactive:
+            self._buf.seek(0, io.SEEK_END)
+            end = self._buf.tell()
+            self._buf.seek(pos)
+            if pos >= end:
+                raise _StdinWait(self.current_line)
+            remaining = self._buf.read()
+            self._buf.seek(pos)
+            if "\n" not in remaining:
+                raise _StdinWait(self.current_line)
         out = self._buf.readline(size)
         self.consumed += _utf16(out)
         return out
@@ -1055,7 +1081,15 @@ def _analyze_ast(tree):
     return function_ranges, heapq_var_names, memo_return_lines
 
 
-def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, directives_json: str, memory_mib: int = 64) -> str:
+def _visualmania_run_trace(
+    source_code: str,
+    stdin_text: str,
+    max_steps: int,
+    directives_json: str,
+    memory_mib: int = 64,
+    interactive_mode: bool = False,
+    eof_closed: bool = False,
+) -> str:
     budget = _Budget(memory_mib)
     memory_limit = False
     start_ms = time.perf_counter()
@@ -1110,7 +1144,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
     heapq_obj_ids = set()
     pool = _PyValuePool(heapq_obj_ids, heapq_var_names, stack_var_names, budget)
 
-    tracking_in = _TrackingStdin(stdin_text)
+    tracking_in = _TrackingStdin(stdin_text, interactive_mode, eof_closed)
     tracking_out = _TrackingStdout(budget)
     orig_stdin, orig_stdout = sys.stdin, sys.stdout
     orig_heappush = heapq.heappush
@@ -1421,6 +1455,8 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
     def trace_fn(frame, event, arg):
         if frame.f_code.co_filename != "<visualmania>":
             return None
+        if event == "line":
+            tracking_in.current_line = frame.f_lineno or 1
         fn_name = frame.f_code.co_name
         if fn_name in ("<listcomp>", "<dictcomp>", "<setcomp>", "<genexpr>", "<lambda>"):
             return None
@@ -1528,6 +1564,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         return trace_fn
 
     runtime_error = None
+    stdin_wait = None
     orig_recursion_limit = sys.getrecursionlimit()
     orig_modules = set(sys.modules.keys())
     try:
@@ -1545,6 +1582,11 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
         memory_limit = True
         state_ref["truncated"] = True
         keyframes.pop(str(len(steps)), None)
+    except _StdinWait as exc:
+        stdin_wait = {
+            "line": exc.line or 1,
+            "targetName": "stdin",
+        }
     except _StepLimitExceeded:
         state_ref["truncated"] = True
     except SystemExit as exc:
@@ -1809,7 +1851,8 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             used_targets.add(var_name)
 
     status = (
-        "memory_limit_exceeded" if memory_limit else "runtime_error"
+        "waiting_for_input" if stdin_wait is not None else "memory_limit_exceeded"
+        if memory_limit else "runtime_error"
         if runtime_error is not None
         else "step_limit_exceeded"
         if state_ref["truncated"]
@@ -1825,6 +1868,7 @@ def _visualmania_run_trace(source_code: str, stdin_text: str, max_steps: int, di
             "stdin": stdin_text,
             "fullStdout": tracking_out.full,
             "runtimeError": runtime_error,
+            **({"stdinRequest": stdin_wait} if stdin_wait is not None else {}),
             "metadata": {
                 "totalSteps": len(steps),
                 "truncated": state_ref["truncated"],

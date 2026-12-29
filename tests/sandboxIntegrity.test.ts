@@ -27,6 +27,13 @@ test('Python transport checks request identity, sizes, step order and keyframes 
   assert.equal(validPythonStatus('ready', undefined), true);
   assert.equal(validPythonStatus('unknown', undefined), false);
   assert.equal(validPythonStatus('loading', {}), false);
+
+  const waiting = {
+    ...sample,
+    status: 'waiting_for_input',
+    stdinRequest: { line: 1, targetName: 'stdin' },
+  };
+  assert.equal(readPythonTrace(encode(waiting), run).status, 'waiting_for_input');
 });
 
 test('opaque sandbox accepts exactly one channel from its deployment parent', () => {

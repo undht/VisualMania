@@ -8,6 +8,27 @@ def run(code, steps=5000, memory=64):
 
 
 class TraceTests(unittest.TestCase):
+    def test_interactive_stdin_wait_and_eof(self):
+        code = 'name = input("Name: ")\nprint(name)'
+        waiting = json.loads(
+            _visualmania_run_trace(code, "", 5000, "[]", 64, True, False)
+        )
+        self.assertEqual(waiting["status"], "waiting_for_input")
+        self.assertEqual(waiting["stdinRequest"]["targetName"], "stdin")
+        self.assertEqual(waiting["fullStdout"], "Name: ")
+
+        resumed = json.loads(
+            _visualmania_run_trace(code, "Ada\n", 5000, "[]", 64, True, False)
+        )
+        self.assertEqual(resumed["status"], "ok")
+        self.assertEqual(resumed["fullStdout"], "Name: Ada\n")
+
+        eof = json.loads(
+            _visualmania_run_trace("print(input())", "", 5000, "[]", 64, True, True)
+        )
+        self.assertEqual(eof["status"], "runtime_error")
+        self.assertEqual(eof["runtimeError"]["signal"], "EOFError")
+
     def test_limits(self):
         t = run("while True:\n    pass", 3)
         self.assertEqual(t["status"], "step_limit_exceeded")

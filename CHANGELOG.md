@@ -69,6 +69,7 @@ flowchart LR
 | **v4.0.0** | 2026-12-13 | Workbench and GitHub Pages | [Integration](https://github.com/undht/VisualMania/commit/ba32710d15b8d928756cd4e0bf1a35854a69727d) | Focus and pin structures, inspect data schemas, synchronize playback and publish both editions together |
 | **v4.0.1** | 2026-12-16 | Example visualizations | Standard and OIE | Keep annotated structures visible during helper updates and show state before they exist |
 | **v4.0.2** | 2026-12-16 | Common coding mistakes | Standard and OIE | Clarify code warnings and improve C++ checks for assignments, initialization and stalled loops |
+| **v4.0.3** | 2026-12-29 | Python interactive stdin | Standard | Preserve live input requests and EOF behavior when Python runs through Pyodide |
 
 ---
 

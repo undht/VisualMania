@@ -310,6 +310,8 @@ export function createTraceRunner() {
           stdin,
           packagesToLoad: dsPackages,
           ...normalized,
+          ...(options?.interactiveStdinMode ? { interactiveStdinMode: true } : {}),
+          ...(options?.eofClosed ? { eofClosed: true } : {}),
         });
       };
 
@@ -330,6 +332,8 @@ export function createTraceRunner() {
               sourceCode,
               stdin,
               ...normalized,
+              ...(options?.interactiveStdinMode ? { interactiveStdinMode: true } : {}),
+              ...(options?.eofClosed ? { eofClosed: true } : {}),
               onStatus: (st, msg) => {
                 if (settled) return;
                 if (st === 'loading_ds') arm(90000);

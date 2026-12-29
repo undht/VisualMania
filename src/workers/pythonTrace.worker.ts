@@ -11,6 +11,8 @@ export interface PythonWorkerRequest {
   maxSteps: number;
   memoryMiB: number;
   packagesToLoad?: string[];
+  interactiveStdinMode?: boolean;
+  eofClosed?: boolean;
 }
 
 export type PythonWorkerResponse =
@@ -132,7 +134,16 @@ async function ensurePackages(pyodide: PyodideInstance, packages?: string[]): Pr
 }
 
 self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
-  const { requestId, sourceCode, stdin, maxSteps, memoryMiB, packagesToLoad } = event.data;
+  const {
+    requestId,
+    sourceCode,
+    stdin,
+    maxSteps,
+    memoryMiB,
+    packagesToLoad,
+    interactiveStdinMode,
+    eofClosed,
+  } = event.data;
 
   try {
     const pyodide = await ensurePyodide(event.data.indexURL);
@@ -144,11 +155,13 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
     pyodide.globals.set('_vm_arg_max_steps', maxSteps);
     pyodide.globals.set('_vm_memory', memoryMiB);
     pyodide.globals.set('_vm_arg_directives', JSON.stringify(directives));
+    pyodide.globals.set('_vm_arg_interactive', interactiveStdinMode && !eofClosed ? 1 : 0);
+    pyodide.globals.set('_vm_arg_eof_closed', eofClosed ? 1 : 0);
 
     let jsonStr: string;
     try {
       jsonStr = (await pyodide.runPythonAsync(
-        '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory))'
+        '_visualmania_run_trace(_vm_arg_source, _vm_arg_stdin, int(_vm_arg_max_steps), _vm_arg_directives, int(_vm_memory), bool(_vm_arg_interactive), bool(_vm_arg_eof_closed))'
       )) as string;
     } finally {
       for (const k of [
@@ -157,6 +170,8 @@ self.onmessage = async (event: MessageEvent<PythonWorkerRequest>) => {
         '_vm_arg_max_steps',
         '_vm_memory',
         '_vm_arg_directives',
+        '_vm_arg_interactive',
+        '_vm_arg_eof_closed',
       ]) {
         try {
           pyodide.globals.delete(k);
