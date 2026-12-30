@@ -11,6 +11,7 @@ import time
 import traceback
 import math
 import hashlib
+import re
 
 KEYFRAME_INTERVAL = 32
 MAX_CONTAINER_ITEMS = 128
@@ -1198,8 +1199,28 @@ def _visualmania_run_trace(
 
     interactive_dir = next((d for d in directives if d.get("type") == "interactive"), None)
     interactive_mode = interactive_dir is not None
-    interactive_secret = int((interactive_dir.get("options") or {}).get("secret", 42)) if interactive_dir else 42
-    interactive_max_q = int((interactive_dir.get("options") or {}).get("max_queries", 10)) if interactive_dir else 10
+    if interactive_dir:
+        secret_raw = (interactive_dir.get("options") or {}).get("secret", 42)
+        max_raw = (interactive_dir.get("options") or {}).get("max_queries", 10)
+        if isinstance(secret_raw, bool):
+            interactive_secret = 42
+        elif isinstance(secret_raw, int):
+            interactive_secret = secret_raw
+        elif isinstance(secret_raw, str) and re.match(r"^-?\d+$", secret_raw.strip()):
+            interactive_secret = int(secret_raw)
+        else:
+            interactive_secret = 42
+        if isinstance(max_raw, bool):
+            interactive_max_q = 10
+        elif isinstance(max_raw, int) and max_raw >= 0:
+            interactive_max_q = max_raw
+        elif isinstance(max_raw, str) and re.match(r"^\d+$", max_raw.strip()):
+            interactive_max_q = int(max_raw)
+        else:
+            interactive_max_q = 10
+    else:
+        interactive_secret = 42
+        interactive_max_q = 10
     interactive_log = []
 
     def snapshot_vars():
@@ -1346,8 +1367,13 @@ def _visualmania_run_trace(
                 step_idx = len(steps) - 1
                 state_ref["inter_buf"] += stdout_delta
                 lines = state_ref["inter_buf"].split("\n")
-                state_ref["inter_buf"] = lines.pop()
                 missing_flush = tracking_out.unflushed
+                trailing = lines.pop()
+                if not missing_flush and trailing.strip():
+                    lines.append(trailing)
+                    state_ref["inter_buf"] = ""
+                else:
+                    state_ref["inter_buf"] = trailing
                 for raw_ln in lines:
                     ln = raw_ln.strip()
                     if not ln:
@@ -1382,16 +1408,17 @@ def _visualmania_run_trace(
                             else:
                                 resp = "="
                                 verdict = None
-                            tracking_in.append_text(resp + "\n")
-                            j_entry = {
-                                "stepIndex": step_idx,
-                                "direction": "judge",
-                                "text": resp,
-                                "queryIndex": q_idx,
-                            }
-                            if verdict:
-                                j_entry["verdict"] = verdict
-                            interactive_log.append(j_entry)
+                            if not tracking_in.interactive:
+                                tracking_in.append_text(resp + "\n")
+                                j_entry = {
+                                    "stepIndex": step_idx,
+                                    "direction": "judge",
+                                    "text": resp,
+                                    "queryIndex": q_idx,
+                                }
+                                if verdict:
+                                    j_entry["verdict"] = verdict
+                                interactive_log.append(j_entry)
                     elif ln.startswith("!"):
                         parts = ln[1:].strip().split()
                         if parts:
@@ -1409,24 +1436,25 @@ def _visualmania_run_trace(
                                     "missingFlush": missing_flush,
                                 }
                             )
-                            if q_idx > interactive_max_q:
-                                verdict = "QLE"
-                                j_txt = "Query Limit Exceeded"
-                            elif ans_guess == interactive_secret:
-                                verdict = "AC"
-                                j_txt = "Accepted"
-                            else:
-                                verdict = "WA"
-                                j_txt = "Wrong Answer"
-                            interactive_log.append(
-                                {
-                                    "stepIndex": step_idx,
-                                    "direction": "judge",
-                                    "text": j_txt,
-                                    "queryIndex": q_idx,
-                                    "verdict": verdict,
-                                }
-                            )
+                            if not tracking_in.interactive:
+                                if q_idx > interactive_max_q:
+                                    verdict = "QLE"
+                                    j_txt = "Query Limit Exceeded"
+                                elif ans_guess == interactive_secret:
+                                    verdict = "AC"
+                                    j_txt = "Accepted"
+                                else:
+                                    verdict = "WA"
+                                    j_txt = "Wrong Answer"
+                                interactive_log.append(
+                                    {
+                                        "stepIndex": step_idx,
+                                        "direction": "judge",
+                                        "text": j_txt,
+                                        "queryIndex": q_idx,
+                                        "verdict": verdict,
+                                    }
+                                )
             return
         if stdin_delta > 0:
             summary = ", ".join(f"{m['path']} = {m['newSummary']}" for m in muts) or "stdin"

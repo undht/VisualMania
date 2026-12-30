@@ -706,8 +706,30 @@ export function executeFastPythonTrace(
 
   const interactiveDir = directives.find((d) => d.type === 'interactive');
   const interactiveMode = interactiveDir !== undefined;
-  const interactiveSecret = interactiveDir ? Number(interactiveDir.options.secret ?? 42) : 42;
-  const interactiveMaxQ = interactiveDir ? Number(interactiveDir.options.max_queries ?? 10) : 10;
+  const secretOption = interactiveDir?.options.secret;
+  const maxQueriesOption = interactiveDir?.options.max_queries;
+  const parsedInteractiveSecret =
+    typeof secretOption === 'number'
+      ? secretOption
+      : typeof secretOption === 'string' && /^-?\d+$/.test(secretOption.trim())
+      ? Number(secretOption)
+      : 42;
+  const parsedInteractiveMaxQ =
+    typeof maxQueriesOption === 'number'
+      ? maxQueriesOption
+      : typeof maxQueriesOption === 'string' && /^\d+$/.test(maxQueriesOption.trim())
+      ? Number(maxQueriesOption)
+      : 10;
+  const interactiveSecret =
+    Number.isFinite(parsedInteractiveSecret) && Number.isInteger(parsedInteractiveSecret)
+      ? parsedInteractiveSecret
+      : 42;
+  const interactiveMaxQ =
+    Number.isFinite(parsedInteractiveMaxQ) &&
+    Number.isInteger(parsedInteractiveMaxQ) &&
+    parsedInteractiveMaxQ >= 0
+      ? parsedInteractiveMaxQ
+      : 10;
   const interactiveLog: InteractiveExchange[] = [];
   let interBuf = '';
   let interQueries = 0;
@@ -850,8 +872,14 @@ export function executeFastPythonTrace(
         const stepIdx = steps.length - 1;
         interBuf += stdoutDelta;
         const lines = interBuf.split('\n');
-        interBuf = lines.pop() ?? '';
         const missingFlush = vm.stdout.unflushed;
+        const trailing = lines.pop() ?? '';
+        if (!missingFlush && trailing.trim()) {
+          lines.push(trailing);
+          interBuf = '';
+        } else {
+          interBuf = trailing;
+        }
         for (const rawLn of lines) {
           const ln = rawLn.trim();
           if (!ln) continue;
@@ -878,14 +906,16 @@ export function executeFastPythonTrace(
             } else if (guess > interactiveSecret) {
               resp = '<';
             }
-            vm.stdin.appendText(resp + '\n');
-            interactiveLog.push({
-              stepIndex: stepIdx,
-              direction: 'judge',
-              text: resp,
-              queryIndex: qIdx,
-              ...(verdict ? { verdict } : {}),
-            });
+            if (!vm.stdin.interactive) {
+              vm.stdin.appendText(resp + '\n');
+              interactiveLog.push({
+                stepIndex: stepIdx,
+                direction: 'judge',
+                text: resp,
+                queryIndex: qIdx,
+                ...(verdict ? { verdict } : {}),
+              });
+            }
           } else if (ln.startsWith('!')) {
             const parts = ln.slice(1).trim().split(/\s+/);
             const ansGuess = Number(parts[0]);
@@ -898,25 +928,27 @@ export function executeFastPythonTrace(
               queryIndex: qIdx,
               missingFlush,
             });
-            let verdict: 'AC' | 'WA' | 'QLE';
-            let jTxt: string;
-            if (qIdx > interactiveMaxQ) {
-              verdict = 'QLE';
-              jTxt = 'Query Limit Exceeded';
-            } else if (ansGuess === interactiveSecret) {
-              verdict = 'AC';
-              jTxt = 'Accepted';
-            } else {
-              verdict = 'WA';
-              jTxt = 'Wrong Answer';
+            if (!vm.stdin.interactive) {
+              let verdict: 'AC' | 'WA' | 'QLE';
+              let jTxt: string;
+              if (qIdx > interactiveMaxQ) {
+                verdict = 'QLE';
+                jTxt = 'Query Limit Exceeded';
+              } else if (ansGuess === interactiveSecret) {
+                verdict = 'AC';
+                jTxt = 'Accepted';
+              } else {
+                verdict = 'WA';
+                jTxt = 'Wrong Answer';
+              }
+              interactiveLog.push({
+                stepIndex: stepIdx,
+                direction: 'judge',
+                text: jTxt,
+                queryIndex: qIdx,
+                verdict,
+              });
             }
-            interactiveLog.push({
-              stepIndex: stepIdx,
-              direction: 'judge',
-              text: jTxt,
-              queryIndex: qIdx,
-              verdict,
-            });
           }
         }
       }

@@ -42,6 +42,60 @@ test('C++ interactive cin >> populates stdinRequest.targetName', () => {
   assert.equal(paused.stdinRequest?.line, 5);
 });
 
+test('C++ and Python interactive judges accept flushed queries without a newline', () => {
+  const cpp = [
+    '#include <iostream>',
+    'using namespace std;',
+    'int main() {',
+    '  // @viz interactive(judge, secret=37, max_queries=10)',
+    '  cout << "? " << 37 << flush;',
+    '  int resp;',
+    '  cin >> resp;',
+    '  cout << "! " << 37 << endl;',
+    '}',
+  ].join('\n');
+  const cppTrace = executeCppTrace(cpp, '');
+  assert.equal(cppTrace.interactiveLog?.[0]?.text, '? 37');
+  assert.equal(cppTrace.interactiveLog?.at(-1)?.verdict, 'AC');
+  assert.ok(!cppTrace.interactiveLog?.some((item) => item.missingFlush));
+
+  const python = [
+    '# @viz interactive(judge, secret=37, max_queries=10)',
+    'print(f"? {37}", end="", flush=True)',
+    'resp = input().strip()',
+    'print(f"! {37}", flush=True)',
+  ].join('\n');
+  const pythonTrace = executeFastPythonTrace(python, '');
+  assert.equal(pythonTrace.interactiveLog?.[0]?.text, '? 37');
+  assert.equal(pythonTrace.interactiveLog?.at(-1)?.verdict, 'AC');
+  assert.ok(!pythonTrace.interactiveLog?.some((item) => item.missingFlush));
+});
+
+test('live interactive mode waits for manual responses instead of auto-answering', () => {
+  const cpp = [
+    '#include <iostream>',
+    'using namespace std;',
+    'int main() {',
+    '  // @viz interactive(judge, secret=37, max_queries=10)',
+    '  cout << "? " << 37 << endl;',
+    '  char resp;',
+    '  cin >> resp;',
+    '}',
+  ].join('\n');
+  const cppTrace = executeCppTrace(cpp, '', { interactiveStdin: true });
+  assert.equal(cppTrace.status, 'waiting_for_input');
+  assert.equal(cppTrace.interactiveLog?.length, 1);
+
+  const python = [
+    '# @viz interactive(judge, secret=37, max_queries=10)',
+    'print("? 37", flush=True)',
+    'resp = input().strip()',
+  ].join('\n');
+  const pythonTrace = executeFastPythonTrace(python, '', undefined, { interactiveStdinMode: true });
+  assert.equal(pythonTrace.status, 'waiting_for_input');
+  assert.equal(pythonTrace.interactiveLog?.length, 1);
+});
+
 test('C++ sort() custom comparators satisfy strict weak ordering on ties (fn, lambda, struct)', () => {
   const code = `
 #include <iostream>

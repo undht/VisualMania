@@ -106,12 +106,26 @@ export default React.memo(function InteractiveJudgeVisualizer({
   const hasMissingFlush = visibleLog.some((item) => item.missingFlush);
 
   const handleApplySecret = () => {
-    const num = parseInt(secretInput, 10);
-    if (Number.isNaN(num)) return;
-    const updated = code.replace(
-      /(@viz\s+interactive\s*\([^)]*?secret\s*=\s*)(-?\d+)/,
+    const num = Number(secretInput);
+    if (!Number.isFinite(num) || !Number.isInteger(num)) return;
+    let updated = code.replace(
+      /(@viz\s+interactive\s*\([^)]*?\bsecret\s*=\s*)(-?\d+)/,
       `$1${num}`
     );
+    if (updated === code) {
+      updated = code.replace(
+        /(@viz\s+interactive\s*\(\s*judge)([^)]*)(\))/gi,
+        (_match, prefix: string, suffix: string, closing: string) => {
+          const trimmedSuffix = suffix.trim();
+          const separator = trimmedSuffix
+            ? trimmedSuffix.startsWith(',')
+              ? `${trimmedSuffix},`
+              : `,${trimmedSuffix},`
+            : '';
+          return `${prefix}${separator ? separator : ''} secret=${num}${closing}`;
+        }
+      );
+    }
     if (updated !== code) {
       setCode(updated);
       setTimeout(() => void runTrace(), 0);

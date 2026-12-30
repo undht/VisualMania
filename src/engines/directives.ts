@@ -72,6 +72,7 @@ export function parseVizDirectives(sourceCode: string): VizDirective[] {
     if (parts.length === 0) return;
 
     const targetVar = parts[0];
+    if (rawKind === 'interactive' && targetVar.toLowerCase() !== 'judge') return;
     const options: Record<string, string | number | boolean | string[]> = {};
 
     for (let i = 1; i < parts.length; i++) {

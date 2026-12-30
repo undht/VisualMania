@@ -35,6 +35,7 @@ flowchart LR
     v3811 --> v400["v4.0.0 - Structure focus, playback and GitHub Pages"]
     v400 --> v401["v4.0.1 - Stable example visualizations"]
     v401 --> v402["v4.0.2 - Common coding mistakes"]
+    v402 --> v404["v4.0.4 - Interactive judge parity"]
 ```
 
 ---
@@ -70,6 +71,7 @@ flowchart LR
 | **v4.0.1** | 2026-12-16 | Example visualizations | Standard and OIE | Keep annotated structures visible during helper updates and show state before they exist |
 | **v4.0.2** | 2026-12-16 | Common coding mistakes | Standard and OIE | Clarify code warnings and improve C++ checks for assignments, initialization and stalled loops |
 | **v4.0.3** | 2026-12-29 | Python interactive stdin | Standard | Preserve live input requests and EOF behavior when Python runs through Pyodide |
+| **v4.0.4** | 2026-12-30 | Interactive judge visualizations | Standard and OIE | Fix flushed C++/Python judge queries, live stdin verdict separation, directive validation and secret editing |
 
 ---
 
@@ -465,6 +467,15 @@ After discussing VisualMania's 100% client-side execution model (`11:15–11:26`
 - Keep live `@viz` targets in automatic focus when a queue, temporary string or helper array changes. Multiple annotated structures still compete by activity. Manual selection and pins remain available.
 - Show the state console before a structure exists and start annotated recursion trees at the first call, preserving memo options.
 - Mark the OIE frequency map and the C++ monotonic stack explicitly. Cover automatic focus across the 32 competitive programming presets and 13 OIE lessons.
+
+---
+
+### 4.0.4 - 2026-12-30
+
+- Fix interactive judge parsing for flushed C++ and Python queries that end without a newline, preserving query log entries and verdict handling across live and fixed stdin modes.
+- Keep live interactive stdin separate from automatic judge responses, including final answer submissions, and validate judge directives and numeric options consistently across engines.
+- Improve the interactive visualizer secret editor so it can replace or insert secrets in directives with existing options and case variants.
+- Add C++ and Python regression coverage for flushed queries and live manual-response behavior.
 
 ---
 

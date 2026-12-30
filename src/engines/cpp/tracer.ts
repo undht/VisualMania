@@ -538,8 +538,30 @@ export function executeCppTrace(
 
   const interactiveDir = directives.find((d) => d.type === 'interactive');
   const interactiveMode = Boolean(interactiveDir);
-  const interactiveSecret = Number(interactiveDir?.options?.secret ?? 42);
-  const interactiveMaxQueries = Number(interactiveDir?.options?.max_queries ?? 10);
+  const secretOption = interactiveDir?.options?.secret;
+  const maxQueriesOption = interactiveDir?.options?.max_queries;
+  const parsedInteractiveSecret =
+    typeof secretOption === 'number'
+      ? secretOption
+      : typeof secretOption === 'string' && /^-?\d+$/.test(secretOption.trim())
+      ? Number(secretOption)
+      : 42;
+  const parsedInteractiveMaxQueries =
+    typeof maxQueriesOption === 'number'
+      ? maxQueriesOption
+      : typeof maxQueriesOption === 'string' && /^\d+$/.test(maxQueriesOption.trim())
+      ? Number(maxQueriesOption)
+      : 10;
+  const interactiveSecret =
+    Number.isFinite(parsedInteractiveSecret) && Number.isInteger(parsedInteractiveSecret)
+      ? parsedInteractiveSecret
+      : 42;
+  const interactiveMaxQueries =
+    Number.isFinite(parsedInteractiveMaxQueries) &&
+    Number.isInteger(parsedInteractiveMaxQueries) &&
+    parsedInteractiveMaxQueries >= 0
+      ? parsedInteractiveMaxQueries
+      : 10;
   const interactiveLog: InteractiveExchange[] = [];
   let interactiveQueryCount = 0;
   let pendingInteractiveOut = '';
@@ -5449,11 +5471,17 @@ export function executeCppTrace(
           else pendingUnflushed = false;
 
           pendingInteractiveOut += delta;
-          const lines = pendingInteractiveOut.split('\n');
-          pendingInteractiveOut = lines.pop() ?? '';
+          const completeLines = pendingInteractiveOut.split('\n');
+          const trailing = completeLines.pop() ?? '';
+          if (hasFlush) {
+            if (trailing.trim()) completeLines.push(trailing);
+            pendingInteractiveOut = '';
+          } else {
+            pendingInteractiveOut = trailing;
+          }
           const stepIdx = steps.length - 1;
 
-          for (const rawLine of lines) {
+          for (const rawLine of completeLines) {
             const line = rawLine.trim();
             if (!line) continue;
             const qMatch = line.match(/^\?\s*(-?\d+)/);
@@ -5475,15 +5503,17 @@ export function executeCppTrace(
                   : guess > interactiveSecret
                   ? '<'
                   : '=';
-              dynamicStdin +=
-                (dynamicStdin && !dynamicStdin.endsWith('\n') ? '\n' : '') + resp + '\n';
-              interactiveLog.push({
-                stepIndex: stepIdx,
-                direction: 'judge',
-                text: resp,
-                queryIndex: interactiveQueryCount,
-                verdict: interactiveQueryCount > interactiveMaxQueries ? 'QLE' : undefined,
-              });
+              if (!interactiveStdin) {
+                dynamicStdin +=
+                  (dynamicStdin && !dynamicStdin.endsWith('\n') ? '\n' : '') + resp + '\n';
+                interactiveLog.push({
+                  stepIndex: stepIdx,
+                  direction: 'judge',
+                  text: resp,
+                  queryIndex: interactiveQueryCount,
+                  verdict: interactiveQueryCount > interactiveMaxQueries ? 'QLE' : undefined,
+                });
+              }
               continue;
             }
 
@@ -5497,24 +5527,26 @@ export function executeCppTrace(
                 queryIndex: interactiveQueryCount,
                 missingFlush: pendingUnflushed,
               });
-              const verdict: 'AC' | 'WA' | 'QLE' =
-                interactiveQueryCount > interactiveMaxQueries
-                  ? 'QLE'
-                  : ansGuess === interactiveSecret
-                  ? 'AC'
-                  : 'WA';
-              interactiveLog.push({
-                stepIndex: stepIdx,
-                direction: 'judge',
-                text:
-                  verdict === 'AC'
-                    ? 'Accepted'
-                    : verdict === 'QLE'
-                    ? 'Query Limit Exceeded'
-                    : 'Wrong Answer',
-                queryIndex: interactiveQueryCount,
-                verdict,
-              });
+              if (!interactiveStdin) {
+                const verdict: 'AC' | 'WA' | 'QLE' =
+                  interactiveQueryCount > interactiveMaxQueries
+                    ? 'QLE'
+                    : ansGuess === interactiveSecret
+                    ? 'AC'
+                    : 'WA';
+                interactiveLog.push({
+                  stepIndex: stepIdx,
+                  direction: 'judge',
+                  text:
+                    verdict === 'AC'
+                      ? 'Accepted'
+                      : verdict === 'QLE'
+                      ? 'Query Limit Exceeded'
+                      : 'Wrong Answer',
+                  queryIndex: interactiveQueryCount,
+                  verdict,
+                });
+              }
             }
           }
         }
